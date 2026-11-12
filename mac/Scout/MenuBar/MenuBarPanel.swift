@@ -51,6 +51,7 @@ struct MenuBarPanelActions {
     var revealUnsent: (String) -> Void = { _ in }
     var dismissUnsent: (String) -> Void = { _ in }
     var revealDebugData: () -> Void = {}
+    var optimiseWalkthrough: () -> Void = {}
     var openSetup: () -> Void = {}
     var openSettings: () -> Void = {}
     var checkForUpdates: () -> Void = {}
@@ -102,6 +103,7 @@ struct MenuBarPanel: View {
             revealUnsent: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.revealUnsent(item) } },
             dismissUnsent: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.dismissUnsent(item) } },
             revealDebugData: { model.revealDebugData() },
+            optimiseWalkthrough: { model.optimiseLastWalkthrough() },
             openSetup: {
                 model.onboarding.restart()
                 model.openOnboarding?()
@@ -496,6 +498,10 @@ private struct LastWalkthroughRow: View {
                     Button("Send…", action: actions.sendWalkthrough)
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(isScouting)
+                    Button("Optimise…", action: actions.optimiseWalkthrough)
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(isScouting)
+                        .help("Open the asks as tasks and let Claude suggest merges, splits and titles. Sends the transcript and frames to Claude, never the video.")
                     Button("Copy", action: actions.copyWalkthrough)
                         .buttonStyle(QuietButtonStyle())
                     Button("Show in Finder", action: actions.revealWalkthrough)
