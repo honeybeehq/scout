@@ -6,6 +6,7 @@ sdk="$root/sdk/web"
 bundle="$sdk/packages/web/dist/index.js"
 destination="${1:?Pass the app resource destination for scout.js, or --check}"
 export PATH="$HOME/Library/pnpm:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
+export npm_config_update_notifier=false
 
 cd "$sdk"
 required="$(sed -nE 's/^[[:space:]]*"packageManager":[[:space:]]*"pnpm@([^"+]+).*$/\1/p' package.json)"
