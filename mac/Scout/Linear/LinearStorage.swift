@@ -22,7 +22,7 @@ nonisolated struct LinearStorage: StorageProvider {
         do {
             reply = try await api.perform(operation, credential: credential).fileUpload
         } catch LinearError.server(let message) where Self.meansTooLarge(message) {
-            throw LinearError.tooLarge
+            throw asset.kind == .video ? LinearError.tooLarge : LinearError.imageTooLarge
         }
         guard reply.success, var target = reply.uploadFile else { throw asset.kind == .video ? LinearError.videoUploadFailed : LinearError.uploadFailed }
         target.contentType = asset.contentType
