@@ -103,6 +103,23 @@ section "D1 hive absent: the switch is hidden and filing starts nothing"
 fresh d
 scout "$MISSING" d1-no-hive first --linear-demo-start-agent=on; summary d1-no-hive; spawns d1
 
+section "R1 a redacted task with video on: the agent gets the redacted clip and the redacted pins, the same files uploaded to Linear"
+fresh r
+N=$( [ -f $HIVE/spawns.jsonl ] && wc -l < $HIVE/spawns.jsonl | tr -d ' ' || echo 0)
+scout "$HIVE/hived.sock" r1-redacted first --linear-demo-include-video --linear-demo-redact --linear-demo-start-agent=on; summary r1-redacted; spawns r1
+PROMPT=$HIVE/prompt-$((N + 1)).txt
+say "-- attachment lines in $(basename $PROMPT):"
+grep '^\[Attached' "$PROMPT" | sed "s|$SESSION|<session>|" | sed 's/^/    | /' | tee -a "$LOG"
+grep -q '^\[Attached video: .*/clip\.mp4\]' "$PROMPT" && say "   ORIGINAL CLIP HANDED TO THE AGENT" || say "   no original clip.mp4 in the prompt"
+python3 - "$PROMPT" "$SESSION/review.json" <<'PY' | tee -a "$LOG"
+import hashlib, json, re, sys
+prompt, review = sys.argv[1], sys.argv[2]
+assets = {a["contentHash"]: a["name"] for a in json.load(open(review))["tasks"][0]["linearReceipt"]["assets"]}
+for kind, path in re.findall(r"^\[Attached (video|image): (.+)\]$", open(prompt).read(), re.M):
+    digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
+    print("   %s %s sha=%s... uploaded to Linear as the same bytes: %s" % (kind, path.rsplit("/", 1)[-1], digest[:16], "yes (" + assets[digest] + ")" if digest in assets else "NO"))
+PY
+
 section "E1 --dry-run-delivery writes agent.md next to issue.md"
 fresh e
 scout "$HIVE/hived.sock" e1-dry-run first --linear-demo-start-agent=on --dry-run-delivery; summary e1-dry-run
