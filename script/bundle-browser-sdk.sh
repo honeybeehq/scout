@@ -4,7 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 sdk="$root/sdk/web"
 bundle="$sdk/packages/web/dist/index.js"
-destination="${1:?Pass the app resource destination for scout.js}"
+destination="${1:?Pass the app resource destination for scout.js, or --check}"
 export PATH="$HOME/Library/pnpm:$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 
 cd "$sdk"
@@ -48,6 +48,9 @@ if [[ ${#pnpm_cmd[@]} -eq 0 ]]; then
   exit 1
 fi
 echo "Scout browser SDK: using pnpm v$required ($pnpm_source)"
+if [[ "$destination" == --check ]]; then
+  exit 0
+fi
 
 rebuild=false
 if [[ "${SCOUT_SDK_CLEAN:-}" == YES ]]; then

@@ -362,6 +362,9 @@ else
     || { echo "Build source changed after the release commit; review and commit the changes, then restart" >&2; exit 1; }
 fi
 
+step "Check the browser SDK's pinned pnpm"
+run bash "$root/script/bundle-browser-sdk.sh" --check
+
 step "Build Release"
 run xcodebuild \
   -project "$root/mac/Scout.xcodeproj" \
