@@ -84,35 +84,20 @@ actor LinearFiler {
         let issueID = mode == .clientID ? LinearIdentity.issueID(workspaceID: workspace, key: request.key) : nil
         await report(.checking)
         let video = request.video.flatMap { LocalAsset.video($0, includeVideo: request.includeVideo) }
-        let storage = LinearStorage(api: api, credential: request.credential, teamID: request.target.team.id)
+        let storage = storage(for: request)
         if let existing = try await find(issueID, request: request, report: report) {
-            var kept = (request.previous?.assets ?? []).filter { !$0.isVideo || $0.contentHash == video?.contentHash }
+            try storage.validate([video].compactMap { $0 })
+            var kept = reusableAssets(request, video: video, storage: storage)
             if let video, !kept.contains(where: \.isVideo) {
                 kept.insert(try await upload(video, to: storage, report: report), at: 0)
+                await pending(LinearReceipt(key: request.key, status: .filed(existing.ref), assets: kept, parent: existing.parent))
             }
             let attached = kept.contains(where: \.isVideo) ? request.previous?.clipAttachmentID : nil
             var receipt = LinearReceipt(key: request.key, status: .filed(existing.ref), assets: kept, clipAttachmentID: attached, unlinkedClip: request.previous?.unlinkedClip, parent: existing.parent)
             receipt = try await reconcileClip(receipt, issue: existing.ref, request: request, report: report)
             return await attachClip(receipt, video: video, request: request, workspace: workspace, mode: mode, report: report)
         }
-        var stored: [StoredAsset] = []
-        if let asset = video {
-            if let done = request.previous?.assets.first(where: { $0.contentHash == asset.contentHash }) {
-                stored.append(done)
-            } else {
-                stored.append(try await upload(asset, to: storage, report: report))
-            }
-        }
-        for (index, url) in request.images.enumerated() {
-            guard let asset = LocalAsset.image(at: url) else { continue }
-            if let done = request.previous?.assets.first(where: { $0.contentHash == asset.contentHash }) {
-                stored.append(done)
-                continue
-            }
-            await report(.uploading(index + 1, of: request.images.count))
-            stored.append(try await retrying(report) { try await storage.store(asset, name: url.lastPathComponent) { _, _ in } })
-        }
-        await pending(LinearReceipt(key: request.key, status: .pending, assets: stored))
+        let stored = try await storeAssets(request, video: video, storage: storage, pending: pending, report: report)
         let draft = request.compose(stored)
         let input = LinearIssueInput(
             id: issueID,
@@ -166,22 +151,14 @@ actor LinearFiler {
         let state = try await read()
         let issue = state.issue.ref
         let video = request.video.flatMap { LocalAsset.video($0, includeVideo: request.includeVideo) }
-        var stored = (request.previous?.assets ?? []).filter { !$0.isVideo || $0.contentHash == video?.contentHash }
+        let storage = storage(for: request)
+        let kept = reusableAssets(request, video: video, storage: storage)
         if let comment = existing(state) {
-            let attached = stored.contains(where: \.isVideo) ? request.previous?.clipAttachmentID : nil
-            let receipt = LinearReceipt(key: request.key, status: .filed(issue), assets: stored, clipAttachmentID: attached, comment: comment)
+            let attached = kept.contains(where: \.isVideo) ? request.previous?.clipAttachmentID : nil
+            let receipt = LinearReceipt(key: request.key, status: .filed(issue), assets: kept, clipAttachmentID: attached, comment: comment)
             return await attachClip(receipt, video: video, request: request, workspace: workspace, mode: mode, report: report)
         }
-        let storage = LinearStorage(api: api, credential: request.credential, teamID: teamID)
-        if let video, !stored.contains(where: \.isVideo) {
-            stored.insert(try await upload(video, to: storage, report: report), at: 0)
-        }
-        for (index, url) in request.images.enumerated() {
-            guard let asset = LocalAsset.image(at: url), !stored.contains(where: { $0.contentHash == asset.contentHash }) else { continue }
-            await report(.uploading(index + 1, of: request.images.count))
-            stored.append(try await retrying(report) { try await storage.store(asset, name: url.lastPathComponent) { _, _ in } })
-        }
-        await pending(LinearReceipt(key: request.key, status: .pending, assets: stored))
+        let stored = try await storeAssets(request, video: video, storage: storage, pending: pending, report: report)
         let body = compose(stored, state.issue.description)
         await report(.commenting)
         let comment: LinearCommentRef
@@ -205,7 +182,45 @@ actor LinearFiler {
         return await attachClip(receipt, video: video, request: request, workspace: workspace, mode: mode, report: report)
     }
 
-    private func upload(_ asset: LocalAsset, to storage: LinearStorage, report: @escaping Report) async throws -> StoredAsset {
+    private func storage(for request: Request) -> any StorageProvider {
+        let selected = StorageProviderID(rawValue: memory.defaults.string(forKey: "linear.storage") ?? "") ?? .linear
+        return switch selected {
+        case .linear: LinearStorage(api: api, credential: request.credential, teamID: request.target.team.id)
+        }
+    }
+
+    private func reusableAssets(_ request: Request, video: LocalAsset?, storage: any StorageProvider) -> [StoredAsset] {
+        (request.previous?.assets ?? []).filter {
+            $0.provider == storage.id && ($0.expiresAt.map { $0 > .now } ?? true) && (!$0.isVideo || $0.contentHash == video?.contentHash)
+        }
+    }
+
+    private func storeAssets(_ request: Request, video: LocalAsset?, storage: any StorageProvider, pending: Pending, report: @escaping Report) async throws -> [StoredAsset] {
+        let images = request.images.compactMap { LocalAsset.image(at: $0) }
+        let assets = [video].compactMap { $0 } + images
+        try storage.validate(assets)
+        var receipt = LinearReceipt(key: request.key, status: .pending, assets: reusableAssets(request, video: video, storage: storage))
+        var stored: [StoredAsset] = []
+        for (index, asset) in assets.enumerated() {
+            if let done = receipt.asset(contentHash: asset.contentHash, provider: storage.id) {
+                stored.append(done)
+                continue
+            }
+            let uploaded: StoredAsset
+            if asset.kind == .video {
+                uploaded = try await upload(asset, to: storage, report: report)
+            } else {
+                await report(.uploading(index + 1, of: assets.count))
+                uploaded = try await retrying(report) { try await storage.store(asset, name: asset.url.lastPathComponent) { _, _ in } }
+            }
+            stored.append(uploaded)
+            receipt.assets.append(uploaded)
+            await pending(receipt)
+        }
+        return stored
+    }
+
+    private func upload(_ asset: LocalAsset, to storage: any StorageProvider, report: @escaping Report) async throws -> StoredAsset {
         await report(.uploadingVideo(sent: 0, total: asset.byteCount))
         let progress: @Sendable (Int, Int) -> Void = { sent, total in
             Task { @MainActor in report(.uploadingVideo(sent: sent, total: max(total, asset.byteCount))) }

@@ -27,6 +27,11 @@ nonisolated struct FixtureLinearClient: LinearAPI {
         guard let state, let data = try? Data(contentsOf: file) else { throw .uploadFailed }
         let uploads = state.appendingPathComponent("uploads", isDirectory: true)
         try? FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
+        if let limit = environment["SCOUT_LINEAR_FIXTURE_CUT_AFTER_UPLOADS"].flatMap(Int.init),
+           ((try? FileManager.default.contentsOfDirectory(atPath: uploads.path)) ?? []).count >= limit {
+            log(state, "NETWORK CUT after \(limit) successful uploads; refusing PUT")
+            throw .offline
+        }
         let destination = uploads.appendingPathComponent(target.uploadURL.lastPathComponent)
         try? FileManager.default.removeItem(at: destination)
         let seconds = target.contentType.hasPrefix("video/") ? environment["SCOUT_LINEAR_FIXTURE_UPLOAD_SECONDS"].flatMap(Double.init) ?? 0 : 0
