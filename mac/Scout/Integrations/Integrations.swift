@@ -50,6 +50,14 @@ final class Integrations {
 
     let hiveClient = HiveClient()
 
+    var hasHive: Bool {
+        switch hive {
+        case .missing: false
+        case .checking: hiveClient.isInstalled
+        case .connected, .unreachable: true
+        }
+    }
+
     func refresh() async {
         apiary = Self.detectApiary()
         guard hiveClient.isInstalled else {

@@ -15,6 +15,8 @@ nonisolated struct LinearReceipt: Codable, Hashable, Sendable {
     var unlinkedClip: Bool?
     var parent: LinearIssueRef?
     var comment: LinearCommentRef?
+    var agentStarted: Bool?
+    var agentSession: String?
 
     var video: StoredAsset? {
         assets.first(where: \.isVideo)
@@ -34,7 +36,12 @@ nonisolated struct LinearReceipt: Codable, Hashable, Sendable {
 
     var sentText: String? {
         if let added = addedTo { return "Added to \(added.identifier)" }
-        return issue.map { "Filed as \($0.identifier)" }
+        guard let issue else { return nil }
+        switch agentStarted {
+        case true?: return "Filed as \(issue.identifier) · agent started"
+        case false?: return "Filed as \(issue.identifier) · agent didn't start"
+        case nil: return "Filed as \(issue.identifier)"
+        }
     }
 }
 
@@ -45,6 +52,7 @@ nonisolated struct LinearTaskOptions: Codable, Hashable, Sendable {
     var redaction: ClipRedaction?
     var addTo: LinearCandidate?
     var fileNew: Bool?
+    var startAgent: Bool?
 }
 
 nonisolated enum LinearPriority: Int, CaseIterable, Identifiable, Sendable {

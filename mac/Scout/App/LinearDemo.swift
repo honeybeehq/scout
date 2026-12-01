@@ -99,6 +99,12 @@ enum LinearDemo {
         }
         if let card = focus {
             await prepareVideo(card, review: review, model: model, label: label, output: output, steps: &steps)
+            if let start = argument("linear-demo-start-agent") {
+                card.linearOptions.startAgent = start == "on"
+                review.edited(card)
+                try? await Task.sleep(for: .milliseconds(500))
+                draw(review, model: model, name: "\(label)-1-agent", into: output)
+            }
         }
         if let card = focus, flag("linear-demo-duplicates") || argument("linear-demo-add-to") != nil {
             if let problem = await duplicates(card, review: review, model: model, label: label, output: output, steps: &steps) {
@@ -468,6 +474,11 @@ enum LinearDemo {
                     "addToChoice": card.linearOptions.addTo?.identifier ?? "none",
                     "addToFailed": card.addToFailed,
                     "sentText": card.linearReceipt?.sentText ?? "",
+                    "hive": model.integrations.hasHive,
+                    "agentOffered": model.dispatcher.canStartAgent(card),
+                    "agentWanted": model.dispatcher.startsAgent(card),
+                    "agentStarted": (card.linearReceipt?.agentStarted).map { $0 ? "yes" : "failed" } ?? "no",
+                    "agentSession": card.linearReceipt?.agentSession ?? "",
                     "uploadedAssets": card.linearReceipt?.assets.map { "\($0.name) \($0.kind?.rawValue ?? "image") \($0.byteCount.map { "\($0) bytes" } ?? "") → \($0.url.absoluteString)" } ?? [],
                     "clipAttachment": card.linearReceipt?.clipAttachmentID ?? "none",
                     "unlinkedClip": card.linearReceipt?.unlinkedClip ?? false,

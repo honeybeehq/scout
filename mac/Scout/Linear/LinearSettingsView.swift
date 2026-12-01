@@ -13,7 +13,7 @@ struct LinearSettings: View {
                 VStack(alignment: .leading, spacing: 16) {
                     LinearAccountSection(account: account)
                     LinearRoutingSection(account: account).id("routing")
-                    LinearFilingSection(preferences: account.preferences).id("filing")
+                    LinearFilingSection(preferences: account.preferences, hasHive: model.integrations.hasHive, agent: model.preferences.defaultAgent).id("filing")
                 }
                 .padding(20)
             }
@@ -446,6 +446,8 @@ private struct StatusLine: View {
 
 private struct LinearFilingSection: View {
     @Bindable var preferences: LinearPreferences
+    var hasHive: Bool
+    var agent: String
 
     var body: some View {
         SettingsSection(title: "Filing") {
@@ -459,6 +461,13 @@ private struct LinearFilingSection: View {
                 Toggle("", isOn: $preferences.includesVideo)
                     .toggleStyle(SignalToggleStyle())
                     .labelsHidden()
+            }
+            if hasHive {
+                SettingRow(title: "Start an agent on new issues", detail: "Starting value of each task's agent switch. Scout starts a \(agent) session in the task's repo after it creates the issue.") {
+                    Toggle("", isOn: $preferences.startsAgent)
+                        .toggleStyle(SignalToggleStyle())
+                        .labelsHidden()
+                }
             }
             SettingNote(text: "You can change the structure for each recording in the review. Issues land in the team's backlog.")
         }

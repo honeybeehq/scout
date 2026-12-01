@@ -17,6 +17,7 @@ actor LinearFiler {
         case commenting
         case updating
         case waiting(until: Date)
+        case startingAgent
     }
 
     struct Request: Sendable {
@@ -35,6 +36,7 @@ actor LinearFiler {
         var compose: @Sendable ([StoredAsset]) -> IssueDraft
         var addTo: LinearIssueRef? = nil
         var composeComment: (@Sendable ([StoredAsset], String?) -> String)? = nil
+        var startAgent: (@Sendable (LinearIssueRef) async throws -> String?)? = nil
     }
 
     typealias Report = @MainActor @Sendable (Step) -> Void
@@ -69,10 +71,30 @@ actor LinearFiler {
         let previous = tail
         let task = Task {
             await previous?.value
-            return try await self.perform(request, pending: pending, report: report)
+            let receipt = try await self.perform(request, pending: pending, report: report)
+            return await self.startingAgent(receipt, request: request, report: report)
         }
         tail = Task { _ = await task.result }
         return try await task.value
+    }
+
+    private func startingAgent(_ receipt: LinearReceipt, request: Request, report: Report) async -> LinearReceipt {
+        guard request.addTo == nil, receipt.comment == nil, let issue = receipt.issue else { return receipt }
+        var receipt = receipt
+        if request.previous?.agentStarted == true {
+            receipt.agentStarted = true
+            receipt.agentSession = request.previous?.agentSession
+            return receipt
+        }
+        guard let start = request.startAgent else { return receipt }
+        await report(.startingAgent)
+        do {
+            receipt.agentSession = try await start(issue)
+            receipt.agentStarted = true
+        } catch {
+            receipt.agentStarted = false
+        }
+        return receipt
     }
 
     private func perform(_ request: Request, pending: Pending, report: @escaping Report) async throws -> LinearReceipt {

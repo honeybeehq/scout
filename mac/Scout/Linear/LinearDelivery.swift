@@ -41,6 +41,9 @@ extension Dispatcher {
         if addTo != nil {
             composeComment = { assets, existing in IssueComposer.composeComment(assembled(assets), existing: existing) }
         }
+        let agent = addTo == nil && startsAgent(card) ? agentTask(for: card, images: images, video: video) : nil
+        var startAgent: (@Sendable (LinearIssueRef) async throws -> String?)?
+        if let agent { startAgent = { issue in try await agent.start(issue) } }
         if dryRun {
             var local = images.map { StoredAsset(provider: .linear, name: $0.lastPathComponent, url: URL(string: $0.lastPathComponent) ?? $0, contentHash: "") }
             if let video { local.insert(StoredAsset(provider: .linear, name: video.url.lastPathComponent, url: URL(string: video.url.lastPathComponent) ?? video.url, contentHash: "", kind: .video, byteCount: video.byteCount), at: 0) }
@@ -54,6 +57,10 @@ extension Dispatcher {
                 } else {
                     let header = "# \(draft.title)\n\n<!-- team \(target.team.key) · labels \(labelIDs(for: card, team: target.team.id)) · priority \(priority(for: card)) -->\n\n"
                     try (header + draft.markdown + "\n").write(to: directory.appendingPathComponent("issue.md"), atomically: true, encoding: .utf8)
+                    if let agent {
+                        let ref = LinearIssueRef(id: "<issue uuid>", identifier: "\(target.team.key)-?", url: URL(string: "https://linear.app/")!)
+                        try (agent.prompt(ref) + "\n").write(to: directory.appendingPathComponent("agent.md"), atomically: true, encoding: .utf8)
+                    }
                 }
                 card.state = .sent("\(target.label) (dry run)")
             } catch {
@@ -84,7 +91,8 @@ extension Dispatcher {
                 subIssuePosition: parent?.position,
                 compose: compose,
                 addTo: addTo?.ref,
-                composeComment: composeComment
+                composeComment: composeComment,
+                startAgent: startAgent
             )
             let receipt = try await linear.filer.file(request, pending: { [weak self, weak card] receipt in
                 guard let card else { return }
@@ -110,6 +118,55 @@ extension Dispatcher {
         } catch {
             card.state = .failed("Couldn't reach Linear.")
         }
+    }
+
+    nonisolated struct AgentTask: Sendable {
+        var client: HiveClient
+        var agent: String
+        var cwd: String
+        var title: String
+        var message: String
+
+        func prompt(_ issue: LinearIssueRef) -> String {
+            message + "\n\nLinear issue: \(issue.identifier) \(issue.url.absoluteString)\nUpdate the issue when done."
+        }
+
+        func start(_ issue: LinearIssueRef) async throws -> String? {
+            try await client.spawn(name: "scout-" + issue.identifier.lowercased(), agent: agent, cwd: cwd, title: "\(issue.identifier) \(title)", prompt: prompt(issue), idempotencyKey: "scout-linear:\(issue.id)")
+        }
+    }
+
+    func canStartAgent(_ card: SnippetCard) -> Bool {
+        integrations.hasHive && card.project != nil && card.linearOptions.addTo == nil
+    }
+
+    func startsAgent(_ card: SnippetCard) -> Bool {
+        canStartAgent(card) && (card.linearOptions.startAgent ?? linear.preferences.startsAgent)
+    }
+
+    func agentTask(for card: SnippetCard, images: [URL], video: RenderedMedia?) -> AgentTask? {
+        guard let project = card.project else { return nil }
+        let attachments = (video.map { [ComposedTask.Attachment(kind: .video, url: $0.url)] } ?? []) + images.map { ComposedTask.Attachment(kind: .image, url: $0) }
+        guard let task = try? TaskComposer.compose(card.deliverableSnippet, title: card.title, project: card.project, runtimeNotes: card.runtimeNotes, sessionDirectory: card.sessionDirectory, extraAttachments: attachments) else { return nil }
+        return AgentTask(client: integrations.hiveClient, agent: defaultAgent, cwd: project.rootPath, title: card.title, message: task.message)
+    }
+
+    func startAgent(_ card: SnippetCard) async {
+        guard var receipt = card.linearReceipt, let issue = receipt.issue, receipt.addedTo == nil, receipt.agentStarted != true, canStartAgent(card) else { return }
+        let images = await linearImages(for: card)
+        let video = includesVideo(card) ? await preparedVideo(for: card) : nil
+        guard let task = agentTask(for: card, images: images, video: video) else { return }
+        card.linearStep = .startingAgent
+        defer { card.linearStep = nil }
+        do {
+            receipt.agentSession = try await task.start(issue)
+            receipt.agentStarted = true
+        } catch {
+            receipt.agentStarted = false
+        }
+        card.linearReceipt = receipt
+        card.state = .sent(issue.identifier)
+        onCardChanged?(card)
     }
 
     func fileWithoutVideo(_ card: SnippetCard) async {

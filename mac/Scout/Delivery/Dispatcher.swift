@@ -13,7 +13,7 @@ final class Dispatcher {
     var linearParent: ((SnippetCard) async throws -> (issue: LinearIssueRef, position: Int)?)?
 
     let linear: LinearAccount
-    private let integrations: Integrations
+    let integrations: Integrations
     private let bridge: BridgeServer
     private let preferences: Preferences
     private let resolver = ProjectResolver()
