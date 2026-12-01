@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated struct FixtureLinearClient: LinearAPI {
@@ -246,12 +247,11 @@ nonisolated struct FixtureLinearClient: LinearAPI {
         let file = state.appendingPathComponent("requests.log")
         let stamp = ISO8601DateFormatter().string(from: .now)
         let entry = Data("\(stamp) \(line)\n".utf8)
-        if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile()
-            handle.write(entry)
-            try? handle.close()
-        } else {
-            try? entry.write(to: file)
+        let descriptor = open(file.path, O_WRONLY | O_CREAT | O_APPEND, S_IRUSR | S_IWUSR)
+        guard descriptor >= 0 else { return }
+        defer { close(descriptor) }
+        entry.withUnsafeBytes { bytes in
+            _ = Darwin.write(descriptor, bytes.baseAddress, bytes.count)
         }
     }
 }
