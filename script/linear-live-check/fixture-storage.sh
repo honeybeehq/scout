@@ -28,9 +28,19 @@ cp "$SESSION/review.json" "$OUT/retry-review.json"
 cp "$STATE/requests.log" "$OUT/retry-requests.log"
 STATE=$ROOT/state-size SESSION=$ROOT/session-size
 mkdir -p "$STATE"
-SCOUT_LINEAR_FIXTURE_MAX_BYTES=1000 scout size first --linear-demo-include-video
+LIMIT=$(python3 - "$OUT/retry-review.json" <<'PYLIMIT'
+import json, sys
+assets = json.load(open(sys.argv[1]))['tasks'][0]['linearReceipt']['assets']
+video = next(a['byteCount'] for a in assets if a.get('kind') == 'video')
+images = [a['byteCount'] for a in assets if a.get('kind') != 'video']
+assert images and max(images) < video, (images, video)
+print(video - 1)
+PYLIMIT
+)
+printf '%s\n' "$LIMIT" > "$OUT/size-limit.txt"
+SCOUT_LINEAR_FIXTURE_MAX_BYTES=$LIMIT scout size first --linear-demo-include-video --linear-demo-redact
 cp "$STATE/requests.log" "$OUT/size-requests.log"
-scout without-video without-video
+SCOUT_LINEAR_FIXTURE_MAX_BYTES=$LIMIT scout without-video without-video
 cp "$STATE/requests.log" "$OUT/without-video-requests.log"
 python3 - "$OUT" <<'PY' | tee "$OUT/storage-log.txt"
 import json, pathlib, sys
@@ -62,8 +72,8 @@ assert size['videoFailed'] and size['videoRecovery'] == 'File without video', si
 assert 'too big' in size['state'], size
 requests = (out / 'size-requests.log').read_text()
 assert 'fileUpload(' not in requests and 'PUT upload' not in requests, requests
-print('PASS: provider maxBytes=1000 rejected the batch before any upload; recovery: File without video.')
+print('PASS: provider maxBytes=' + (out / 'size-limit.txt').read_text().strip() + ' rejected the video before any upload; recovery: File without video.')
 assert 'sent' in final('without-video')['state'], final('without-video')
 assert not final('without-video')['includeVideo'], final('without-video')
-print('PASS: File without video filed the issue with its image and no clip.')
+print('PASS: File without video filed the issue with its image and no clip, under the same limit.')
 PY

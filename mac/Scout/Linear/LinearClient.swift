@@ -15,6 +15,7 @@ nonisolated enum LinearError: Error, Equatable, Sendable {
     case uploadFailed
     case videoUploadFailed
     case tooLarge
+    case imageTooLarge
     case server(String)
 
     var message: String {
@@ -34,6 +35,7 @@ nonisolated enum LinearError: Error, Equatable, Sendable {
         case .uploadFailed: "An image couldn't be uploaded to Linear."
         case .videoUploadFailed: "The video couldn't be uploaded to Linear."
         case .tooLarge: "The video is too big for Linear."
+        case .imageTooLarge: "An image is too big for Linear."
         case .server(let message): message
         }
     }

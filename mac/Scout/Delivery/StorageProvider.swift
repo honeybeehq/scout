@@ -66,8 +66,8 @@ nonisolated protocol StorageProvider: Sendable {
 
 nonisolated extension StorageProvider {
     func validate(_ assets: [LocalAsset]) throws {
-        if let maxBytes, assets.contains(where: { $0.byteCount > maxBytes }) {
-            throw LinearError.tooLarge
+        if let maxBytes, let asset = assets.first(where: { $0.byteCount > maxBytes }) {
+            throw asset.kind == .video ? LinearError.tooLarge : LinearError.imageTooLarge
         }
     }
 }

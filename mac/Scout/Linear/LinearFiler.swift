@@ -90,7 +90,11 @@ actor LinearFiler {
             var kept = reusableAssets(request, video: video, storage: storage)
             if let video, !kept.contains(where: \.isVideo) {
                 kept.insert(try await upload(video, to: storage, report: report), at: 0)
-                await pending(LinearReceipt(key: request.key, status: .filed(existing.ref), assets: kept, parent: existing.parent))
+                var checkpoint = request.previous ?? LinearReceipt(key: request.key, status: .filed(existing.ref), assets: [])
+                checkpoint.status = .filed(existing.ref)
+                checkpoint.assets = kept
+                checkpoint.parent = existing.parent
+                await pending(checkpoint)
             }
             let attached = kept.contains(where: \.isVideo) ? request.previous?.clipAttachmentID : nil
             var receipt = LinearReceipt(key: request.key, status: .filed(existing.ref), assets: kept, clipAttachmentID: attached, unlinkedClip: request.previous?.unlinkedClip, parent: existing.parent)
@@ -199,10 +203,12 @@ actor LinearFiler {
         let images = request.images.compactMap { LocalAsset.image(at: $0) }
         let assets = [video].compactMap { $0 } + images
         try storage.validate(assets)
-        var receipt = LinearReceipt(key: request.key, status: .pending, assets: reusableAssets(request, video: video, storage: storage))
+        var receipt = request.previous ?? LinearReceipt(key: request.key, status: .pending, assets: [])
+        receipt.assets = reusableAssets(request, video: video, storage: storage)
         var stored: [StoredAsset] = []
         for (index, asset) in assets.enumerated() {
-            if let done = receipt.asset(contentHash: asset.contentHash, provider: storage.id) {
+            if var done = receipt.asset(contentHash: asset.contentHash, provider: storage.id) {
+                done.name = asset.kind == .video ? "clip.mp4" : asset.url.lastPathComponent
                 stored.append(done)
                 continue
             }
@@ -210,7 +216,7 @@ actor LinearFiler {
             if asset.kind == .video {
                 uploaded = try await upload(asset, to: storage, report: report)
             } else {
-                await report(.uploading(index + 1, of: assets.count))
+                await report(.uploading(index + 1 - (video == nil ? 0 : 1), of: images.count))
                 uploaded = try await retrying(report) { try await storage.store(asset, name: asset.url.lastPathComponent) { _, _ in } }
             }
             stored.append(uploaded)
