@@ -28,13 +28,14 @@ cp "$SESSION/review.json" "$OUT/retry-review.json"
 cp "$STATE/requests.log" "$OUT/retry-requests.log"
 STATE=$ROOT/state-size SESSION=$ROOT/session-size
 mkdir -p "$STATE"
-LIMIT=$(python3 - "$OUT/retry-review.json" <<'PYLIMIT'
+scout size-open none --linear-demo-include-video --linear-demo-redact
+LIMIT=$(python3 - "$OUT/retry-review.json" "$OUT/size-open.json" <<'PYLIMIT'
 import json, sys
 assets = json.load(open(sys.argv[1]))['tasks'][0]['linearReceipt']['assets']
-video = next(a['byteCount'] for a in assets if a.get('kind') == 'video')
+video = next(s['upload']['bytes'] for s in json.load(open(sys.argv[2])) if s.get('step') == 'video prepared')
 images = [a['byteCount'] for a in assets if a.get('kind') != 'video']
 assert images and max(images) < video, (images, video)
-print(video - 1)
+print((max(images) + video) // 2)
 PYLIMIT
 )
 printf '%s\n' "$LIMIT" > "$OUT/size-limit.txt"

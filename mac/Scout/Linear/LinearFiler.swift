@@ -93,6 +93,7 @@ actor LinearFiler {
                 var checkpoint = request.previous ?? LinearReceipt(key: request.key, status: .filed(existing.ref), assets: [])
                 checkpoint.status = .filed(existing.ref)
                 checkpoint.assets = kept
+                checkpoint.clipAttachmentID = nil
                 checkpoint.parent = existing.parent
                 await pending(checkpoint)
             }
@@ -205,6 +206,7 @@ actor LinearFiler {
         try storage.validate(assets)
         var receipt = request.previous ?? LinearReceipt(key: request.key, status: .pending, assets: [])
         receipt.assets = reusableAssets(request, video: video, storage: storage)
+        if !receipt.assets.contains(where: \.isVideo) { receipt.clipAttachmentID = nil }
         var stored: [StoredAsset] = []
         for (index, asset) in assets.enumerated() {
             if var done = receipt.asset(contentHash: asset.contentHash, provider: storage.id) {
