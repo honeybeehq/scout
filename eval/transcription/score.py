@@ -97,6 +97,7 @@ def main():
     p.add_argument("--variants", default="a,b,c,d")
     p.add_argument("--details", action="store_true", help="print per-term results (private data: never paste into a proof)")
     p.add_argument("--json", help="write the full score table here")
+    p.add_argument("--allow-drafts", action="store_true", help="score references even without a leading '# corrected' line")
     args = p.parse_args()
     variants = args.variants.split(",")
     rows, totals = [], {v: {"ref_words": 0, "errors": 0, "terms": 0, "terms_wrong": 0, "terms_not_exact": 0, "files": 0} for v in variants}
@@ -104,6 +105,12 @@ def main():
         name = os.path.splitext(os.path.basename(ref_path))[0]
         with open(ref_path) as f:
             reference = f.read()
+        lines = reference.splitlines()
+        corrected = bool(lines) and lines[0].strip() == "# corrected"
+        reference = "\n".join(l for l in lines if not l.startswith("#"))
+        if not args.allow_drafts and (not corrected or "[?" in reference):
+            print(f"skipping {name}: not marked corrected or unresolved [? markers remain", file=sys.stderr)
+            continue
         for v in variants:
             hyp_path = os.path.join(args.hyps, f"{name}.{v}.json")
             if not os.path.exists(hyp_path):
