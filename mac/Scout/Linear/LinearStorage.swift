@@ -6,10 +6,17 @@ nonisolated struct LinearStorage: StorageProvider {
     let teamID: String
 
     var id: StorageProviderID { .linear }
-    var maxBytes: Int? { nil }
+    var maxBytes: Int? {
+        let measuredLimit = 1_073_741_824
+        if api is FixtureLinearClient,
+           let limit = ProcessInfo.processInfo.environment["SCOUT_LINEAR_FIXTURE_MAX_BYTES"].flatMap(Int.init), limit >= 0 {
+            return min(limit, measuredLimit)
+        }
+        return measuredLimit
+    }
 
     func store(_ asset: LocalAsset, name: String, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> StoredAsset {
-        if let maxBytes, asset.byteCount > maxBytes { throw LinearError.tooLarge }
+        try validate([asset])
         let operation = LinearOperations.fileUpload(contentType: asset.contentType, filename: name, size: asset.byteCount, teamID: teamID)
         let reply: LinearOperations.FileUploadData.Payload
         do {
@@ -29,6 +36,6 @@ nonisolated struct LinearStorage: StorageProvider {
 
     private static func meansTooLarge(_ message: String) -> Bool {
         let lowered = message.lowercased()
-        return lowered.contains("too large") || lowered.contains("file size") || lowered.contains("exceeds")
+        return lowered.contains("too large") || lowered.contains("file size") || lowered.contains("exceeds") || lowered.contains("int cannot represent")
     }
 }

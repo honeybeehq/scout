@@ -53,6 +53,7 @@ nonisolated struct StoredAsset: Codable, Hashable, Sendable {
     var contentHash: String
     var kind: LocalAsset.Kind?
     var byteCount: Int?
+    var expiresAt: Date?
 
     var isVideo: Bool { kind == .video }
 }
@@ -61,4 +62,12 @@ nonisolated protocol StorageProvider: Sendable {
     var id: StorageProviderID { get }
     var maxBytes: Int? { get }
     func store(_ asset: LocalAsset, name: String, progress: @escaping @Sendable (Int, Int) -> Void) async throws -> StoredAsset
+}
+
+nonisolated extension StorageProvider {
+    func validate(_ assets: [LocalAsset]) throws {
+        if let maxBytes, assets.contains(where: { $0.byteCount > maxBytes }) {
+            throw LinearError.tooLarge
+        }
+    }
 }

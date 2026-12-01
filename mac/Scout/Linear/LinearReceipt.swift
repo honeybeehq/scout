@@ -16,6 +16,16 @@ nonisolated struct LinearReceipt: Codable, Hashable, Sendable {
     var parent: LinearIssueRef?
     var comment: LinearCommentRef?
 
+    var assetsByContentHash: [String: StoredAsset] {
+        Dictionary(assets.map { ($0.contentHash, $0) }, uniquingKeysWith: { _, latest in latest })
+    }
+
+    func asset(contentHash: String, provider: StorageProviderID) -> StoredAsset? {
+        assetsByContentHash[contentHash].flatMap {
+            $0.provider == provider && ($0.expiresAt.map { $0 > .now } ?? true) ? $0 : nil
+        }
+    }
+
     var video: StoredAsset? {
         assets.first(where: \.isVideo)
     }

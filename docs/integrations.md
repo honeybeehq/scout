@@ -23,6 +23,20 @@ Linear is a destination like a hive session. The personal API key lives only in 
 - **Queue and limits.** Filing is serial. Offline errors retry after 2, 8 and 30 s; `RATELIMITED` waits until the reset time and shows when filing continues.
 - **Untrusted replies.** Every reply is decoded into narrow types; issue URLs must be `https://linear.app/…`, asset URLs `https://uploads.linear.app/…`. Remote text is shown as plain text and never fed to the summariser. Debug builds refuse mutations outside `SCOUT_LINEAR_TEST_TEAM`.
 
+### Storage providers
+
+Linear file storage is the only implemented provider. `linear.storage` selects it per filing and defaults to `linear`; there is no provider picker while it is the only option. The provider reports a conservative maximum of 1 GiB (1,073,741,824 bytes): live probes accepted that size, while 2 GiB failed GraphQL's signed 32-bit `Int`. Scout checks the entire asset batch before the first upload and maps oversized video to **File without video**. The provider also checks direct calls before requesting an upload URL.
+
+Each completed upload is saved immediately in the task's receipt. Receipt lookup uses the SHA-256 content hash and provider, so retrying after a network failure uploads only missing assets. The existing receipt array remains readable; its hash index is derived when needed. `StoredAsset.expiresAt` carries link expiry (`nil` for Linear's permanent workspace-private asset links); expired receipts are not reused.
+
+### S3-compatible storage — designed, build later
+
+S3 is deferred and has no implementation or Settings UI. A future `S3Storage` would take endpoint, region, bucket, key prefix and `publicBaseURL`. Access key and secret would live only in the Keychain under `com.trmdy.scout.s3`.
+
+The design uses one streaming HTTPS PUT, AWS Signature V4 with CryptoKit HMAC-SHA256 and `UNSIGNED-PAYLOAD`, and path-style addressing for R2, B2, MinIO and Garage. Object keys would be `<prefix>/<session-id>/<snippet-id>/<content-hash>.<extension>`, making repeated uploads converge by content. No extra package is planned.
+
+The lasting link requires a public-read bucket or CDN/custom domain through `publicBaseURL`. Presigned GET links expire within seven days and would leave broken issue links. Public but unguessable object URLs offer weaker privacy than Linear's workspace-private assets; future Settings must explain this before enabling uploads. A connection check would PUT and HEAD a 1 KB object against the user's endpoint. The original estimate was about 250 lines and one focused day, but endpoint verification and a product need are prerequisites. Tormod's decision is to keep this designed and build it later.
+
 ## Optional hive and Apiary integration
 
 hive manages coding-agent sessions. Apiary is a desktop workspace for those sessions. Apiary panes are hive sessions (tagged `apiary:workspace=<id>`), so one hive client reaches both. The following sections describe their developer protocols. A Champion is Apiary’s named agent for a workspace.

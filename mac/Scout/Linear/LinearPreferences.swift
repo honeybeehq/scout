@@ -77,6 +77,10 @@ final class LinearPreferences {
         didSet { defaults.set(manualStructure.rawValue, forKey: "linear.structure.manual") }
     }
 
+    var storage: StorageProviderID {
+        didSet { defaults.set(storage.rawValue, forKey: "linear.storage") }
+    }
+
     var includesVideo: Bool {
         didSet { defaults.set(includesVideo, forKey: "linear.includeVideo") }
     }
@@ -87,12 +91,14 @@ final class LinearPreferences {
             "linear.structure.automatic": Self.initialAutomaticStructure.rawValue,
             "linear.structure.manual": Self.initialManualStructure.rawValue,
             "linear.includeVideo": Self.initialIncludesVideo,
+            "linear.storage": StorageProviderID.linear.rawValue,
         ])
         defaultTeam = Self.load(LinearTeam.self, from: defaults, key: "linear.defaultTeam")
         defaultProject = Self.load(LinearProjectRef.self, from: defaults, key: "linear.defaultProject")
         routes = Self.load([LinearRoute].self, from: defaults, key: "linear.routes") ?? []
         automaticStructure = LinearStructure(rawValue: defaults.string(forKey: "linear.structure.automatic") ?? "") ?? Self.initialAutomaticStructure
         manualStructure = LinearStructure(rawValue: defaults.string(forKey: "linear.structure.manual") ?? "") ?? Self.initialManualStructure
+        storage = StorageProviderID(rawValue: defaults.string(forKey: "linear.storage") ?? "") ?? .linear
         includesVideo = defaults.bool(forKey: "linear.includeVideo")
     }
 
