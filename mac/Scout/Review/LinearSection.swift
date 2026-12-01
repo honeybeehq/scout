@@ -19,6 +19,9 @@ struct LinearSection: View {
                 SettingRow(title: "Labels", detail: nil) { labels }
                 SettingRow(title: "Priority", detail: nil) { priority }
                 SettingRow(title: "Video", detail: videoDetail) { video }
+                if model.dispatcher.canStartAgent(card) || card.linearReceipt?.agentStarted != nil {
+                    SettingRow(title: "Agent", detail: agentDetail) { agent }
+                }
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,6 +209,31 @@ struct LinearSection: View {
             .disabled(card.isLocked || !card.hasRecording)
             .help(card.hasRecording ? "Upload this task's clip to Linear" : "This task has no recording")
         }
+    }
+
+    private var startsAgent: Bool { model.dispatcher.startsAgent(card) }
+
+    private var agent: some View {
+        Toggle("", isOn: Binding(
+            get: { card.linearReceipt?.agentStarted == true || (!card.isLocked && startsAgent) },
+            set: { value in
+                card.linearOptions.startAgent = value
+                review.edited(card)
+            }
+        ))
+        .toggleStyle(SignalToggleStyle())
+        .accessibilityLabel("Start an agent on this issue")
+        .disabled(card.isLocked)
+        .help("Start an agent on this issue after Scout creates it")
+    }
+
+    private var agentDetail: String {
+        let repo = card.project?.name ?? card.project.map { URL(fileURLWithPath: $0.rootPath).lastPathComponent } ?? "the repo"
+        if let issue = card.linearReceipt?.issue, let started = card.linearReceipt?.agentStarted {
+            return started ? "Started scout-\(issue.identifier.lowercased()) in \(repo)." : "The agent didn't start. The issue is filed."
+        }
+        if card.isLocked { return "Off. Only the issue was filed." }
+        return startsAgent ? "Starts a \(model.dispatcher.defaultAgent) session in \(repo) once the issue exists." : "Off. Only the issue is filed."
     }
 
     private var videoDetail: String {

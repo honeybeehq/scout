@@ -483,6 +483,26 @@ private struct HandoffBar: View {
                             .buttonStyle(QuietButtonStyle())
                             .fixedSize()
                             .disabled(link == nil)
+                            if receipt.agentStarted == true {
+                                let session = receipt.agentSession.flatMap { URL(string: "apiary://bee/\($0)") }
+                                Button("Open session") {
+                                    if let session { NSWorkspace.shared.open(session) }
+                                }
+                                .buttonStyle(QuietButtonStyle())
+                                .fixedSize()
+                                .disabled(session == nil || model.integrations.apiary == .missing)
+                                .help(Text(verbatim: "Open scout-\(issue.identifier.lowercased()) in Apiary"))
+                            } else if receipt.agentStarted == false {
+                                Button("Start agent") {
+                                    Task {
+                                        await model.dispatcher.startAgent(card)
+                                        review.save()
+                                    }
+                                }
+                                .buttonStyle(QuietButtonStyle())
+                                .fixedSize()
+                                .disabled(card.linearStep != nil || !model.dispatcher.canStartAgent(card))
+                            }
                             Spacer(minLength: 0)
                         }
                     }
@@ -616,6 +636,7 @@ private struct HandoffBar: View {
         case .commenting: "Adding the comment…"
         case .updating: "Updating the issue's clip…"
         case .waiting(let until): "Linear asked Scout to slow down. Continues at \(until.formatted(date: .omitted, time: .shortened))."
+        case .startingAgent: "Starting an agent…"
         }
     }
 

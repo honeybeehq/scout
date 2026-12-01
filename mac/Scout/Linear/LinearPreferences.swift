@@ -51,6 +51,7 @@ final class LinearPreferences {
     static let initialAutomaticStructure = LinearStructure.perTask
     static let initialManualStructure = LinearStructure.parent
     static let initialIncludesVideo = false
+    static let initialStartsAgent = false
 
     let defaults: UserDefaults
 
@@ -85,6 +86,10 @@ final class LinearPreferences {
         didSet { defaults.set(includesVideo, forKey: "linear.includeVideo") }
     }
 
+    var startsAgent: Bool {
+        didSet { defaults.set(startsAgent, forKey: "linear.startAgent") }
+    }
+
     init(defaults: UserDefaults) {
         self.defaults = defaults
         defaults.register(defaults: [
@@ -92,6 +97,7 @@ final class LinearPreferences {
             "linear.structure.manual": Self.initialManualStructure.rawValue,
             "linear.includeVideo": Self.initialIncludesVideo,
             "linear.storage": StorageProviderID.linear.rawValue,
+            "linear.startAgent": Self.initialStartsAgent,
         ])
         defaultTeam = Self.load(LinearTeam.self, from: defaults, key: "linear.defaultTeam")
         defaultProject = Self.load(LinearProjectRef.self, from: defaults, key: "linear.defaultProject")
@@ -100,6 +106,7 @@ final class LinearPreferences {
         manualStructure = LinearStructure(rawValue: defaults.string(forKey: "linear.structure.manual") ?? "") ?? Self.initialManualStructure
         storage = StorageProviderID(rawValue: defaults.string(forKey: "linear.storage") ?? "") ?? .linear
         includesVideo = defaults.bool(forKey: "linear.includeVideo")
+        startsAgent = defaults.bool(forKey: "linear.startAgent")
     }
 
     func structure(for segmentation: Segmentation) -> LinearStructure {

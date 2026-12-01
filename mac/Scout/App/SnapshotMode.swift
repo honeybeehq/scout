@@ -69,7 +69,7 @@ enum SnapshotMode {
     }
 
     static var linearScrollAnchor: String? {
-        directory != nil && linearState == .mappings ? "routing" : nil
+        directory != nil && linearState == .mappings ? "routing" : settingsScrollAnchor
     }
 
     static var settingsScrollAnchor: String? {
