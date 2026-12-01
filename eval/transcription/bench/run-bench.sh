@@ -11,4 +11,4 @@ for i in $(seq 1 "$repeats"); do
   done
 done
 for v in ${(s:,:)variants}; do cp "$out/bench.$v.run1.json" "$out/bench.$v.json"; done
-python3 -I "$here/../score.py" --refs "$here/refs" --hyps "$out" --variants "$variants"
+python3 -I "$here/../score.py" --allow-drafts --refs "$here/refs" --hyps "$out" --variants "$variants"
