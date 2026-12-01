@@ -19,11 +19,11 @@ scout() {
 defaults delete "$BUNDLE.linear-demo" 2>/dev/null || true
 STATE=$ROOT/state-partial SESSION=$ROOT/session-partial
 mkdir -p "$STATE"
-SCOUT_LINEAR_FIXTURE_CUT_AFTER_UPLOADS=1 scout partial first --linear-demo-include-video
+SCOUT_LINEAR_FIXTURE_CUT_AFTER_UPLOADS=1 scout partial first --linear-demo-include-video --linear-demo-redact
 cp "$SESSION/review.json" "$OUT/partial-review.json"
 cp "$STATE/requests.log" "$OUT/partial-requests.log"
 : > "$STATE/requests.log"
-scout retry first --linear-demo-include-video
+scout retry first --linear-demo-include-video --linear-demo-redact
 cp "$SESSION/review.json" "$OUT/retry-review.json"
 cp "$STATE/requests.log" "$OUT/retry-requests.log"
 STATE=$ROOT/state-size SESSION=$ROOT/session-size
