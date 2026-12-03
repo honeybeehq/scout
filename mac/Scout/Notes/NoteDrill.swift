@@ -21,6 +21,7 @@ enum NoteDrill {
     private static var target: String { argument("note-target") ?? "scout" }
     private static var deliveryLog: URL? { argument("note-log").map { URL(fileURLWithPath: $0) } }
     private static var payloads: URL? { argument("note-payloads").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    private static var occluded: Bool { ProcessInfo.processInfo.arguments.contains("--note-occluded") }
     private static var keyDelay: Duration { .milliseconds(Int(argument("note-key-ms") ?? "") ?? 45) }
 
     private static var events: [[String: Any]] = []
@@ -241,9 +242,24 @@ enum NoteDrill {
             try? await Task.sleep(for: .milliseconds(350))
             await shotDisplay("\(name)-1-aim")
             let point = CGPoint(x: window.frame.midX, y: window.frame.minY + min(window.frame.height * 0.4, 260))
-            notes.aim.press(at: point)
-            notes.aim.released(at: point)
+            if NoteDrill.occluded {
+                if let element = NoteAim.chain(at: point, inside: window, inWindowApp: true).first {
+                    notes.aim.finish(.element(element, window: window))
+                } else {
+                    notes.aim.finish(.window(window))
+                }
+            } else {
+                notes.aim.press(at: point)
+                notes.aim.released(at: point)
+            }
             _ = await NoteDrill.waitFor(6) { notes.card.isOpen && !notes.capturing && !notes.captures.isEmpty }
+            if NoteDrill.occluded {
+                notes.simulateHotkey()
+                _ = await NoteDrill.waitFor(2) { notes.aim.isActive }
+                notes.aim.mode = .window
+                notes.aim.finish(.window(window))
+                _ = await NoteDrill.waitFor(6) { notes.card.isOpen && !notes.capturing && notes.captures.count >= 2 }
+            }
             row["element"] = notes.captures.last.map { ["title": $0.title, "kind": $0.kind.rawValue, "place": $0.place?.summary ?? ""] } ?? [:]
             row["problemAfterElement"] = notes.problem?.message ?? ""
             shotCard("\(name)-2-element")

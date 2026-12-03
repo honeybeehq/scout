@@ -145,7 +145,7 @@ final class NoteAim {
         onFinish?(nil)
     }
 
-    private func finish(_ result: NoteAimResult) {
+    func finish(_ result: NoteAimResult) {
         capturing = true
         end()
         onFinish?(result)
@@ -176,9 +176,9 @@ final class NoteAim {
         return (window, chain(at: point, inside: window))
     }
 
-    nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?) -> [NoteElement] {
+    nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
         let own = ProcessInfo.processInfo.processIdentifier
-        var hit = AXElement.systemWide.element(at: point)
+        var hit = inWindowApp ? window.flatMap { AXElement.application($0.pid).element(at: point) } : AXElement.systemWide.element(at: point)
         if hit?.processID == own || hit == nil, let pid = window?.pid {
             hit = AXElement.application(pid).element(at: point)
         }
