@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import ServiceManagement
 import SwiftUI
 
@@ -192,9 +193,7 @@ private struct GeneralSettings: View {
                 SettingRow(title: "Discard recording", detail: "While scouting, asks to discard; press it again to delete the recording. Esc keeps it.") {
                     KeyHint(model.discardShortcut.symbols.joined(), large: true)
                 }
-                SettingRow(title: "Send as immediate", detail: "In the destination sheet, ↩ sends a polish drop the agent handles on its own. This shortcut asks it to stop and fix it now. Saying “fix now” at the start or end does the same.") {
-                    ImmediateShortcutField()
-                }
+                ImmediateShortcutRow()
             }
             SplittingSection()
             SettingsSection(title: "App") {
@@ -435,46 +434,60 @@ private struct SDKSettings: View {
     }
 }
 
-private struct ImmediateShortcutField: View {
-    @Environment(AppModel.self) private var model
-    @State private var recording = false
-    @State private var monitor: Any?
+@Observable
+final class ShortcutRecorder {
+    private(set) var recording = false
+    @ObservationIgnored private var monitor: Any?
 
-    var body: some View {
-        HStack(spacing: 8) {
-            KeyHint(recording ? "Press keys…" : model.preferences.immediateShortcut.label, large: true)
-                .opacity(recording ? 0.6 : 1)
-            if !recording, model.preferences.immediateShortcut != .immediateSend {
-                Button("Reset") { model.preferences.immediateShortcut = .immediateSend }
-                    .buttonStyle(QuietButtonStyle())
-            }
-            Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }
-                .buttonStyle(SecondaryButtonStyle())
-        }
-        .onDisappear(perform: stop)
-        .help(recording ? "Press the new shortcut with ⌘, ⌃ or ⌥. Esc cancels." : "Change the shortcut that sends as immediate")
-    }
-
-    private func start() {
+    func start(_ apply: @escaping (KeyShortcut) -> Void) {
+        stop()
         recording = true
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == 53 {
-                stop()
+                self?.stop()
                 return nil
             }
             guard let shortcut = KeyShortcut(event: event) else {
                 NSSound.beep()
                 return nil
             }
-            model.preferences.immediateShortcut = shortcut
-            stop()
+            apply(shortcut)
+            self?.stop()
             return nil
         }
     }
 
-    private func stop() {
+    func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         recording = false
+    }
+}
+
+struct ImmediateShortcutRow: View {
+    var body: some View {
+        SettingRow(title: "Send as immediate", detail: "In the destination sheet, ↩ sends a polish drop the agent handles on its own. This shortcut asks it to stop and fix it now. Saying “fix now” at the start or end does the same.") {
+            ImmediateShortcutField()
+        }
+    }
+}
+
+private struct ImmediateShortcutField: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let recorder = model.immediateRecorder
+        HStack(spacing: 8) {
+            KeyHint(recorder.recording ? "Press keys…" : model.preferences.immediateShortcut.label, large: true)
+                .opacity(recorder.recording ? 0.6 : 1)
+            if !recorder.recording, model.preferences.immediateShortcut != .immediateSend {
+                Button("Reset") { model.preferences.immediateShortcut = .immediateSend }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            Button(recorder.recording ? "Cancel" : "Change") { recorder.recording ? recorder.stop() : model.recordImmediateShortcut() }
+                .buttonStyle(SecondaryButtonStyle())
+        }
+        .onDisappear { recorder.stop() }
+        .help(recorder.recording ? "Press the new shortcut with ⌘, ⌃ or ⌥. Esc cancels." : "Change the shortcut that sends as immediate")
     }
 }

@@ -4,6 +4,7 @@ import Carbon.HIToolbox
 import Foundation
 import FoundationModels
 import ScoutCore
+import SwiftUI
 
 enum SimulationMode {
     private static func argument(_ name: String) -> String? {
@@ -515,6 +516,9 @@ enum SimulationMode {
                 "selected": picker.model.selected.map { "\($0.kind):\($0.id):\($0.title)" } ?? "",
             ]
         }
+        if let keys = argument("remap-immediate") {
+            result["remap"] = await remapImmediate(model: model, keys: keys, output: output)
+        }
         await waitFor(3) { picker.model.source != .loading }
         result["opened"] = state()
         let selectedAtOpen = picker.model.selected?.key
@@ -599,6 +603,36 @@ enum SimulationMode {
         result["suggestRequestsTotal"] = model.suggestions.requests
         try? await Task.sleep(for: .milliseconds(1800))
         return result
+    }
+
+    private static func remapImmediate(model: AppModel, keys: String, output: URL) async -> [String: Any] {
+        let before = model.preferences.immediateShortcut.label
+        func shot(_ name: String) {
+            for scheme in [ColorScheme.dark, .light] {
+                let renderer = ImageRenderer(content: ImmediateShortcutRow().environment(model).frame(width: 560).padding(.horizontal, 16).background(Palette.surface).environment(\.colorScheme, scheme))
+                renderer.scale = 2
+                if let image = renderer.cgImage {
+                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("settings-immediate-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+                }
+            }
+        }
+        shot("1-before")
+        model.recordImmediateShortcut()
+        try? await Task.sleep(for: .milliseconds(150))
+        shot("2-recording")
+        var flags: NSEvent.ModifierFlags = []
+        let parts = keys.lowercased().split(separator: "-")
+        if parts.contains("ctrl") { flags.insert(.control) }
+        if parts.contains("opt") { flags.insert(.option) }
+        if parts.contains("shift") { flags.insert(.shift) }
+        if parts.contains("cmd") { flags.insert(.command) }
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            NSApp.postEvent(event, atStart: false)
+        }
+        await waitFor(2) { !model.immediateRecorder.recording }
+        try? await Task.sleep(for: .milliseconds(150))
+        shot("3-after")
+        return ["before": before, "after": model.preferences.immediateShortcut.label, "stillRecording": model.immediateRecorder.recording]
     }
 
     private static func suggestionReport(_ model: AppModel, selectedAtOpen: String?, rowsAtOpen: [String]) -> [String: Any] {

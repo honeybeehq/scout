@@ -27,6 +27,7 @@ final class AppModel {
     @ObservationIgnored private var finishPressedAt: ContinuousClock.Instant?
     @ObservationIgnored private var dropsCheckedAt: ContinuousClock.Instant?
     let preferences = Preferences()
+    let immediateRecorder = ShortcutRecorder()
     let whisperModels = WhisperModelStore(folder: SimulationMode.whisperModelFolder ?? WhisperModelStore.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder)
     let linear: LinearAccount
     private(set) var session: ScoutingSession?
@@ -886,6 +887,13 @@ final class AppModel {
         picker.model.confirm("On the clipboard")
         picker.compact()
         picker.close(after: .milliseconds(700))
+    }
+
+    func recordImmediateShortcut() {
+        immediateRecorder.start { [preferences] shortcut in
+            preferences.immediateShortcut = shortcut
+            NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
+        }
     }
 
     func copyLastWalkthrough() {
