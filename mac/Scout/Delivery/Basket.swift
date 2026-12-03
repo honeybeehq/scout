@@ -1,0 +1,252 @@
+import Foundation
+import Observation
+import ScoutCore
+import ScoutRanking
+
+nonisolated struct BasketContext: Codable, Hashable, Sendable {
+    nonisolated enum Source: String, Codable, Hashable, Sendable {
+        case voice
+        case task
+        case written
+        case canvas
+    }
+
+    var source: Source
+    var destination: ScoutEnvelope.Destination?
+
+    init(source: Source, destination: ScoutEnvelope.Destination? = nil) {
+        self.source = source
+        self.destination = destination
+    }
+}
+
+nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
+    nonisolated struct Assignment: Codable, Hashable, Sendable {
+        var destination: ScoutEnvelope.Destination
+        var reason: ScoutEnvelope.RouteReason
+
+        var key: String { "\(destination.kind):\(destination.id)" }
+    }
+
+    var id: String
+    var capture: ScoutEnvelope.Capture
+    var context: BasketContext
+    var addedAt: Date
+    var assignment: Assignment?
+    var batchId: String?
+    var problem: String?
+
+    var title: String {
+        let words = capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        if let title = capture.title, !title.isEmpty, title != "Walkthrough" { return title }
+        return words.isEmpty ? (capture.kind == .written ? "Note" : "Recording") : words
+    }
+
+    var excerpt: String {
+        capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    var place: String? {
+        let host = capture.context.url.flatMap { URLComponents(string: $0)?.host }
+        let parts = [capture.context.app, host].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var routeKey: String? {
+        if let root = capture.context.project?.root { return "project:" + root }
+        if let host = capture.context.url.flatMap({ URLComponents(string: $0)?.host }) { return "host:" + host.lowercased() }
+        return capture.context.bundleId.map { "app:" + $0 }
+    }
+}
+
+@Observable
+final class Basket {
+    private struct Stored: Codable {
+        var items: [BasketItem]
+        var routes: [String: ScoutEnvelope.Destination]
+        var lastAddedAt: Date?
+    }
+
+    static let collectingKey = "basket.collecting"
+
+    private(set) var items: [BasketItem] = []
+    private(set) var lastAddedAt: Date?
+    private(set) var routes: [String: ScoutEnvelope.Destination] = [:]
+    var isOn: Bool {
+        didSet {
+            guard isOn != oldValue else { return }
+            UserDefaults.standard.set(isOn, forKey: Self.collectingKey)
+            NSLog("[scout-basket] dogfood mode %@", isOn ? "on" : "off")
+        }
+    }
+    @ObservationIgnored var onAdd: ((BasketItem) -> Void)?
+    @ObservationIgnored private let file: URL?
+
+    init(file: URL?) {
+        self.file = file
+        let requested = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--basket=") }.map { $0.dropFirst("--basket=".count) == "on" }
+        isOn = requested ?? UserDefaults.standard.bool(forKey: Self.collectingKey)
+        guard let file, let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        items = stored.items
+        routes = stored.routes
+        lastAddedAt = stored.lastAddedAt
+        if !items.isEmpty { NSLog("[scout-basket] %d captures waiting in the basket", items.count) }
+    }
+
+    static var file: URL { ScoutPaths.support.appendingPathComponent("basket.json") }
+
+    var count: Int { items.count }
+
+    func add(captures: [ScoutEnvelope.Capture], context: BasketContext) {
+        let now = Date()
+        for capture in captures where !items.contains(where: { $0.id == capture.id }) {
+            var item = BasketItem(id: capture.id, capture: capture, context: context, addedAt: now)
+            if let destination = context.destination {
+                item.assignment = .init(destination: destination, reason: .user)
+            }
+            items.append(item)
+            NSLog("[scout-basket] added %@ (%@), %d in the basket", capture.id, context.source.rawValue, items.count)
+            onAdd?(item)
+        }
+        lastAddedAt = now
+        save()
+    }
+
+    func remove(_ ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        items.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    func assign(_ id: String, to destination: ScoutEnvelope.Destination, reason: ScoutEnvelope.RouteReason) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].assignment = .init(destination: destination, reason: reason)
+        save()
+    }
+
+    func mark(_ ids: Set<String>, batch: String?, problem: String? = nil) {
+        for index in items.indices where ids.contains(items[index].id) {
+            items[index].batchId = batch
+            items[index].problem = problem
+        }
+        save()
+    }
+
+    func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {
+        for item in sent {
+            if let key = item.routeKey { routes[key] = destination }
+        }
+        items.removeAll { item in sent.contains { $0.id == item.id } }
+        save()
+    }
+
+    func learned(_ item: BasketItem) -> ScoutEnvelope.Destination? {
+        item.routeKey.flatMap { routes[$0] }
+    }
+
+    private func save() {
+        guard let file else { return }
+        let stored = Stored(items: items, routes: routes, lastAddedAt: lastAddedAt)
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(stored).write(to: file, options: .atomic)
+        } catch {
+            NSLog("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
+        }
+    }
+}
+
+nonisolated struct BasketGroup: Identifiable, Hashable {
+    var target: ApiaryTarget
+    var items: [BasketItem]
+
+    var id: String { target.key }
+
+    var reason: ScoutEnvelope.RouteReason {
+        let reasons = items.compactMap { $0.assignment?.reason }
+        if reasons.contains(.user) { return .user }
+        if !reasons.isEmpty, reasons.allSatisfy({ $0 == .suggestion }) { return .suggestion }
+        return .standard
+    }
+}
+
+enum BasketRouter {
+    static func destination(_ target: ApiaryTarget) -> ScoutEnvelope.Destination {
+        ScoutEnvelope.Destination(kind: target.kind, id: target.id, title: target.title)
+    }
+
+    static func feedback(_ item: BasketItem) -> RankFeedback {
+        RankFeedback(
+            transcript: item.capture.words,
+            pageURL: item.capture.context.url,
+            pageTitle: item.capture.context.windowTitle.map(TargetSuggestions.scrubbed),
+            appName: item.capture.context.app
+        )
+    }
+
+    static func resolve(_ items: [BasketItem], among targets: [ApiaryTarget], basket: Basket, suggestions: TargetSuggestions) async -> [String: BasketItem.Assignment] {
+        let rows = targets.filter { $0.kind != TargetPickerModel.clipboardKind }
+        guard !rows.isEmpty else { return [:] }
+        let byKey = Dictionary(rows.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        let candidates = rows.map(TargetSuggestions.candidate)
+        let now = Date()
+        var result: [String: BasketItem.Assignment] = [:]
+        var open: [BasketItem] = []
+        for item in items {
+            if let assignment = item.assignment, assignment.reason == .user, byKey[assignment.key] != nil {
+                result[item.id] = assignment
+            } else {
+                open.append(item)
+            }
+        }
+        let asks = open.map { ($0.id, feedback($0)) }
+        let confident = await withTaskGroup(of: (String, String?).self) { group in
+            for (id, words) in asks {
+                group.addTask { (id, await suggestions.confidentKey(for: words, candidates: rows)) }
+            }
+            var keys: [String: String] = [:]
+            for await (id, key) in group { if let key { keys[id] = key } }
+            return keys
+        }
+        for item in open {
+            if let key = confident[item.id], let target = byKey[key] {
+                result[item.id] = .init(destination: destination(target), reason: .suggestion)
+                continue
+            }
+            if let learned = basket.learned(item), let target = byKey["\(learned.kind):\(learned.id)"] {
+                result[item.id] = .init(destination: destination(target), reason: .standard)
+                continue
+            }
+            if let ranking = try? await HeuristicRanker().rank(feedback(item), candidates: candidates, now: now), let key = ranking.top?.key, let target = byKey[key] {
+                result[item.id] = .init(destination: destination(target), reason: .standard)
+            }
+        }
+        return result
+    }
+
+    static func groups(_ items: [BasketItem], targets: [ApiaryTarget]) -> [BasketGroup] {
+        var order: [String] = []
+        var buckets: [String: BasketGroup] = [:]
+        for item in items {
+            guard let assignment = item.assignment else { continue }
+            let key = assignment.key
+            let target = targets.first { $0.key == key } ?? ApiaryTarget(kind: assignment.destination.kind, id: assignment.destination.id, sessionID: nil, title: assignment.destination.title)
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = BasketGroup(target: target, items: [])
+            }
+            buckets[key]?.items.append(item)
+        }
+        return order.compactMap { buckets[$0] }
+    }
+
+    static func folder(batch: String, index: Int, envelope: ScoutEnvelope) throws -> URL {
+        let folder = ScoutPaths.support.appendingPathComponent("Basket/\(batch)/\(index + 1)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try envelope.markdown().write(to: folder.appendingPathComponent(WalkthroughBundle.textName), atomically: true, encoding: .utf8)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(envelope).write(to: folder.appendingPathComponent("envelope.json"), options: .atomic)
+        return folder
+    }
+}

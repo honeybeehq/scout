@@ -233,6 +233,17 @@ final class TargetSuggestions {
         }
     }
 
+    func confidentKey(for feedback: RankFeedback, candidates: [ApiaryTarget]) async -> String? {
+        let rows = candidates.filter { $0.kind != TargetPickerModel.clipboardKind }.map(Self.candidate)
+        guard isOn, rows.count > 1, !feedback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let key = apiKey() else { return nil }
+        let ranker = JevRanker(apiKey: key, endpoint: Self.endpoint, timeout: Self.limit.seconds, retries: 0, session: Self.session)
+        let started = ContinuousClock.now
+        let ranking = try? await Self.rank(ranker, feedback, rows, now: Date())
+        let pick = ranking?.suggestion()
+        NSLog("[scout-basket] suggestion in %.0f ms: %@", (ContinuousClock.now - started).seconds * 1000, ranking == nil ? "failed" : pick == nil ? "not confident" : "confident")
+        return pick?.key
+    }
+
     private struct SuggestionTimeout: Error {}
 
     private static func rank(_ ranker: JevRanker, _ feedback: RankFeedback, _ candidates: [RankCandidate], now: Date) async throws -> TargetRanking {

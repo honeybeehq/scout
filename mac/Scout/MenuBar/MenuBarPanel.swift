@@ -22,6 +22,16 @@ struct MenuBarPanelState {
         let reason: String
     }
 
+    struct BasketLine: Identifiable {
+        let id: String
+        let title: String
+        let items: [String]
+    }
+
+    var collecting = false
+    var basketCount = 0
+    var basketLines: [BasketLine] = []
+    var basketProblem: String?
     var isScouting = false
     var shortcut = "⌃⌥S"
     var breakShortcut = "⌃⌥B"
@@ -50,6 +60,8 @@ extension MenuBarPanelState.RecentTask {
 
 struct MenuBarPanelActions {
     var toggleScouting: () -> Void = {}
+    var setCollecting: (Bool) -> Void = { _ in }
+    var sendBasket: () -> Void = {}
     var splitIntoTasks: () -> Void = {}
     var openReview: () -> Void = {}
     var sendWalkthrough: () -> Void = {}
@@ -85,6 +97,10 @@ struct MenuBarPanel: View {
 
     private var state: MenuBarPanelState {
         MenuBarPanelState(
+            collecting: model.basket.isOn,
+            basketCount: model.basket.count,
+            basketLines: model.basketPanel.model.shape == .sheet ? Self.basketLines(model.basket.items) : [],
+            basketProblem: model.basket.items.compactMap(\.problem).first,
             isScouting: model.isScouting,
             shortcut: model.shortcut.symbols.joined(),
             breakShortcut: model.breakShortcut.symbols.joined(),
@@ -109,6 +125,8 @@ struct MenuBarPanel: View {
     private var actions: MenuBarPanelActions {
         MenuBarPanelActions(
             toggleScouting: { model.toggleScouting() },
+            setCollecting: { model.basket.isOn = $0 },
+            sendBasket: { model.openBasket() },
             splitIntoTasks: { model.startSplitTasks() },
             openReview: { model.openLatestReview() },
             sendWalkthrough: { model.sendLastWalkthrough() },
@@ -128,6 +146,18 @@ struct MenuBarPanel: View {
             showUpdate: { model.updates.showAvailable() },
             quit: { NSApp.terminate(nil) }
         )
+    }
+
+    private static func basketLines(_ items: [BasketItem]) -> [MenuBarPanelState.BasketLine] {
+        var order: [String] = []
+        var buckets: [String: (String, [String])] = [:]
+        for item in items {
+            let key = item.assignment?.key ?? ""
+            let title = item.assignment?.destination.title ?? "Not sorted yet"
+            if buckets[key] == nil { order.append(key) }
+            buckets[key, default: (title, [])].1.append(item.title)
+        }
+        return order.compactMap { key in buckets[key].map { .init(id: key, title: $0.0, items: $0.1) } }
     }
 
     private static func summary(_ finished: FinishedWalkthrough) -> MenuBarPanelState.WalkthroughSummary {
@@ -156,6 +186,11 @@ struct MenuBarPanelContent: View {
                 .padding(.bottom, 14)
             recordGroup
                 .padding(.bottom, 14)
+            if state.basketCount > 0 {
+                divider
+                basketGroup
+                    .padding(.vertical, 14)
+            }
             divider
             recentGroup
                 .padding(.vertical, 14)
@@ -222,10 +257,77 @@ struct MenuBarPanelContent: View {
                 .help(segmentation.explanation)
             }
 
+            HStack(spacing: 8) {
+                Image(systemName: "tray.and.arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(width: 14)
+                Text("Dogfood mode")
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.textSecondary)
+                Spacer(minLength: 4)
+                Toggle("", isOn: Binding(get: { state.collecting }, set: actions.setCollecting))
+                    .toggleStyle(SignalToggleStyle())
+                    .labelsHidden()
+                    .accessibilityLabel("Dogfood mode")
+            }
+            .help("Every capture goes straight into the basket, with no destination sheet. Send them together from here.")
+
             if let problem = state.walkthroughProblem, state.lastWalkthrough == nil {
                 HStack(spacing: 6) {
                     StatusDot(tone: .caution, size: 5)
                     Text(problem)
+                }
+                .font(Typography.caption)
+                .foregroundStyle(Palette.textSecondary)
+            }
+        }
+    }
+
+    private var basketGroup: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Basket").eyebrowStyle(Palette.textTertiary)
+                    .fixedSize()
+                Text("\(state.basketCount)")
+                    .font(Typography.numeric)
+                    .foregroundStyle(Palette.textSecondary)
+                    .contentTransition(.numericText())
+                Spacer(minLength: 8)
+                Button(action: actions.sendBasket) {
+                    Text("Send batch (\(state.basketCount))")
+                        .monospacedDigit()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+                .disabled(state.isScouting)
+                .help("Sort the basket by destination, check it and send one message per destination.")
+            }
+            ForEach(state.basketLines) { line in
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(line.title)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                        Text("\(line.items.count)")
+                            .font(Typography.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.textTertiary)
+                    }
+                    ForEach(Array(line.items.enumerated()), id: \.offset) { _, title in
+                        Text(title)
+                            .font(Typography.caption)
+                            .foregroundStyle(Palette.textSecondary)
+                            .lineLimit(1)
+                            .padding(.leading, 10)
+                    }
+                }
+            }
+            if let problem = state.basketProblem {
+                HStack(spacing: 6) {
+                    StatusDot(tone: .caution, size: 5)
+                    Text(problem).lineLimit(2)
                 }
                 .font(Typography.caption)
                 .foregroundStyle(Palette.textSecondary)

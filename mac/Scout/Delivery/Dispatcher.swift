@@ -9,6 +9,7 @@ final class Dispatcher {
     var autoSendDelay: TimeInterval { preferences.autoSendDelay }
     var defaultAgent: String { preferences.defaultAgent }
     var dryRun = false
+    var collects: () -> Bool = { false }
     var onCardChanged: ((SnippetCard) -> Void)?
     var linearParent: ((SnippetCard) async throws -> (issue: LinearIssueRef, position: Int)?)?
 
@@ -37,7 +38,9 @@ final class Dispatcher {
             await session.waitForGameState(taskID: snippet.id)
             await resolve(card)
             guard card.state == .preparing else { return }
-            if card.destination == nil {
+            if collects() {
+                card.state = card.destination == nil ? .needsDestination : .held
+            } else if card.destination == nil {
                 card.state = .needsDestination
             } else if card.holdRequested {
                 card.state = .held
@@ -93,16 +96,7 @@ final class Dispatcher {
         card.state = .sending
         let task: ComposedTask
         do {
-            if card.attachments.isEmpty, preferences.includeClips {
-                let directory = card.sessionDirectory.appendingPathComponent("snippets/\(card.snippet.id)", isDirectory: true)
-                if let recorder = card.recorder {
-                    card.attachments = await SnippetMedia.attachments(for: card.deliverableSnippet, recorder: recorder, into: directory)
-                } else if let video = card.sessionVideo {
-                    card.attachments = await SnippetMedia.attachments(for: card.deliverableSnippet, video: video, displays: card.sessionDisplays, into: directory)
-                }
-            }
-            card.attachments = try await SnippetMedia.optimiseAttachments(for: card, existing: card.attachments, into: card.sessionDirectory.appendingPathComponent("snippets/\(card.snippet.id)"))
-            task = try compose(card)
+            task = try await composeWithMedia(card)
         } catch {
             card.state = .failed(error.localizedDescription)
             onCardChanged?(card)
@@ -140,6 +134,31 @@ final class Dispatcher {
                 card.state = .copiedInstead(error.localizedDescription)
             }
         }
+        onCardChanged?(card)
+    }
+
+    private func composeWithMedia(_ card: SnippetCard) async throws -> ComposedTask {
+        if card.attachments.isEmpty, preferences.includeClips {
+            let directory = card.sessionDirectory.appendingPathComponent("snippets/\(card.snippet.id)", isDirectory: true)
+            if let recorder = card.recorder {
+                card.attachments = await SnippetMedia.attachments(for: card.deliverableSnippet, recorder: recorder, into: directory)
+            } else if let video = card.sessionVideo {
+                card.attachments = await SnippetMedia.attachments(for: card.deliverableSnippet, video: video, displays: card.sessionDisplays, into: directory)
+            }
+        }
+        card.attachments = try await SnippetMedia.optimiseAttachments(for: card, existing: card.attachments, into: card.sessionDirectory.appendingPathComponent("snippets/\(card.snippet.id)"))
+        return try compose(card)
+    }
+
+    func capture(for card: SnippetCard) async throws -> ScoutEnvelope.Capture {
+        let task = try await composeWithMedia(card)
+        let envelope = Self.envelope(for: card, task: task, destination: card.destination ?? .clipboard)
+        try task.message.write(to: task.directory.appendingPathComponent(WalkthroughBundle.textName), atomically: true, encoding: .utf8)
+        return envelope.captures[0]
+    }
+
+    func collected(_ card: SnippetCard) {
+        card.state = .sent("the basket")
         onCardChanged?(card)
     }
 

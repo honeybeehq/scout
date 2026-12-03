@@ -63,7 +63,7 @@ final class DropLedger {
 
     func dropped(capture: String, dropId: String, tracked: Bool, at: Date = Date()) {
         tick(at)
-        if let index = records.firstIndex(where: { $0.dropId == dropId }) {
+        if let index = records.firstIndex(where: { $0.dropId == dropId && $0.capture == capture }) {
             records[index].tracked = records[index].tracked || tracked
         } else {
             records.append(Record(capture: capture, dropId: dropId, at: at, tracked: tracked, state: .received))
@@ -72,7 +72,7 @@ final class DropLedger {
     }
 
     var openIDs: [String] {
-        records.filter { $0.tracked && !$0.state.isClosed && $0.at >= today }.map(\.dropId)
+        records.filter { $0.tracked && !$0.state.isClosed && $0.at >= today }.map(\.dropId).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
     }
 
     func tick(_ now: Date = Date()) {
