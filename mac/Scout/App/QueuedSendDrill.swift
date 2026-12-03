@@ -109,7 +109,7 @@ enum QueuedSendDrill {
                     note("tally changed", tally())
                     drill.menu("handled-\(step)", both: true)
                     step += 1
-                    if last.dropped > 0, last.closed == last.dropped { break }
+                    if last.isDone { break }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }

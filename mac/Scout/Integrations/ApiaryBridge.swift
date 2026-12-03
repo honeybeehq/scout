@@ -271,6 +271,10 @@ actor ApiaryBridge {
         }
     }
 
+    func advertises(_ capability: String) -> Bool {
+        hello?.capabilities.contains(capability) == true
+    }
+
     func listDrops(_ ids: [String]) async throws -> ApiaryDrops? {
         guard try await ensure().capabilities.contains(Self.handledCapability) else { return nil }
         var drops = ApiaryDrops()

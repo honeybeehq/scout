@@ -12,8 +12,14 @@ struct DropTally: Equatable {
     var handled = 0
     var dismissed = 0
     var tracksHandled = false
+    var viaHive = 0
+    var copied = 0
+    var unreported = 0
 
     var closed: Int { handled + dismissed }
+    var untracked: Int { viaHive + copied + unreported }
+    var trackable: Int { dropped - untracked }
+    var isDone: Bool { tracksHandled && trackable > 0 && closed == trackable }
 
     var summary: String {
         tracksHandled ? "\(dropped) dropped · \(closed) handled" : "\(dropped) dropped"
@@ -23,16 +29,35 @@ struct DropTally: Equatable {
         tracksHandled && dismissed > 0 ? "(\(dismissed) dismissed)" : nil
     }
 
+    private var untrackedParts: [String] {
+        [
+            viaHive > 0 ? "\(viaHive) sent via hive" : nil,
+            copied > 0 ? "\(copied) copied" : nil,
+            unreported > 0 ? "\(unreported) sent before tracking" : nil,
+        ].compactMap { $0 }
+    }
+
+    var untrackedLine: String? {
+        guard tracksHandled, untracked > 0 else { return nil }
+        return untrackedParts.joined(separator: ", ") + " (not tracked)"
+    }
+
     var explanation: String {
         let drops = dropped == 1 ? "Today you dropped 1 recording." : "Today you dropped \(dropped) recordings."
         guard tracksHandled else { return "\(drops) Handled status is unavailable." }
-        guard dismissed > 0 else { return "\(drops) Apiary reports \(closed) handled." }
-        return "\(drops) Apiary reports \(closed) handled, \(dismissed) of them dismissed at one or more destinations."
+        var text = "\(drops) Apiary reports \(closed) of \(trackable) handled"
+        text += dismissed > 0 ? ", \(dismissed) of them dismissed at one or more destinations." : "."
+        if untracked > 0 { text += " \(untrackedParts.joined(separator: ", ")) can't report handled." }
+        return text
     }
 }
 
 @Observable
 final class DropLedger {
+    enum Route: String, Codable {
+        case apiary, hive, clipboard
+    }
+
     struct Record: Codable, Equatable {
         var capture: String
         var dropId: String
@@ -40,14 +65,18 @@ final class DropLedger {
         var tracked: Bool
         var state: DropState
         var unknown: Bool?
+        var route: Route?
 
         var counts: Bool { tracked && unknown != true }
     }
 
     private struct Stored: Codable {
+        var version: Int?
         var tracksHandled: Bool
         var records: [Record]
     }
+
+    private static let version = 2
 
     private(set) var records: [Record] = []
     private(set) var tracksHandled = false
@@ -59,14 +88,26 @@ final class DropLedger {
         guard let file, let data = try? Data(contentsOf: file), let stored = try? JSONDecoder().decode(Stored.self, from: data) else { return }
         tracksHandled = stored.tracksHandled
         records = stored.records.filter { $0.at > Self.horizon }
+        if (stored.version ?? 1) < Self.version {
+            for index in records.indices where records[index].route == nil {
+                if records[index].unknown == true {
+                    records[index].tracked = false
+                    records[index].route = .hive
+                } else if !records[index].tracked {
+                    records[index].route = .clipboard
+                }
+            }
+            save()
+        }
     }
 
-    func dropped(capture: String, dropId: String, tracked: Bool, at: Date = Date()) {
+    func dropped(capture: String, dropId: String, route: Route, tracked: Bool, at: Date = Date()) {
         tick(at)
         if let index = records.firstIndex(where: { $0.dropId == dropId && $0.capture == capture }) {
             records[index].tracked = records[index].tracked || tracked
+            if records[index].route != .apiary { records[index].route = route }
         } else {
-            records.append(Record(capture: capture, dropId: dropId, at: at, tracked: tracked, state: .received))
+            records.append(Record(capture: capture, dropId: dropId, at: at, tracked: tracked, state: .received, route: route))
         }
         save()
     }
@@ -85,9 +126,15 @@ final class DropLedger {
         tracksHandled = answer != nil
         for index in records.indices {
             let dropId = records[index].dropId
-            if answer?.unknown.contains(dropId) == true, records[index].unknown != true {
-                records[index].unknown = true
-                changed = true
+            if answer?.unknown.contains(dropId) == true {
+                if records[index].route == nil {
+                    records[index].tracked = false
+                    records[index].route = .hive
+                    changed = true
+                } else if records[index].unknown != true {
+                    records[index].unknown = true
+                    changed = true
+                }
             } else if let state = answer?.states[dropId] {
                 if records[index].unknown != nil {
                     records[index].unknown = nil
@@ -108,8 +155,17 @@ final class DropLedger {
         let current = records.filter { $0.at >= today && $0.at < end }
         for capture in Dictionary(grouping: current, by: \.capture).values {
             tally.dropped += 1
+            guard tracksHandled else { continue }
             let tracked = capture.filter(\.counts)
-            guard tracksHandled, !tracked.isEmpty, tracked.allSatisfy(\.state.isClosed) else { continue }
+            if tracked.isEmpty {
+                switch capture.compactMap(\.route).first {
+                case .hive: tally.viaHive += 1
+                case .clipboard: tally.copied += 1
+                default: tally.unreported += 1
+                }
+                continue
+            }
+            guard tracked.allSatisfy(\.state.isClosed) else { continue }
             if tracked.contains(where: { $0.state == .dismissed }) { tally.dismissed += 1 } else { tally.handled += 1 }
         }
         return tally
@@ -121,6 +177,6 @@ final class DropLedger {
         guard let file else { return }
         records.removeAll { $0.at <= Self.horizon }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(Stored(tracksHandled: tracksHandled, records: records)).write(to: file, options: .atomic)
+        try? JSONEncoder().encode(Stored(version: Self.version, tracksHandled: tracksHandled, records: records)).write(to: file, options: .atomic)
     }
 }

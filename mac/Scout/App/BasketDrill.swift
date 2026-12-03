@@ -81,6 +81,14 @@ enum BasketDrill {
         UserDefaults.standard.set(collecting, forKey: Basket.collectingKey)
         drill.menu("0-launch")
         switch scenario {
+        case "drops":
+            report["ledgerAtLaunch"] = drill.ledger()
+            report["tallyAtLaunch"] = drill.tally()
+            await model.refreshDrops()
+            report["tally"] = drill.tally()
+            report["ledger"] = drill.ledger()
+            drill.menu("drops", both: true)
+            drill.menu("drops-expanded", both: true, expanded: true)
         case "fill":
             await drill.fill(fixtureURL: fixtureURL)
             drill.menu("1-filled", both: true)
@@ -130,11 +138,13 @@ enum BasketDrill {
             while Date() < deadline {
                 await model.refreshDrops()
                 let tally = model.drops.tally
-                if tally.dropped > 0, tally.closed == tally.dropped { break }
+                if tally.isDone { break }
                 try? await Task.sleep(for: .seconds(1))
             }
             report["tallyAfterHandled"] = drill.tally()
+            report["ledger"] = drill.ledger()
             drill.menu("6-handled", both: true)
+            drill.menu("6-handled-expanded", both: true, expanded: true)
         }
         write()
         NSApp.terminate(nil)
@@ -149,7 +159,11 @@ enum BasketDrill {
 
         func tally() -> [String: Any] {
             let value = model.drops.tally
-            return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "summary": value.summary]
+            return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "summary": value.summary, "viaHive": value.viaHive, "copied": value.copied, "unreported": value.unreported, "isDone": value.isDone, "untrackedLine": value.untrackedLine ?? "", "tracksHandled": value.tracksHandled]
+        }
+
+        func ledger() -> [String: Any] {
+            ["records": model.drops.records.map { ["capture": $0.capture, "dropId": $0.dropId, "tracked": $0.tracked, "route": $0.route?.rawValue ?? "", "state": $0.state.rawValue, "unknown": $0.unknown ?? false] }, "openIDs": model.drops.openIDs]
         }
 
         func fill(fixtureURL: URL) async {
@@ -275,9 +289,9 @@ enum BasketDrill {
             if both { NSApp.appearance = previous }
         }
 
-        func menu(_ name: String, both: Bool = false) {
+        func menu(_ name: String, both: Bool = false, expanded: Bool = false) {
             for scheme in both ? [ColorScheme.dark, .light] : [.dark] {
-                PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+                PanelGallery.render(MenuBarPanel(dropsExpanded: expanded).environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
             let image = MenuBarIcon.image(scouting: false, basket: model.basket.count)
             if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {

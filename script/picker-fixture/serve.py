@@ -183,7 +183,7 @@ def apiary(conn):
             with ledger(run) as drops:
                 pass
             result = {"drops": [drops[i] for i in ids if i in drops], "unknown": [i for i in ids if i not in drops]}
-            log.write(f"apiary listDrops {len(ids)} ids, {sum(1 for row in result['drops'] if row['state'] in ('handled', 'dismissed'))} closed\n")
+            log.write(f"apiary listDrops {len(ids)} ids, {sum(1 for row in result['drops'] if row['state'] in ('handled', 'dismissed'))} closed: {' '.join(ids)}\n")
         else:
             send(conn, {"id": request["id"], "ok": False, "error": {"code": "unknownVerb", "message": verb}})
             continue

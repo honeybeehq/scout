@@ -827,11 +827,13 @@ final class AppModel {
                     let folder = try BasketRouter.folder(batch: submission.batch, target: group, envelope: envelope)
                     let outcome = try await delivery.deliver(bundle: folder, walkthrough: submission.batch, envelope: envelope, to: group, mode: .send, viaApiary: viaApiary && group.viaApiary, dryRun: SimulationMode.isDryRun)
                     lastDelivery = outcome
-                    if outcome.route != .dryRun {
+                    if let route = DropLedger.Route(rawValue: outcome.route.rawValue) {
+                        let advertised = await apiary.advertises(ApiaryBridge.handledCapability)
+                        let tracks = route == .apiary && advertised
                         for capture in captures {
-                            drops.dropped(capture: capture.id, dropId: outcome.messageID, tracked: outcome.route == .apiary || outcome.route == .hive)
+                            drops.dropped(capture: capture.id, dropId: outcome.messageID, route: route, tracked: tracks)
                         }
-                        tracked = true
+                        tracked = tracked || tracks
                     }
                     basket.delivered(submission.items, to: destination)
                     for capture in captures { basketSent[capture.id] = outcome.title }
@@ -1139,9 +1141,12 @@ final class AppModel {
     }
 
     private func dropped(_ outcome: DeliveryOutcome, capture: String) {
-        guard outcome.route != .dryRun else { return }
-        drops.dropped(capture: capture, dropId: outcome.messageID, tracked: outcome.route == .apiary || outcome.route == .hive)
+        guard let route = DropLedger.Route(rawValue: outcome.route.rawValue) else { return }
         Task {
+            let advertised = await apiary.advertises(ApiaryBridge.handledCapability)
+            let tracks = route == .apiary && advertised
+            drops.dropped(capture: capture, dropId: outcome.messageID, route: route, tracked: tracks)
+            guard tracks else { return }
             try? await Task.sleep(for: .seconds(3))
             await refreshDrops()
         }

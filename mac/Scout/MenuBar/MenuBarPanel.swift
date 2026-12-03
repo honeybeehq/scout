@@ -38,6 +38,7 @@ struct MenuBarPanelState {
     var walkthroughProblem: String?
     var unsent: [UnsentSummary] = []
     var drops = DropTally()
+    var dropsExpanded = false
     var hive: Integrations.HiveStatus = .checking
     var apiaryRunning = false
     var sdkApps: [String] = []
@@ -80,6 +81,7 @@ struct MenuBarPanelActions {
 
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
+    var dropsExpanded = false
 
     var body: some View {
         @Bindable var preferences = model.preferences
@@ -115,6 +117,7 @@ struct MenuBarPanel: View {
             walkthroughProblem: model.walkthroughProblem,
             unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason) },
             drops: model.drops.tally,
+            dropsExpanded: dropsExpanded,
             hive: model.integrations.hive,
             apiaryRunning: model.integrations.apiary == .running,
             sdkApps: model.bridge.clients.filter { $0.hello != nil }.map(\.name),
@@ -176,6 +179,14 @@ struct MenuBarPanelContent: View {
     let state: MenuBarPanelState
     @Binding var segmentation: Segmentation
     let actions: MenuBarPanelActions
+    @State private var dropsExpanded: Bool
+
+    init(state: MenuBarPanelState, segmentation: Binding<Segmentation>, actions: MenuBarPanelActions) {
+        self.state = state
+        _segmentation = segmentation
+        self.actions = actions
+        _dropsExpanded = State(initialValue: state.dropsExpanded)
+    }
 
     private static let edge: CGFloat = 16
     private static let quietInset: CGFloat = 8
@@ -348,13 +359,23 @@ struct MenuBarPanelContent: View {
     private var recentGroup: some View {
         VStack(alignment: .leading, spacing: 8) {
             if state.drops.dropped > 0 {
-                ViewThatFits(in: .horizontal) {
-                    recentHeader(tally: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        recentHeader(tally: false)
-                        DropTallyLabel(tally: state.drops)
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        recentHeader(tally: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            recentHeader(tally: false)
+                            DropTallyLabel(tally: state.drops, expanded: $dropsExpanded)
+                        }
+                    }
+                    if dropsExpanded, let line = state.drops.untrackedLine {
+                        Text(line)
+                            .font(Typography.caption)
+                            .foregroundStyle(Palette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
                     }
                 }
+                .animation(Motion.snappy, value: dropsExpanded)
             } else {
                 recentHeader(tally: false)
             }
@@ -407,7 +428,7 @@ struct MenuBarPanelContent: View {
             Text("Recent").eyebrowStyle(Palette.textTertiary)
                 .fixedSize()
             if tally {
-                DropTallyLabel(tally: state.drops)
+                DropTallyLabel(tally: state.drops, expanded: $dropsExpanded)
                     .padding(.leading, 2)
             }
             Spacer(minLength: 8)
@@ -521,10 +542,39 @@ private struct Connection: View {
 
 private struct DropTallyLabel: View {
     let tally: DropTally
+    @Binding var expanded: Bool
 
     var body: some View {
+        if tally.untrackedLine != nil {
+            Button {
+                expanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    line
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(Palette.textTertiary)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(tally.explanation)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tally.explanation)
+            .accessibilityHint(expanded ? "Hides the drops that can't be tracked" : "Shows the drops that can't be tracked")
+            .accessibilityAddTraits(.isButton)
+        } else {
+            line
+                .help(tally.explanation)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tally.explanation)
+        }
+    }
+
+    private var line: some View {
         HStack(spacing: 4) {
-            if tally.tracksHandled, tally.closed > 0, tally.closed == tally.dropped {
+            if tally.isDone {
                 Image(systemName: "checkmark")
                     .font(.system(size: 8.5, weight: .heavy))
                     .foregroundStyle(Palette.positive)
@@ -542,9 +592,6 @@ private struct DropTallyLabel: View {
         .fixedSize()
         .contentTransition(.numericText())
         .animation(Motion.snappy, value: tally)
-        .help(tally.explanation)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tally.explanation)
     }
 }
 

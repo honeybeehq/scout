@@ -114,6 +114,19 @@ enum PanelGallery {
             hive: .connected(activeSessions: 3),
             apiaryRunning: true
         ), .automatic),
+        ("drops-hive", MenuBarPanelState(
+            recent: Array(longTasks.suffix(3)),
+            drops: DropTally(dropped: 3, handled: 2, dismissed: 0, tracksHandled: true, viaHive: 1),
+            hive: .connected(activeSessions: 3),
+            apiaryRunning: true
+        ), .automatic),
+        ("drops-hive-expanded", MenuBarPanelState(
+            recent: Array(longTasks.suffix(3)),
+            drops: DropTally(dropped: 4, handled: 1, dismissed: 1, tracksHandled: true, viaHive: 1, copied: 1),
+            dropsExpanded: true,
+            hive: .connected(activeSessions: 3),
+            apiaryRunning: true
+        ), .automatic),
         ("drops-untracked", MenuBarPanelState(
             recent: Array(longTasks.suffix(2)),
             drops: DropTally(dropped: 3, tracksHandled: false),
