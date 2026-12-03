@@ -58,12 +58,30 @@ enum FinalizeJournal {
 
     static var keptMediaFile: URL { ScoutPaths.support.appendingPathComponent("kept-media.json") }
 
-    static func keepMedia(of session: URL) {
+    @discardableResult
+    static func keepMedia(of session: URL) -> Bool {
         var kept = keptMedia()
-        guard !kept.contains(session.path) else { return }
+        guard !kept.contains(session.path) else { return true }
         kept.append(session.path)
-        try? FileManager.default.createDirectory(at: keptMediaFile.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(kept).write(to: keptMediaFile, options: .atomic)
+        return writeKept(kept)
+    }
+
+    static func releaseMedia(of session: URL) {
+        let kept = keptMedia()
+        guard kept.contains(session.path) else { return }
+        writeKept(kept.filter { $0 != session.path })
+    }
+
+    @discardableResult
+    private static func writeKept(_ kept: [String]) -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: keptMediaFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(kept).write(to: keptMediaFile, options: .atomic)
+            return true
+        } catch {
+            NSLog("[scout-finalize] couldn't save the kept-media list: %@", String(describing: error))
+            return false
+        }
     }
 
     static func keptMedia() -> [String] {

@@ -1401,6 +1401,9 @@ final class AppModel {
             PendingWalkthroughs.save(Array(pending.values))
         }
         NSLog("[scout-finalize] %@ finishing again from its saved state (%@)", id, interactive ? "Retry" : "relaunch")
+        if case .segments? = state.media, let session = state.sessionDirectory, !FinalizeJournal.keepMedia(of: session) {
+            NSLog("[scout-finalize] %@: couldn't protect %@ before rebuilding; its media is kept but may be pruned later", id, session.path)
+        }
         let recorder = WalkthroughRecorder(restoring: state)
         do {
             let outcome = try await recorder.finish(at: state.end, sources: state.sources)
@@ -1413,10 +1416,12 @@ final class AppModel {
                 } ?? [])
                 let onDisk = ((try? FileManager.default.contentsOfDirectory(atPath: media.path)) ?? []).filter { $0.hasPrefix("seg-") }
                 if onDisk.allSatisfy(listed.contains), outcome.walkthrough.clip != nil || listed.isEmpty {
-                    Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
+                    Task.detached(priority: .background) {
+                        try? FileManager.default.removeItem(at: media)
+                        await MainActor.run { FinalizeJournal.releaseMedia(of: session) }
+                    }
                 } else {
-                    FinalizeJournal.keepMedia(of: session)
-                    NSLog("[scout-finalize] kept %@ for good: the clip wasn't rebuilt from all %d segments", media.path, onDisk.count)
+                    NSLog("[scout-finalize] kept %@%@: the clip wasn't rebuilt from all %d segments", media.path, FinalizeJournal.keptMedia().contains(session.path) ? " and protected it from pruning" : "", onDisk.count)
                 }
             }
             if lastWalkthrough == nil || interactive { lastWalkthrough = finished }
