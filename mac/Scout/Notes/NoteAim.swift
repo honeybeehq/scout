@@ -81,6 +81,7 @@ final class NoteAim {
     @ObservationIgnored private var dragStart: CGPoint?
     @ObservationIgnored private var dragBounds: CGRect = .infinite
     @ObservationIgnored private var hoverSignature: String?
+    @ObservationIgnored var modeFrames: [Mode: CGRect] = [:]
 
     var hovered: NoteElement? { chain.indices.contains(level) ? chain[level] : chain.last }
 
@@ -213,6 +214,12 @@ final class NoteAim {
     func widen(_ delta: Int) {
         guard mode == .element, !chain.isEmpty else { return }
         level = min(max(level + delta, 0), chain.count - 1)
+    }
+
+    func pickMode(at point: CGPoint) -> Bool {
+        guard let hit = modeFrames.first(where: { $0.value.insetBy(dx: -2, dy: -2).contains(point) })?.key else { return false }
+        mode = hit
+        return true
     }
 
     func press(at point: CGPoint) {
@@ -373,7 +380,9 @@ final class NoteAimView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
-        aim.press(at: global(event))
+        let point = global(event)
+        if aim.pickMode(at: point) { return }
+        aim.press(at: point)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -435,7 +444,7 @@ private struct NoteAimOverlay: View {
                     .animation(Motion.snappy, value: local)
             }
             if onThisScreen {
-                NoteModeStrip(aim: aim)
+                NoteModeStrip(aim: aim, screenOrigin: screenOrigin)
                     .frame(width: screenSize.width)
                     .offset(y: 50)
             }
@@ -447,6 +456,7 @@ private struct NoteAimOverlay: View {
 
 private struct NoteModeStrip: View {
     let aim: NoteAim
+    let screenOrigin: CGPoint
 
     var body: some View {
         HStack(spacing: 10) {
@@ -461,6 +471,7 @@ private struct NoteModeStrip: View {
                     .frame(height: 26)
                     .foregroundStyle(aim.mode == mode ? Palette.onInk : Palette.text)
                     .background(aim.mode == mode ? Palette.ink : Color.clear, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { aim.modeFrames[mode] = $0.offsetBy(dx: screenOrigin.x, dy: screenOrigin.y) }
                 }
             }
             .padding(2)
@@ -470,6 +481,10 @@ private struct NoteModeStrip: View {
                 .foregroundStyle(Palette.textSecondary)
                 .lineLimit(1)
             HStack(spacing: 4) {
+                if aim.mode != .region {
+                    KeyHint("↩")
+                    Text("capture").font(Typography.caption).foregroundStyle(Palette.textTertiary)
+                }
                 KeyHint("⇥")
                 Text("mode").font(Typography.caption).foregroundStyle(Palette.textTertiary)
                 KeyHint("Space")
