@@ -24,10 +24,10 @@ struct DropTally: Equatable {
     }
 
     var explanation: String {
-        let drops = dropped == 1 ? "1 recording" : "\(dropped) recordings"
-        guard tracksHandled else { return "Today you dropped \(drops) to agents. This Apiary doesn't report when a drop is handled." }
-        guard dismissed > 0 else { return "Today you dropped \(drops) to agents. Apiary reports \(closed) handled." }
-        return "Today you dropped \(drops) to agents. Apiary reports \(closed) handled, \(dismissed) of them dismissed at one or more destinations."
+        let drops = dropped == 1 ? "Today you dropped 1 recording." : "Today you dropped \(dropped) recordings."
+        guard tracksHandled else { return "\(drops) Handled status is unavailable." }
+        guard dismissed > 0 else { return "\(drops) Apiary reports \(closed) handled." }
+        return "\(drops) Apiary reports \(closed) handled, \(dismissed) of them dismissed at one or more destinations."
     }
 }
 
