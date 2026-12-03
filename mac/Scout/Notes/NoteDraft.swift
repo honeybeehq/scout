@@ -47,6 +47,7 @@ nonisolated struct NoteCapture: Codable, Hashable, Identifiable, Sendable {
     var ancestry: [String] = []
     var stack: [JSONValue]?
     var place: NotePlace?
+    var targets: [Target]?
 
     var title: String {
         switch kind {

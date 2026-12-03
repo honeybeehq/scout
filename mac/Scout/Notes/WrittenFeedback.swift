@@ -30,6 +30,7 @@ nonisolated struct NoteCaptureInput: Sendable {
     var label: String?
     var mark: CGRect?
     var kind: NoteCapture.Kind = .canvas
+    var targets: [Target] = []
 }
 
 struct NoteSendRequest {
@@ -418,7 +419,7 @@ final class WrittenFeedback {
                 return (try? manager.copyItem(at: url, to: NoteStore.file(name, in: draftID))) == nil ? nil : name
             }
             let mark = input.mark.map { Walkthrough.Box(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
-            draft?.captures.append(NoteCapture(id: id, kind: input.kind, file: file, attachments: attachments, capturedAt: Date(), mark: mark, label: input.label, place: place))
+            draft?.captures.append(NoteCapture(id: id, kind: input.kind, file: file, attachments: attachments, capturedAt: Date(), mark: mark, label: input.label, place: place, targets: input.targets.isEmpty ? nil : input.targets))
         }
         if let place, draft?.place == nil { draft?.place = place }
         if let text, !text.isEmpty {
