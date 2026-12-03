@@ -154,7 +154,9 @@ final class Dispatcher {
         let task = try await composeWithMedia(card)
         let envelope = Self.envelope(for: card, task: task, destination: card.destination ?? .clipboard)
         try task.message.write(to: task.directory.appendingPathComponent(WalkthroughBundle.textName), atomically: true, encoding: .utf8)
-        return envelope.captures[0]
+        var capture = envelope.captures[0]
+        capture.id = card.id
+        return capture
     }
 
     func collected(_ card: SnippetCard) {

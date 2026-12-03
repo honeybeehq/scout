@@ -34,6 +34,7 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
     var addedAt: Date
     var assignment: Assignment?
     var batchId: String?
+    var batchKey: String?
     var problem: String?
 
     var title: String {
@@ -72,6 +73,7 @@ final class Basket {
     private(set) var items: [BasketItem] = []
     private(set) var lastAddedAt: Date?
     private(set) var routes: [String: ScoutEnvelope.Destination] = [:]
+    private(set) var saveProblem: String?
     var isOn: Bool {
         didSet {
             guard isOn != oldValue else { return }
@@ -93,23 +95,27 @@ final class Basket {
         if !items.isEmpty { NSLog("[scout-basket] %d captures waiting in the basket", items.count) }
     }
 
-    static var file: URL { ScoutPaths.support.appendingPathComponent("basket.json") }
+    nonisolated static var file: URL { ScoutPaths.support.appendingPathComponent("basket.json") }
 
     var count: Int { items.count }
 
-    func add(captures: [ScoutEnvelope.Capture], context: BasketContext) {
+    @discardableResult
+    func add(captures: [ScoutEnvelope.Capture], context: BasketContext) -> Bool {
         let now = Date()
+        var added: [BasketItem] = []
         for capture in captures where !items.contains(where: { $0.id == capture.id }) {
             var item = BasketItem(id: capture.id, capture: capture, context: context, addedAt: now)
             if let destination = context.destination {
                 item.assignment = .init(destination: destination, reason: .user)
             }
             items.append(item)
-            NSLog("[scout-basket] added %@ (%@), %d in the basket", capture.id, context.source.rawValue, items.count)
-            onAdd?(item)
+            added.append(item)
         }
         lastAddedAt = now
-        save()
+        let saved = save()
+        NSLog("[scout-basket] added %d (%@), %d in the basket%@", added.count, context.source.rawValue, items.count, saved ? "" : ", NOT SAVED")
+        if let last = added.last { onAdd?(last) }
+        return saved
     }
 
     func remove(_ ids: Set<String>) {
@@ -124,12 +130,26 @@ final class Basket {
         save()
     }
 
-    func mark(_ ids: Set<String>, batch: String?, problem: String? = nil) {
+    @discardableResult
+    func mark(_ ids: Set<String>, batch: String?, key: String?, problem: String? = nil) -> Bool {
         for index in items.indices where ids.contains(items[index].id) {
             items[index].batchId = batch
+            items[index].batchKey = key
             items[index].problem = problem
         }
-        save()
+        return save()
+    }
+
+    func batch(for group: BasketGroup, fresh: String) -> String {
+        let ids = Set(group.items.map(\.id))
+        guard let first = group.items.first?.batchId, group.items.allSatisfy({ $0.batchId == first && $0.batchKey == group.target.key }) else { return fresh }
+        let marked = Set(items.filter { $0.batchId == first && $0.batchKey == group.target.key }.map(\.id))
+        return marked == ids ? first : fresh
+    }
+
+    nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
+        guard let data = try? Data(contentsOf: file), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
+        return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {
@@ -144,14 +164,19 @@ final class Basket {
         item.routeKey.flatMap { routes[$0] }
     }
 
-    private func save() {
-        guard let file else { return }
+    @discardableResult
+    private func save() -> Bool {
+        guard let file else { return true }
         let stored = Stored(items: items, routes: routes, lastAddedAt: lastAddedAt)
         do {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONEncoder().encode(stored).write(to: file, options: .atomic)
+            saveProblem = nil
+            return true
         } catch {
+            saveProblem = "The basket couldn't be saved: \(error.localizedDescription)"
             NSLog("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
+            return false
         }
     }
 }

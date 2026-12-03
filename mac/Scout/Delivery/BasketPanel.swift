@@ -34,6 +34,7 @@ final class BasketSendModel {
     private(set) var pending: PendingBatch?
     private(set) var problem: String?
     var selection: String?
+    @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private var holding: Task<Void, Never>?
     @ObservationIgnored var keystrokes = 0
 
@@ -81,40 +82,40 @@ final class BasketSendModel {
     func load(_ groups: [BasketGroup], targets: [ApiaryTarget]) {
         self.targets = targets.filter { $0.kind != TargetPickerModel.clipboardKind }
         self.groups = groups
+        var seen = Set<String>()
+        order = (groups.map(\.target) + self.targets).map(\.key).filter { seen.insert($0).inserted }
         selection = items.first?.id
         phase = .ready
     }
 
+    var editable: Bool { phase == .ready && pending == nil }
+
     var destinations: [ApiaryTarget] {
-        var seen = Set(groups.map(\.target.key))
-        var rows = groups.map(\.target)
-        for target in targets where !seen.contains(target.key) {
-            seen.insert(target.key)
-            rows.append(target)
-        }
-        return rows
+        let known = Dictionary((groups.map(\.target) + targets).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        return order.compactMap { known[$0] }
     }
 
     var others: [ApiaryTarget] {
-        Array(destinations.dropFirst(groups.count).prefix(4))
+        let used = Set(groups.map(\.target.key))
+        return Array(destinations.filter { !used.contains($0.key) }.prefix(4))
     }
 
     func moveSelection(_ delta: Int) {
         let ids = items.map(\.id)
-        guard !ids.isEmpty, pending == nil else { return }
+        guard !ids.isEmpty, editable else { return }
         let index = selection.flatMap { ids.firstIndex(of: $0) } ?? 0
         selection = ids[(index + delta + ids.count) % ids.count]
     }
 
     func reassign(_ delta: Int) {
-        guard pending == nil, let item = selectedItem, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
+        guard editable, let item = selectedItem, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
         let rows = destinations
         guard rows.count > 1, let index = rows.firstIndex(where: { $0.key == current.target.key }) else { return }
         move(item, to: rows[(index + delta + rows.count) % rows.count])
     }
 
     func move(_ item: BasketItem, to target: ApiaryTarget) {
-        guard pending == nil else { return }
+        guard editable else { return }
         let frozen = destinations
         var moved = item
         moved.assignment = .init(destination: BasketRouter.destination(target), reason: .user)
@@ -135,7 +136,7 @@ final class BasketSendModel {
     }
 
     func leaveOut() {
-        guard pending == nil, let item = selectedItem else { return }
+        guard editable, let item = selectedItem else { return }
         let ids = items.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
         groups = groups.map { group in
@@ -149,7 +150,7 @@ final class BasketSendModel {
     }
 
     func restoreLast() {
-        guard pending == nil, let item = leftOut.popLast(), let assignment = item.assignment else { return }
+        guard editable, let item = leftOut.popLast(), let assignment = item.assignment else { return }
         let target = destinations.first { $0.key == assignment.key } ?? ApiaryTarget(kind: assignment.destination.kind, id: assignment.destination.id, sessionID: nil, title: assignment.destination.title)
         if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
             groups[index].items.append(item)
@@ -264,12 +265,8 @@ final class BasketPanelController {
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
-        if takingKeys {
-            panel.makeKey()
-            listen()
-        } else {
-            stopListening()
-        }
+        if takingKeys { panel.makeKey() }
+        listen()
     }
 
     func resize() {
