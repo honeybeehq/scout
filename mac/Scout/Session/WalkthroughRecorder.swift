@@ -199,19 +199,19 @@ enum WalkthroughPasteboard {
     static let type = NSPasteboard.PasteboardType(WalkthroughBundle.pasteboardType)
 
     @discardableResult
-    static func put(_ directory: URL, walkthrough: Walkthrough) -> Bool {
+    static func put(_ directory: URL, walkthrough: Walkthrough, intent: ScoutEnvelope.Intent = .polish) -> Bool {
         let item = NSPasteboardItem()
         item.setString(directory.path, forType: type)
         item.setString(directory.appendingPathComponent(WalkthroughBundle.entryName).absoluteString, forType: .fileURL)
-        item.setString(markdown(directory, walkthrough: walkthrough), forType: .string)
+        item.setString(markdown(directory, walkthrough: walkthrough, intent: intent), forType: .string)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
     }
 
-    static func markdown(_ directory: URL, walkthrough: Walkthrough) -> String {
+    static func markdown(_ directory: URL, walkthrough: Walkthrough, intent: ScoutEnvelope.Intent = .polish) -> String {
         let captures = [ScoutEnvelope.Capture(walkthrough: walkthrough, bundle: directory)]
-        let envelope = ScoutEnvelope(intent: ScoutEnvelope.intent(for: captures, requested: .polish), routeReason: .standard, destination: ScoutEnvelope.Destination(kind: "clipboard", id: "clipboard", title: "Clipboard"), captures: captures)
+        let envelope = ScoutEnvelope(intent: ScoutEnvelope.intent(for: captures, requested: intent), routeReason: intent == .immediate ? .user : .standard, destination: ScoutEnvelope.Destination(kind: "clipboard", id: "clipboard", title: "Clipboard"), captures: captures)
         return envelope.markdown()
     }
 }

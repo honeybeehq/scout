@@ -108,22 +108,25 @@ final class Dispatcher {
             onCardChanged?(card)
             return
         }
-        let key = "scout:\(card.sessionID):\(card.snippet.id):\(Self.fingerprint(task.message + destination.key))"
+        let envelope = Self.envelope(for: card, task: task, destination: destination)
+        let body = envelope.markdown { _ in task.message }
+        let urgency = WalkthroughDelivery.urgency(envelope.intent)
+        let key = "scout:\(card.sessionID):\(card.snippet.id):\(Self.fingerprint(body + destination.key))"
         do {
             if dryRun {
-                try task.message.write(to: task.directory.appendingPathComponent("message.txt"), atomically: true, encoding: .utf8)
+                try body.write(to: task.directory.appendingPathComponent("message.txt"), atomically: true, encoding: .utf8)
                 card.state = .sent("\(destination.label) (dry run)")
             } else {
                 switch destination {
                 case .session(let id, let title, _):
-                    try await integrations.hiveClient.send(to: id, body: task.message, idempotencyKey: key)
+                    try await integrations.hiveClient.send(to: id, body: body, urgency: urgency, idempotencyKey: key)
                     card.state = .sent(title)
                 case .newSession(let cwd, let agent):
                     let name = "scout-" + Self.slug(card.title) + "-" + String(card.snippet.id.suffix(4))
-                    try await integrations.hiveClient.spawn(name: name, agent: agent, cwd: cwd, title: card.title, prompt: task.message, idempotencyKey: key)
+                    try await integrations.hiveClient.spawn(name: name, agent: agent, cwd: cwd, title: card.title, prompt: body, idempotencyKey: key)
                     card.state = .sent("new \(agent) session")
                 case .clipboard:
-                    copy(task)
+                    copy(task, body: body)
                     card.state = .sent("clipboard")
                 case .linear:
                     break
@@ -133,7 +136,7 @@ final class Dispatcher {
             if dryRun || destination == .clipboard {
                 card.state = .failed(error.localizedDescription)
             } else {
-                copy(task)
+                copy(task, body: body)
                 card.state = .copiedInstead(error.localizedDescription)
             }
         }
@@ -315,13 +318,50 @@ final class Dispatcher {
         }
     }
 
-    private func copy(_ task: ComposedTask) {
-        clipboardBatch?.append(task)
-        let tasks = clipboardBatch ?? [task]
-        let text = tasks.map(\.message).joined(separator: "\n\n---\n\n")
+    private func copy(_ task: ComposedTask, body: String) {
+        var composed = task
+        composed.markdown = body
+        composed.attachments = []
+        clipboardBatch?.append(composed)
+        let tasks = clipboardBatch ?? [composed]
+        let text = tasks.map(\.markdown).joined(separator: "\n\n---\n\n")
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects([text as NSString] + tasks.map { $0.directory as NSURL })
+    }
+
+    static func envelope(for card: SnippetCard, task: ComposedTask, destination: Destination) -> ScoutEnvelope {
+        let snippet = card.deliverableSnippet
+        let context = snippet.primaryContext
+        let project = card.project ?? context?.project
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        let media = task.attachments.map { attachment -> ScoutEnvelope.Media in
+            let kind: ScoutEnvelope.Media.Kind = switch attachment.kind {
+            case .video: .clip
+            case .image: .image
+            case .file: .file
+            }
+            return ScoutEnvelope.Media(kind: kind, path: attachment.url.path, name: attachment.url.lastPathComponent)
+        }
+        let capture = ScoutEnvelope.Capture(
+            id: snippet.id,
+            title: card.title,
+            capturedAt: formatter.string(from: card.capturedAt),
+            transcript: snippet.transcript.trimmingCharacters(in: .whitespacesAndNewlines),
+            context: ScoutEnvelope.Context(
+                app: context?.app.name,
+                bundleId: context?.app.bundleID,
+                url: context?.location,
+                windowTitle: context?.windowTitle,
+                project: project.map { Walkthrough.Project(root: $0.rootPath, branch: $0.gitBranch) },
+                gameState: FileManager.default.fileExists(atPath: task.directory.appendingPathComponent("game-state.json").path) ? task.directory.appendingPathComponent("game-state.json").path : nil
+            ),
+            media: media,
+            bundlePath: task.directory.path
+        )
+        let reason: ScoutEnvelope.RouteReason = card.destinationChosenByUser ? .user : .standard
+        return ScoutEnvelope(intent: ScoutEnvelope.intent(for: [capture], requested: .polish), routeReason: reason, destination: ScoutEnvelope.Destination(kind: destination.kind, id: destination.key, title: destination.label), captures: [capture])
     }
 
     private static func slug(_ text: String) -> String {

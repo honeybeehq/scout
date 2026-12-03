@@ -111,6 +111,7 @@ final class TargetPickerModel {
 
     var onChoose: ((ApiaryTarget, DeliveryMode, ScoutEnvelope.Intent, ScoutEnvelope.RouteReason) -> Void)?
     var immediateShortcut: () -> KeyShortcut = { .immediateSend }
+    var onCopy: ((ScoutEnvelope.Intent) -> Void)?
     var onDismiss: (() -> Void)?
     var onRevealDebug: ((URL) -> Void)?
     var onSuggestionShown: ((Suggestion, Duration?) -> Void)?
@@ -289,6 +290,7 @@ final class TargetPickerModel {
     func choose(_ mode: DeliveryMode, intent asked: ScoutEnvelope.Intent = .polish) {
         guard !delivering, confirmation == nil, pending == nil, let target = selected else { return }
         if target.kind == Self.clipboardKind {
+            if asked == .immediate { onCopy?(.immediate) }
             onDismiss?()
             return
         }
@@ -298,6 +300,21 @@ final class TargetPickerModel {
         let reason: ScoutEnvelope.RouteReason = target.key == suggestedKey && suggestion != .none ? .suggestion : interacted || !query.isEmpty ? .user : .standard
         pending = PendingSend(target: target, mode: intent == .immediate || !canPaste ? .send : mode, intent: intent, reason: reason, started: Date(), seconds: seconds)
         problem = nil
+        holding = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.release()
+        }
+    }
+
+    func upgrade() {
+        guard var pending, pending.intent != .immediate else { return }
+        holding?.cancel()
+        pending.intent = .immediate
+        pending.mode = .send
+        pending.started = Date()
+        self.pending = pending
+        let seconds = pending.seconds
         holding = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
@@ -510,14 +527,12 @@ final class TargetPickerController {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let panel = self.panel, event.window === panel || event.windowNumber == panel.windowNumber else { return event }
             let model = self.model
-            if model.pending != nil {
-                if model.immediateShortcut().matches(event) {
-                    model.release()
-                    return nil
-                }
+            if let pending = model.pending {
                 switch event.keyCode {
                 case 53: model.undo()
                 case 6 where event.modifierFlags.contains(.command): model.undo()
+                case _ where model.immediateShortcut().matches(event):
+                    if pending.intent == .immediate { model.release() } else { model.upgrade() }
                 case 36, 76: model.release()
                 default: break
                 }
@@ -535,7 +550,7 @@ final class TargetPickerController {
             case 48:
                 model.jump(event.modifierFlags.contains(.shift) ? -1 : 1)
             case 36, 76:
-                model.choose(event.modifierFlags.contains(.command) ? .send : .paste)
+                model.choose(.send)
             case 53:
                 model.onDismiss?()
             default:
@@ -749,7 +764,7 @@ struct TargetPickerView: View {
                                     .contentShape(.rect)
                                     .onTapGesture {
                                         model.select(index)
-                                        model.choose(.paste)
+                                        model.choose(.send)
                                     }
                                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { model.frames[target.key] = $0 }
                             }
@@ -917,7 +932,7 @@ struct TargetPickerView: View {
                             .foregroundStyle(Palette.text)
                             .lineLimit(1)
                     }
-                    Text(pending.intent == .immediate ? "Interrupts it to fix now · delivers in \(Int(left.rounded(.up))) s" : "Delivers in \(Int(left.rounded(.up))) s")
+                    Text(pending.intent == .immediate ? "Interrupts the agent · delivers in \(Int(left.rounded(.up))) s" : "Delivers in \(Int(left.rounded(.up))) s")
                         .font(Typography.caption)
                         .monospacedDigit()
                         .foregroundStyle(pending.intent == .immediate ? Palette.accentText : Palette.textTertiary)
@@ -947,7 +962,7 @@ struct TargetPickerView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(pending.intent == .immediate ? "Sent to \(pending.target.title) as immediate. Undo with escape." : "Sent to \(pending.target.title). Undo with escape.")
+        .accessibilityLabel(pending.intent == .immediate ? "Sending to \(pending.target.title) as immediate in \(Int(pending.seconds)) seconds. Undo with escape." : "Sending to \(pending.target.title) in \(Int(pending.seconds)) seconds. Undo with escape.")
     }
 
     private var footer: some View {
@@ -985,9 +1000,9 @@ struct TargetPickerView: View {
                 .help("Debug data: open this walkthrough's debug folder in Finder")
                 .accessibilityLabel("Debug data")
             }
-            Button { model.choose(.paste) } label: {
+            Button { model.choose(.send) } label: {
                 HStack(spacing: 6) {
-                    Text(model.choosesClipboard ? "Copy" : model.canPaste ? "Paste" : "Send")
+                    Text(model.choosesClipboard ? "Copy" : "Send")
                     KeyHint("↩", emphasized: true)
                 }
             }

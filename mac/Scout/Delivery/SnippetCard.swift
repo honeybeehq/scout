@@ -28,6 +28,15 @@ enum Destination: Hashable, Codable {
         }
     }
 
+    var kind: String {
+        switch self {
+        case .session: "session"
+        case .newSession: "newSession"
+        case .clipboard: "clipboard"
+        case .linear: "linear"
+        }
+    }
+
     var key: String {
         switch self {
         case .session(let id, _, _): "session-\(id)"
@@ -162,6 +171,8 @@ final class SnippetCard: Identifiable {
         }
         return snippet
     }
+
+    let capturedAt = Date()
 
     init(snippet: Snippet, sessionID: String, sessionDirectory: URL) {
         self.snippet = snippet

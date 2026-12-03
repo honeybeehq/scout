@@ -63,13 +63,13 @@ Every `deliver` carries `envelope`, a `scout.envelope/1` object ([ScoutEnvelope.
 |---|---|---|
 | `schema` | string | `scout.envelope/1` |
 | `intent` | `"polish"` or `"immediate"` | Polish is the default (↩ or a click). Immediate comes from ⌘↩ (remappable) or from a transcript or typed note that starts or ends with “fix now” |
-| `batchId` | string or null | null for a single send. The Basket sends one envelope per destination with several captures under one ID |
+| `batchId` | string or null | Always present. null for a single send. Planned: the Basket will send one envelope per destination, with several captures under one ID, which then replaces the walkthrough ID in `deliveryId` |
 | `routeReason` | `"user"`, `"suggestion"`, `"default"` or `"proof"` | Why this destination: the user moved or searched to it, it was the TypeSafe suggestion, it was the preselected row, or the recording was bound to a proof |
 | `destination` | `{kind,id,title}` | The target the user chose |
 | `instructions` | string | The text for the intent, shown below |
 | `captures` | array | One per capture, oldest first |
 
-Each capture has `id`, `kind` (`walkthrough` or `written`), `title`, `capturedAt` (ISO 8601 with offset), `transcript`, `typed` (a typed note, or null), `bundlePath` and `context:{app, bundleId, url, windowTitle, project:{root,branch}, gameState}`. The context comes from the app with a URL, or else the last app. `gameState` is the path to `game-state.json` when the bundle has one. `media` is a list of `{kind, path, t?, mime?, name?}` with absolute paths. Kinds are `walkthrough` (walkthrough.json), `text` (walkthrough.md), `frame` (with `t` in ms), `image`, `clip` and `file`.
+Each capture has `id`, `kind` (`walkthrough` or `written`, where a bundle whose transcript engine is `typed` is `written`), `capturedAt` (ISO 8601 with offset), `transcript`, `context` and `media`. Optional keys, left out when empty, are `title`, `typed` (the typed note), `bundlePath` and the context fields `app`, `bundleId`, `url`, `windowTitle`, `project:{root,branch}` and `gameState`. The context comes from the app with a URL, or else the last app. `gameState` is the path to `game-state.json` when the bundle has one. `media` is a list of `{kind, path, t?, mime?, name?}` with absolute paths. Kinds are `walkthrough` (walkthrough.json), `text` (walkthrough.md), `frame` (with `t` in ms), `image`, `clip` and `file`.
 
 Instructions:
 
@@ -78,6 +78,6 @@ Instructions:
 
 Hive delivery and the clipboard's plain text get the same envelope as markdown. The first line is a header such as `Scout · polish drop · Safari · 2026-12-03T12:01:09+01:00`, or `Scout · immediate · …`. A blank line and the instruction follow, then each capture's walkthrough.md, separated by `---`. Hive delivery uses urgency `now` for immediate.
 
-For delivery, `bundlePath` is the walkthrough directory. The delivery ID is `scout:<walkthrough>:<kind>:<id>:<mode>`. Scout derives the message ID using UUID v5 with namespace `e0aaba76-1ff7-5558-a034-b585db29a50a`; if Apiary returns a different message ID, Scout rejects it. This keeps retries and hive fallback from creating duplicate messages.
+For delivery, `bundlePath` is the walkthrough directory. The delivery ID is `scout:<walkthrough>:<kind>:<id>:<mode>`, with `:immediate` appended for an immediate delivery, so an immediate send after a polish one is never deduplicated away. Scout derives the message ID using UUID v5 with namespace `e0aaba76-1ff7-5558-a034-b585db29a50a`; if Apiary returns a different message ID, Scout rejects it. This keeps retries and hive fallback from creating duplicate messages.
 
 Scout uses a 2-second initial handshake timeout, 30 ms for pointing (one 100 ms retry for a pin), 500 ms for focused-chat lookup, 1.5 seconds for target listing (Apiary answers within 1 second, or with `notReady` or `timeout`; Scout then lists hive sessions alone) and 3 seconds for delivery. The connection closes after 30 seconds idle. A missing or dead discovery process leaves the clipboard path available. For `noRenderer`, `notReady`, timeout or an unreachable bridge, send mode falls back to hive when a session ID is available; paste mode keeps the bundle on the clipboard. Other delivery refusals are shown to the user.

@@ -23,6 +23,12 @@ struct KeyShortcut: Codable, Equatable {
         return flags
     }
 
+    var isReservedInPicker: Bool {
+        let flags = modifierFlags
+        let editing = [kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Q, kVK_ANSI_W].contains(Int(keyCode))
+        return (flags == .command || flags == [.command, .shift]) && editing || [kVK_Escape, kVK_Tab, kVK_UpArrow, kVK_DownArrow].contains(Int(keyCode))
+    }
+
     func matches(_ event: NSEvent) -> Bool {
         let code = Int(event.keyCode) == kVK_ANSI_KeypadEnter ? kVK_Return : Int(event.keyCode)
         let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
@@ -56,13 +62,14 @@ struct KeyShortcut: Codable, Equatable {
         if flags.contains(.control) { modifiers |= UInt32(controlKey) }
         if flags.contains(.option) { modifiers |= UInt32(optionKey) }
         if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
-        let key = switch Int(event.keyCode) {
+        let code = Int(event.keyCode) == kVK_ANSI_KeypadEnter ? kVK_Return : Int(event.keyCode)
+        let key = switch code {
         case kVK_Space: "Space"
         case kVK_Return: "↩"
         case kVK_Tab: "⇥"
         default: characters.uppercased()
         }
-        self.init(keyCode: UInt32(event.keyCode), carbonModifiers: modifiers, key: key)
+        self.init(keyCode: UInt32(code), carbonModifiers: modifiers, key: key)
     }
 }
 

@@ -63,12 +63,12 @@ struct WalkthroughDelivery {
         intent == .immediate ? "now" : "next"
     }
 
-    static func deliveryID(walkthrough: String, target: ApiaryTarget, mode: DeliveryMode) -> String {
-        "scout:\(walkthrough):\(target.kind):\(target.id):\(mode.rawValue)"
+    static func deliveryID(walkthrough: String, target: ApiaryTarget, mode: DeliveryMode, intent: ScoutEnvelope.Intent = .polish) -> String {
+        "scout:\(walkthrough):\(target.kind):\(target.id):\(mode.rawValue)" + (intent == .immediate ? ":immediate" : "")
     }
 
     func deliver(bundle directory: URL, walkthrough: String, envelope: ScoutEnvelope, to target: ApiaryTarget, mode: DeliveryMode, viaApiary: Bool, dryRun: Bool) async throws -> DeliveryOutcome {
-        let deliveryID = Self.deliveryID(walkthrough: walkthrough, target: target, mode: mode)
+        let deliveryID = Self.deliveryID(walkthrough: envelope.batchId ?? walkthrough, target: target, mode: mode, intent: envelope.intent)
         let messageID = ScoutUUID.v5(deliveryID)
         let started = ContinuousClock.now
         func outcome(_ route: DeliveryOutcome.Route, title: String, deduped: Bool = false, reason: String? = nil) -> DeliveryOutcome {
@@ -116,8 +116,10 @@ struct WalkthroughDelivery {
         guard let session = target.sessionID else {
             throw Failure(code: "noSession", message: "\(target.title) has no session to send to.")
         }
-        let text = try String(contentsOf: directory.appendingPathComponent(WalkthroughBundle.textName), encoding: .utf8)
-        let body = envelope.markdown { _ in text }.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(WalkthroughBundle.textName).path) else {
+            throw Failure(code: "noBundle", message: "The walkthrough's text is missing.")
+        }
+        let body = envelope.markdown().replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
         let receipt = try await hive.send(to: session, body: body, urgency: Self.urgency(envelope.intent), idempotencyKey: messageID)
         return outcome(.hive, title: target.title, deduped: receipt.deduped, reason: reason)
     }

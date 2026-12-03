@@ -122,6 +122,10 @@ final class AppModel {
         }
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
+        picker.model.onCopy = { [weak self] intent in
+            guard let self, let finished = picker.model.walkthrough else { return }
+            WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: intent)
+        }
         picker.model.onDismiss = { [weak self] in self?.dismissPicker() }
         picker.model.onRevealDebug = { [weak self] url in self?.revealDebugData(at: url) }
         connectSuggestions()
@@ -696,7 +700,7 @@ final class AppModel {
                     picker.close(after: outcome.route == .apiary ? .milliseconds(1400) : .seconds(4))
                     return
                 }
-                model.confirm(outcome.confirmation)
+                model.confirm(intent == .immediate ? outcome.confirmation + " · immediate" : outcome.confirmation)
                 picker.compact()
                 picker.close(after: .milliseconds(1400))
             } catch {
@@ -890,7 +894,7 @@ final class AppModel {
     }
 
     func recordImmediateShortcut() {
-        immediateRecorder.start { [preferences] shortcut in
+        immediateRecorder.start(rejecting: \.isReservedInPicker) { [preferences] shortcut in
             preferences.immediateShortcut = shortcut
             NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
         }

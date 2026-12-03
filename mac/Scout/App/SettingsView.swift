@@ -439,7 +439,7 @@ final class ShortcutRecorder {
     private(set) var recording = false
     @ObservationIgnored private var monitor: Any?
 
-    func start(_ apply: @escaping (KeyShortcut) -> Void) {
+    func start(rejecting reserved: @escaping (KeyShortcut) -> Bool = { _ in false }, _ apply: @escaping (KeyShortcut) -> Void) {
         stop()
         recording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -447,7 +447,7 @@ final class ShortcutRecorder {
                 self?.stop()
                 return nil
             }
-            guard let shortcut = KeyShortcut(event: event) else {
+            guard let shortcut = KeyShortcut(event: event), !reserved(shortcut) else {
                 NSSound.beep()
                 return nil
             }
