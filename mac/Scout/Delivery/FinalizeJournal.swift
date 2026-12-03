@@ -11,6 +11,7 @@ struct FinalizeState: Codable {
     var transcriptEngine: String?
     var media: MediaSnapshot?
     var startedAt: Date
+    var stage: String?
 }
 
 enum FinalizeJournal {

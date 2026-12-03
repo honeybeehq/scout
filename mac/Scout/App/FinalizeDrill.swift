@@ -91,11 +91,12 @@ enum FinalizeDrill {
             if phase == "kill" {
                 let saved = await waitFor(20) { FinalizeJournal.load(id) != nil && PendingWalkthroughs.load().contains { $0.id == id && $0.choice.rawValue == expectedChoice } }
                 check("finalize state and the choice are on disk before the kill", saved, state(id))
-                if label != "early", let first = FinalizeJournal.load(id)?.startedAt {
-                    let inside = await waitFor(60) { (FinalizeJournal.load(id)?.startedAt ?? first) > first }
-                    check("killed inside finish, after its own state save", inside, ["checkpoint": first.timeIntervalSince1970, "finish": FinalizeJournal.load(id)?.startedAt.timeIntervalSince1970 ?? 0])
+                if label != "early" {
+                    let inside = await waitFor(60) { FinalizeJournal.load(id)?.stage == "finishing" }
+                    check("killed inside finish, after its own state save", inside, FinalizeJournal.load(id)?.stage ?? "")
                 } else {
-                    check("killed before finish started, with only the checkpoint saved", !FileManager.default.fileExists(atPath: WalkthroughBundle(id: id).directory.path), state(id))
+                    try? await Task.sleep(for: .seconds(3))
+                    check("killed before finish started, with only the checkpoint saved", FinalizeJournal.load(id)?.stage == "checkpoint", FinalizeJournal.load(id)?.stage ?? "")
                 }
                 report["before"] = state(id)
                 write()

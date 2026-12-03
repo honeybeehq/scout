@@ -515,8 +515,9 @@ final class AppModel {
     }
 
     private func finishWalkthrough(_ walkthrough: WalkthroughRecorder, of session: ScoutingSession, pressedAt: ContinuousClock.Instant, handedOff: (() -> Void)? = nil) async {
-        walkthrough.checkpoint(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough))
+        if !walkthrough.checkpoint(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough)) { warnUnsaved() }
         await session.end()
+        if !walkthrough.checkpoint(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough)) { warnUnsaved() }
         let ended = ContinuousClock.now
         if let delay = SimulationMode.walkthroughFinishDelay { try? await Task.sleep(for: delay) }
         do {
@@ -1319,7 +1320,16 @@ final class AppModel {
             entry.choice = .dismissed
         }
         pending[id] = entry
-        PendingWalkthroughs.save(Array(pending.values))
+        guard !(0..<3).contains(where: { _ in PendingWalkthroughs.save(Array(pending.values)) }) else { return }
+        NSLog("[scout-finalize] couldn't save the choice for %@", id)
+        warnUnsaved()
+    }
+
+    private func warnUnsaved() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, picker.isOpen else { return }
+            picker.model.confirm("Scout couldn't save this to disk. Keep Scout open until it's sent.", caution: true)
+        }
     }
 
     private func untrack(_ id: String) {
@@ -1396,7 +1406,16 @@ final class AppModel {
             let finished = FinishedWalkthrough(directory: outcome.directory, walkthrough: outcome.walkthrough, timings: outcome.timings)
             if let session = state.sessionDirectory {
                 let media = session.appendingPathComponent("media", isDirectory: true)
-                Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
+                let listed = Set(state.media.map { snapshot -> [String] in
+                    if case .segments(_, let segments, _) = snapshot { return segments.map(\.url.lastPathComponent) }
+                    return []
+                } ?? [])
+                let onDisk = ((try? FileManager.default.contentsOfDirectory(atPath: media.path)) ?? []).filter { $0.hasPrefix("seg-") }
+                if onDisk.allSatisfy(listed.contains) {
+                    Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
+                } else {
+                    NSLog("[scout-finalize] kept %@: it holds %d segments the saved state didn't list", media.path, onDisk.filter { !listed.contains($0) }.count)
+                }
             }
             if lastWalkthrough == nil || interactive { lastWalkthrough = finished }
             unsent.removeAll { $0.id == id }
