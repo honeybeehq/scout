@@ -246,7 +246,9 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         surface.onPan = { [weak self] delta in self?.pan(by: delta) }
         surface.onZoom = { [weak self] factor, point in self?.zoom(by: factor, around: point) }
         container.addSubview(surface)
-        let toolbar = NSHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        let toolbar = CanvasToolbarHost(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        toolbar.chrome = chrome
+        toolbar.scale = { [weak self] in self?.app?.preferences.uiSize.scale ?? 1 }
         toolbar.sizingOptions = []
         toolbar.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: 120)
         toolbarHost = toolbar

@@ -18,6 +18,7 @@ final class CanvasChrome {
     var toastAction: String?
     var toastOnly = false
     @ObservationIgnored var contentSize: CGSize = .zero
+    @ObservationIgnored var hitFrames: [String: CGRect] = [:]
     @ObservationIgnored var onResize: () -> Void = {}
     @ObservationIgnored var onRefocus: () -> Void = {}
     @ObservationIgnored var onClear: () -> Void = {}
@@ -65,6 +66,7 @@ final class CanvasChrome {
 struct CanvasToolbar: View {
     let model: CanvasModel
     let chrome: CanvasChrome
+    @Environment(AppModel.self) private var app
 
     static let tools: [CanvasTool] = [.pen, .highlighter, .arrow, .box, .ellipse, .text, .select, .eraser]
 
@@ -72,6 +74,7 @@ struct CanvasToolbar: View {
         VStack(spacing: 8) {
             if chrome.showsHelp, !chrome.pinned {
                 CanvasShortcutCard(chrome: chrome, board: model.kind == .board)
+                    .hitArea("card", chrome)
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
             if let toast = chrome.toast {
@@ -115,14 +118,15 @@ struct CanvasToolbar: View {
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
                     .frame(maxWidth: 560)
+                    .hitArea("toast", chrome)
                     .transition(.opacity.combined(with: .offset(y: 4)))
             }
             if chrome.toastOnly {
                 EmptyView()
             } else if chrome.pinned {
-                pinnedBar
+                pinnedBar.hitArea("bar", chrome)
             } else {
-                bar
+                bar.hitArea("bar", chrome)
             }
         }
         .fixedSize()
@@ -131,7 +135,11 @@ struct CanvasToolbar: View {
             chrome.contentSize = size
             DispatchQueue.main.async { chrome.onResize() }
         }
+        .onChange(of: app.preferences.uiSize) {
+            DispatchQueue.main.async { chrome.onResize() }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .coordinateSpace(.named(CanvasToolbarHost.space))
         .opacity(model.live == nil ? 1 : 0.35)
         .animation(.easeOut(duration: 0.12), value: model.live == nil)
         .animation(Motion.snappy, value: chrome.showsHelp)
@@ -423,5 +431,37 @@ struct CanvasClearChip: View {
         .onHover { hovering = $0 }
         .help("Clear the drawing. Undo brings it back")
         .accessibilityLabel("Clear the drawing")
+    }
+}
+
+final class CanvasToolbarHost: NSHostingView<AnyView> {
+    static let space = "canvas-toolbar"
+    var chrome: CanvasChrome?
+    var scale: () -> CGFloat = { 1 }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        guard hit === self, let chrome else { return hit }
+        var local = convert(point, from: superview)
+        if !isFlipped { local.y = bounds.height - local.y }
+        let unscaled = CGPoint(x: local.x / scale(), y: local.y / scale())
+        return chrome.hitFrames.values.contains { $0.contains(unscaled) } ? hit : nil
+    }
+}
+
+private struct HitArea: ViewModifier {
+    let name: String
+    let chrome: CanvasChrome
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named(CanvasToolbarHost.space)) }) { chrome.hitFrames[name] = $0 }
+            .onDisappear { chrome.hitFrames[name] = nil }
+    }
+}
+
+extension View {
+    func hitArea(_ name: String, _ chrome: CanvasChrome) -> some View {
+        modifier(HitArea(name: name, chrome: chrome))
     }
 }

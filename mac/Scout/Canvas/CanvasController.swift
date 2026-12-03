@@ -628,7 +628,9 @@ final class CanvasController {
         panel.animationBehavior = .none
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = NSHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        let host = CanvasToolbarHost(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        host.chrome = chrome
+        host.scale = { [weak self] in self?.app?.preferences.uiSize.scale ?? 1 }
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         panel.contentView = host

@@ -1002,6 +1002,46 @@ enum CanvasDrill {
             check("delivering the last pinned mark closes the pinned bar and overlay", canvas.mode == .off && visible.isEmpty, ["mode": "\(canvas.mode)", "visible": visible.count])
         }
         canvas.leave()
+        canvas.model.clearAll()
+        await pressHotkey(model, .screen)
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        await pressHotkey(model, .screen)
+        await pause(300)
+        let originalSize = model.preferences.uiSize
+        for size in [originalSize == .extraLarge ? UISize.small : .extraLarge, originalSize] {
+            model.preferences.uiSize = size
+            await pause(500)
+            let bar = NSApp.windows.first { $0 is CanvasPanel && $0.isVisible && $0.contentView is CanvasToolbarHost }
+            let need = CGSize(width: canvas.chrome.contentSize.width * size.scale, height: canvas.chrome.contentSize.height * size.scale)
+            let fits = bar.map { abs($0.frame.width - ceil(need.width)) <= 1 && abs($0.frame.height - ceil(need.height)) <= 1 } ?? false
+            check("the pinned bar refits when the size changes to \(size.rawValue)", fits && canvas.mode == .pinned, ["frame": bar.map { NSStringFromRect($0.frame) } ?? "nil", "need": NSStringFromSize(need)])
+        }
+        canvas.chrome.onClear()
+        await pause(200)
+        canvas.chrome.dismissToast()
+        await pause(200)
+        let board = canvas.board
+        board.model.reset()
+        await pressHotkey(model, .board)
+        await pause(300)
+        board.chrome.showsHelp = true
+        await pause(600)
+        let host = NSApp.windows.lazy.compactMap { $0.contentView?.subviews.first { $0 is CanvasToolbarHost } }.first
+        if let host, let container = host.superview, let card = board.chrome.hitFrames["card"], let bar = board.chrome.hitFrames["bar"] {
+            let scale = model.preferences.uiSize.scale
+            let besideX = card.minX > bar.minX + 30 ? card.minX - 16 : card.maxX + 16
+            let beside = host.convert(CGPoint(x: besideX * scale, y: card.midY * scale), to: container)
+            let onBar = host.convert(CGPoint(x: bar.midX * scale, y: bar.midY * scale), to: container)
+            let besideHit = container.hitTest(beside)
+            let barHit = container.hitTest(onBar)
+            check("blank space beside the shortcut card draws on the whiteboard", besideHit is CanvasSurface, ["hit": besideHit.map { String(describing: type(of: $0)) } ?? "nil"])
+            check("the whiteboard toolbar still takes clicks", barHit != nil && !(barHit is CanvasSurface), ["hit": barHit.map { String(describing: type(of: $0)) } ?? "nil"])
+        } else {
+            check("blank space beside the shortcut card draws on the whiteboard", false, ["host": host == nil ? "nil" : "found"])
+        }
+        board.chrome.showsHelp = false
+        board.close()
     }
 
     private static func note(model: AppModel) async {
