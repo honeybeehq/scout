@@ -1385,7 +1385,8 @@ final class AppModel {
     }
 
     private func refinalize(_ id: String, interactive: Bool) async {
-        guard !refinalizing.contains(id), let state = FinalizeJournal.load(id) else { return }
+        guard !refinalizing.contains(id), var state = FinalizeJournal.load(id) else { return }
+        state.media = Self.reconciled(state.media, in: state.sessionDirectory)
         if let finished = existingFinal(id) {
             FinalizeJournal.remove(id)
             unsent.removeAll { $0.id == id }
@@ -1463,6 +1464,23 @@ final class AppModel {
                 keep("", "Scout quit before you chose a destination")
             }
         }
+    }
+
+    private static func reconciled(_ snapshot: MediaSnapshot?, in session: URL?) -> MediaSnapshot? {
+        guard case .segments(let initSegment, var segments, let displays)? = snapshot, let session else { return snapshot }
+        let folder = session.appendingPathComponent("media", isDirectory: true)
+        let listed = Set(segments.map(\.url.lastPathComponent))
+        let extra = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasPrefix("seg-") && $0.hasSuffix(".m4s") && !listed.contains($0) }.sorted()
+        guard !extra.isEmpty else { return snapshot }
+        for name in extra {
+            let url = folder.appendingPathComponent(name)
+            let start = segments.last?.range.end ?? 0
+            let sequence = Int(name.dropFirst(4).dropLast(4)) ?? segments.count + 1
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+            segments.append(MediaSegment(sequence: sequence, url: url, range: TimeRange(start: start, end: start + SegmentedScreenRecorder.segmentInterval), byteCount: size))
+        }
+        NSLog("[scout-finalize] added %d segments written after the checkpoint", extra.count)
+        return .segments(initSegment: initSegment, segments: segments, displays: displays)
     }
 
     func retryFinalize(_ record: UnsentWalkthrough) {
