@@ -199,14 +199,20 @@ enum WalkthroughPasteboard {
     static let type = NSPasteboard.PasteboardType(WalkthroughBundle.pasteboardType)
 
     @discardableResult
-    static func put(_ directory: URL) -> Bool {
+    static func put(_ directory: URL, walkthrough: Walkthrough) -> Bool {
         let item = NSPasteboardItem()
         item.setString(directory.path, forType: type)
         item.setString(directory.appendingPathComponent(WalkthroughBundle.entryName).absoluteString, forType: .fileURL)
-        item.setString(directory.path, forType: .string)
+        item.setString(markdown(directory, walkthrough: walkthrough), forType: .string)
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
+    }
+
+    static func markdown(_ directory: URL, walkthrough: Walkthrough) -> String {
+        let captures = [ScoutEnvelope.Capture(walkthrough: walkthrough, bundle: directory)]
+        let envelope = ScoutEnvelope(intent: ScoutEnvelope.intent(for: captures, requested: .polish), routeReason: .standard, destination: ScoutEnvelope.Destination(kind: "clipboard", id: "clipboard", title: "Clipboard"), captures: captures)
+        return envelope.markdown()
     }
 }
 

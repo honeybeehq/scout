@@ -44,7 +44,7 @@ Scout keeps decoded looks in memory by `key` and writes `image` and `iconSvg` to
 | `pointAt` | numeric `x`, `y`; string `reason`; `dom:true` | boolean `hit`, array `stack`, boolean `staleWindows` |
 | `focusedChat` | `{}` | `target` row, or no target |
 | `listTargets` | `limit:500` | `targets` array of rows |
-| `deliver` | `deliveryId`, absolute `bundlePath`, `target:{kind,id}`, `mode:"paste"` or `"send"`, `urgency:"next"` | optional `target:{title}` and `messageId` |
+| `deliver` | `deliveryId`, absolute `bundlePath`, `target:{kind,id}`, `mode:"paste"` or `"send"`, `urgency:"next"` or `"now"`, `note`, `envelope` | optional `target:{title}` and `messageId` |
 | `listDrops` | `ids:[string]`, 1 to 200 drop IDs | `drops:[{dropId,state,updatedAt,by}]`, `unknown:[string]` |
 
 `pointAt` coordinates come from the screen pointer. Scout preserves the returned stack on the recording. [ApiaryStack.swift](../Sources/ScoutCore/ApiaryStack.swift) defines how Scout reads identities and bounds from it.
@@ -54,6 +54,29 @@ Scout keeps decoded looks in memory by `key` and writes `image` and `iconSvg` to
 A drop is one recording delivered to one destination. Its ID is the delivery's `messageId`, so Scout knows it before Apiary answers and keeps it across retries, hive fallback and relaunch. When `hello` lists `drops.handled`, Apiary keeps a durable state for every drop it accepts: `received`, `working`, `handled` or `dismissed`. The receiving agent, a human in Apiary, or a landed proof that names the drop closes it. `listDrops` returns the rows for the IDs it knows, and `unknown` lists the rest (clipboard drops, or a ledger Apiary lost). Scout treats an unrecognised state as `received`. Errors are `badRequest` and `notReady`.
 
 Scout asks for its open drops from today when the menu panel opens, every 10 seconds while it stays open, and 3 seconds after each delivery, in batches of 200. With no open drops it asks at most once a minute, so the connection can still close when idle. It uses a 1-second timeout and keeps the last counts on any error. A drop Apiary reports as `unknown` doesn't count toward handled until Apiary returns a row for it; Scout keeps asking. The counts are saved in `<data root>/drops.json`, so they are right after a relaunch. The panel shows "N dropped · M handled" next to Recent. N counts each recording once, however many destinations it went to. A recording counts as handled when every drop of it that Apiary knows is closed. If any of those drops was dismissed, the recording also counts in "(K dismissed)" beside the count, so a dismissal is never hidden. Without `drops.handled` the panel shows "N dropped". `script/picker-fixture/serve.py` advertises the capability unless it gets `--no-handled`. `serve.py --mark <run dir> handled|dismissed [dropId|last]` changes a drop's state.
+
+## Envelope
+
+Every `deliver` carries `envelope`, a `scout.envelope/1` object ([ScoutEnvelope.swift](../Sources/ScoutCore/ScoutEnvelope.swift)). An older Apiary ignores it and still reads the bundle at `bundlePath`. `note` holds the header line and the intent's instruction, so an older Apiary still passes them on. A proof review gets no `note`. Polish uses `urgency:"next"`. Immediate uses `urgency:"now"` and always `mode:"send"`.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | string | `scout.envelope/1` |
+| `intent` | `"polish"` or `"immediate"` | Polish is the default (↩ or a click). Immediate comes from ⌘↩ (remappable) or from a transcript or typed note that starts or ends with “fix now” |
+| `batchId` | string or null | null for a single send. The Basket sends one envelope per destination with several captures under one ID |
+| `routeReason` | `"user"`, `"suggestion"`, `"default"` or `"proof"` | Why this destination: the user moved or searched to it, it was the TypeSafe suggestion, it was the preselected row, or the recording was bound to a proof |
+| `destination` | `{kind,id,title}` | The target the user chose |
+| `instructions` | string | The text for the intent, shown below |
+| `captures` | array | One per capture, oldest first |
+
+Each capture has `id`, `kind` (`walkthrough` or `written`), `title`, `capturedAt` (ISO 8601 with offset), `transcript`, `typed` (a typed note, or null), `bundlePath` and `context:{app, bundleId, url, windowTitle, project:{root,branch}, gameState}`. The context comes from the app with a URL, or else the last app. `gameState` is the path to `game-state.json` when the bundle has one. `media` is a list of `{kind, path, t?, mime?, name?}` with absolute paths. Kinds are `walkthrough` (walkthrough.json), `text` (walkthrough.md), `frame` (with `t` in ms), `image`, `clip` and `file`.
+
+Instructions:
+
+- Polish: “Polish drop: fire-and-forget feedback. Act on it yourself and make the taste call. Don't reply or ask questions unless you're truly blocked. Then sweep the surrounding surface and fix the same kind of flaw wherever it shows up.”
+- Immediate: “Immediate: interrupt what you're doing and fix this now, then report back.”
+
+Hive delivery and the clipboard's plain text get the same envelope as markdown. The first line is a header such as `Scout · polish drop · Safari · 2026-12-03T12:01:09+01:00`, or `Scout · immediate · …`. A blank line and the instruction follow, then each capture's walkthrough.md, separated by `---`. Hive delivery uses urgency `now` for immediate.
 
 For delivery, `bundlePath` is the walkthrough directory. The delivery ID is `scout:<walkthrough>:<kind>:<id>:<mode>`. Scout derives the message ID using UUID v5 with namespace `e0aaba76-1ff7-5558-a034-b585db29a50a`; if Apiary returns a different message ID, Scout rejects it. This keeps retries and hive fallback from creating duplicate messages.
 

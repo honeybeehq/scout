@@ -89,8 +89,8 @@ nonisolated struct HiveClient: Sendable {
     }
 
     @discardableResult
-    func send(to sessionID: String, body: String, idempotencyKey: String? = nil) async throws -> Receipt {
-        var params: [String: Any] = ["beeId": sessionID, "body": body, "urgency": "next"]
+    func send(to sessionID: String, body: String, urgency: String = "next", idempotencyKey: String? = nil) async throws -> Receipt {
+        var params: [String: Any] = ["beeId": sessionID, "body": body, "urgency": urgency]
         if let idempotencyKey { params["idempotencyKey"] = idempotencyKey }
         let result = try await call(verb: "send", params: params)
         let messageID = (result["messageId"] as? Int).map(String.init) ?? result["messageId"] as? String

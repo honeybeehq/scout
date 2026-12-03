@@ -142,6 +142,10 @@ final class Preferences {
         didSet { defaults.set(defaultAgent, forKey: "delivery.defaultAgent") }
     }
 
+    var immediateShortcut: KeyShortcut {
+        didSet { defaults.set(try? JSONEncoder().encode(immediateShortcut), forKey: "delivery.immediateShortcut") }
+    }
+
     var includeClips: Bool {
         didSet { defaults.set(includeClips, forKey: "capture.includeClips") }
     }
@@ -214,6 +218,7 @@ final class Preferences {
         autoSend = defaults.bool(forKey: "delivery.autoSend")
         autoSendDelay = defaults.double(forKey: "delivery.autoSendDelay")
         defaultAgent = defaults.string(forKey: "delivery.defaultAgent") ?? "claude"
+        immediateShortcut = defaults.data(forKey: "delivery.immediateShortcut").flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) } ?? .immediateSend
         includeClips = defaults.bool(forKey: "capture.includeClips")
         segmentation = Segmentation(rawValue: defaults.string(forKey: "scouting.segmentation") ?? "") ?? .automatic
         reviewOpening = ReviewOpening(rawValue: defaults.string(forKey: "review.opening") ?? "") ?? .whenNeeded

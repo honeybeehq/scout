@@ -57,6 +57,7 @@ token = secrets.token_hex(16)
 instance = "fixture-" + secrets.token_hex(4)
 log = open(os.path.join(run, "serve.log"), "a", buffering=1)
 deliveries = open(os.path.join(run, "deliveries.log"), "a", buffering=1)
+payloads = open(os.path.join(run, "payloads.jsonl"), "a", buffering=1)
 now = time.time() * 1000
 
 
@@ -135,6 +136,7 @@ def apiary(conn):
                 send(conn, {"id": request["id"], "ok": False, "error": {"code": "deliveryFailed", "message": f"Apiary couldn't deliver to {title} right now."}})
                 continue
             log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+            payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
             deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
             result = {"target": {"title": title}} if title else {}
             if handled and isinstance(params.get("deliveryId"), str):
@@ -169,6 +171,9 @@ def hive(conn):
         log.write(f"hive {request['verb']}\n")
         if request["verb"] == "list":
             send(conn, {"id": request["id"], "ok": True, "result": {"views": hive_views}})
+        elif request["verb"] == "send":
+            payloads.write(json.dumps({"verb": "hive.send", "at": round(time.time() * 1000), "params": request.get("params", {})}) + "\n")
+            send(conn, {"id": request["id"], "ok": True, "result": {"messageId": round(time.time() * 1000), "deduped": False}})
         else:
             send(conn, {"id": request["id"], "ok": False, "error": {"message": "fixture hive only lists"}})
 

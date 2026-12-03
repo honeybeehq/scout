@@ -119,7 +119,8 @@ final class AppModel {
             hud.prepare(model: self)
             picker.prepare()
         }
-        picker.model.onChoose = { [weak self] target, mode in self?.choose(target, mode: mode) }
+        picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
+        picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         picker.model.onDismiss = { [weak self] in self?.dismissPicker() }
         picker.model.onRevealDebug = { [weak self] url in self?.revealDebugData(at: url) }
         connectSuggestions()
@@ -472,7 +473,7 @@ final class AppModel {
         if let delay = SimulationMode.walkthroughFinishDelay { try? await Task.sleep(for: delay) }
         do {
             let outcome = try await walkthrough.finish(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough))
-            if SimulationMode.writesPasteboard { WalkthroughPasteboard.put(outcome.directory) }
+            if SimulationMode.writesPasteboard { WalkthroughPasteboard.put(outcome.directory, walkthrough: outcome.walkthrough) }
             var timings = outcome.timings.mapValues { $0 + (ended - pressedAt).seconds }
             timings["sessionEnded"] = (ended - pressedAt).seconds
             let finished = FinishedWalkthrough(directory: outcome.directory, walkthrough: outcome.walkthrough, timings: timings, debugDirectory: session.debug?.directory)
@@ -590,7 +591,7 @@ final class AppModel {
         pickerOpenings += 1
         pickerWalkthroughID = walkthroughID
         chosen = (target, .paste, pressedAt)
-        queuedSends[walkthroughID] = QueuedSend(target: target, mode: .paste, viaApiary: target.viaApiary, bound: true)
+        queuedSends[walkthroughID] = QueuedSend(target: target, mode: .paste, viaApiary: target.viaApiary, bound: true, intent: .polish, reason: .proof)
         finishPressedAt = pressedAt
         lastDeliveryLine = nil
         pickerTimings = ["finishEpochMs": (Date().timeIntervalSince1970 * 1000).rounded() - ApiaryBridge.milliseconds(.now - pressedAt)]
@@ -616,18 +617,18 @@ final class AppModel {
 
     @ObservationIgnored private var chosen: (target: ApiaryTarget, mode: DeliveryMode, at: ContinuousClock.Instant)?
 
-    private func choose(_ target: ApiaryTarget, mode: DeliveryMode) {
+    private func choose(_ target: ApiaryTarget, mode: DeliveryMode, intent: ScoutEnvelope.Intent, reason: ScoutEnvelope.RouteReason) {
         suggestions.cancel()
         chosen = (target, mode, .now)
         if let finishPressedAt { pickerTimings["finishToChoice"] = ApiaryBridge.milliseconds(.now - finishPressedAt) }
         let viaApiary = picker.model.source == .apiary && target.viaApiary
         guard let finished = picker.model.walkthrough else {
             guard let id = pickerWalkthroughID else { return }
-            queuedSends[id] = QueuedSend(target: target, mode: mode, viaApiary: viaApiary, bound: false)
-            NSLog("[scout-safe-send] queued %@ for %@:%@ until the recording finishes", id, target.kind, target.id)
+            queuedSends[id] = QueuedSend(target: target, mode: mode, viaApiary: viaApiary, bound: false, intent: intent, reason: reason)
+            NSLog("[scout-safe-send] queued %@ for %@:%@ as %@ until the recording finishes", id, target.kind, target.id, intent.rawValue)
             return
         }
-        deliver(finished, to: target, mode: mode, viaApiary: viaApiary, bound: false)
+        deliver(finished, to: target, mode: mode, viaApiary: viaApiary, bound: false, intent: intent, reason: reason)
     }
 
     func walkthroughReady(_ finished: FinishedWalkthrough) {
@@ -636,7 +637,7 @@ final class AppModel {
         if let send = queuedSends.removeValue(forKey: id) {
             if showing { picker.model.ready(finished) }
             NSLog("[scout-safe-send] %@ finished, delivering its queued send%@", id, showing ? "" : " in the background")
-            deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound)
+            deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound, intent: send.intent, reason: send.reason)
             return
         }
         guard showing else { return }
@@ -644,8 +645,13 @@ final class AppModel {
         if chosen == nil { suggestions.offer(feedback: TargetSuggestions.feedback(from: finished.walkthrough)) }
     }
 
-    private func deliver(_ finished: FinishedWalkthrough, to target: ApiaryTarget, mode: DeliveryMode, viaApiary: Bool, bound: Bool) {
+    private func deliver(_ finished: FinishedWalkthrough, to target: ApiaryTarget, mode chosen: DeliveryMode, viaApiary: Bool, bound: Bool, intent requested: ScoutEnvelope.Intent, reason: ScoutEnvelope.RouteReason) {
         let model = picker.model
+        let captures = [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)]
+        let intent: ScoutEnvelope.Intent = bound ? .polish : ScoutEnvelope.intent(for: captures, requested: requested)
+        let envelope = ScoutEnvelope(intent: intent, routeReason: reason, destination: ScoutEnvelope.Destination(kind: target.kind, id: target.id, title: target.title), captures: captures)
+        let mode: DeliveryMode = intent == .immediate ? .send : chosen
+        NSLog("[scout-envelope] %@ to %@:%@ as %@ (%@, asked %@)", finished.walkthrough.id, target.kind, target.id, intent.rawValue, reason.rawValue, requested.rawValue)
         let attached = picker.isOpen && pickerWalkthroughID == finished.walkthrough.id
         if attached { model.began() }
         let delivery = WalkthroughDelivery(apiary: apiary, hive: integrations.hiveClient)
@@ -662,7 +668,7 @@ final class AppModel {
                 inFlight[number] = nil
             }
             do {
-                let outcome = try await delivery.deliver(bundle: finished.directory, walkthrough: finished.walkthrough.id, to: target, mode: mode, viaApiary: viaApiary, dryRun: SimulationMode.isDryRun)
+                let outcome = try await delivery.deliver(bundle: finished.directory, walkthrough: finished.walkthrough.id, envelope: envelope, to: target, mode: mode, viaApiary: viaApiary, dryRun: SimulationMode.isDryRun)
                 lastDelivery = outcome
                 let current = attached && opening == pickerOpenings
                 if !current, outcome.route == .clipboard {
@@ -884,7 +890,7 @@ final class AppModel {
 
     func copyLastWalkthrough() {
         guard let lastWalkthrough else { return }
-        WalkthroughPasteboard.put(lastWalkthrough.directory)
+        WalkthroughPasteboard.put(lastWalkthrough.directory, walkthrough: lastWalkthrough.walkthrough)
     }
 
     private func finishDebug(of session: ScoutingSession, walkthrough: FinishedWalkthrough? = nil) {
@@ -1066,6 +1072,8 @@ struct QueuedSend {
     var mode: DeliveryMode
     var viaApiary: Bool
     var bound: Bool
+    var intent: ScoutEnvelope.Intent
+    var reason: ScoutEnvelope.RouteReason
 }
 
 struct FinishedWalkthrough {

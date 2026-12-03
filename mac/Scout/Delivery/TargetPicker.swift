@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Observation
 import ScoutCore
 import SwiftUI
@@ -108,7 +109,8 @@ final class TargetPickerModel {
     @ObservationIgnored private var openedAt: ContinuousClock.Instant?
     @ObservationIgnored private var interacted = false
 
-    var onChoose: ((ApiaryTarget, DeliveryMode) -> Void)?
+    var onChoose: ((ApiaryTarget, DeliveryMode, ScoutEnvelope.Intent, ScoutEnvelope.RouteReason) -> Void)?
+    var immediateShortcut: () -> KeyShortcut = { .immediateSend }
     var onDismiss: (() -> Void)?
     var onRevealDebug: ((URL) -> Void)?
     var onSuggestionShown: ((Suggestion, Duration?) -> Void)?
@@ -284,14 +286,17 @@ final class TargetPickerModel {
         }
     }
 
-    func choose(_ mode: DeliveryMode) {
+    func choose(_ mode: DeliveryMode, intent asked: ScoutEnvelope.Intent = .polish) {
         guard !delivering, confirmation == nil, pending == nil, let target = selected else { return }
         if target.kind == Self.clipboardKind {
             onDismiss?()
             return
         }
         let seconds = Self.undoSeconds
-        pending = PendingSend(target: target, mode: canPaste ? mode : .send, started: Date(), seconds: seconds)
+        let captures = walkthrough.map { [ScoutEnvelope.Capture(walkthrough: $0.walkthrough, bundle: $0.directory)] } ?? []
+        let intent = ScoutEnvelope.intent(for: captures, requested: asked)
+        let reason: ScoutEnvelope.RouteReason = target.key == suggestedKey && suggestion != .none ? .suggestion : interacted || !query.isEmpty ? .user : .standard
+        pending = PendingSend(target: target, mode: intent == .immediate || !canPaste ? .send : mode, intent: intent, reason: reason, started: Date(), seconds: seconds)
         problem = nil
         holding = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
@@ -308,7 +313,7 @@ final class TargetPickerModel {
         if phase == .finishing {
             queued = pending.mode
         }
-        onChoose?(pending.target, pending.mode)
+        onChoose?(pending.target, pending.mode, pending.intent, pending.reason)
     }
 
     func undo() {
@@ -342,6 +347,8 @@ final class TargetPickerModel {
 struct PendingSend: Equatable {
     var target: ApiaryTarget
     var mode: DeliveryMode
+    var intent: ScoutEnvelope.Intent
+    var reason: ScoutEnvelope.RouteReason
     var started: Date
     var seconds: Double
 }
@@ -504,12 +511,20 @@ final class TargetPickerController {
             guard let self, let panel = self.panel, event.window === panel || event.windowNumber == panel.windowNumber else { return event }
             let model = self.model
             if model.pending != nil {
+                if model.immediateShortcut().matches(event) {
+                    model.release()
+                    return nil
+                }
                 switch event.keyCode {
                 case 53: model.undo()
                 case 6 where event.modifierFlags.contains(.command): model.undo()
                 case 36, 76: model.release()
                 default: break
                 }
+                return nil
+            }
+            if model.immediateShortcut().matches(event) {
+                model.choose(.send, intent: .immediate)
                 return nil
             }
             switch event.keyCode {
@@ -545,6 +560,16 @@ struct PickerKey {
     static let up = PickerKey(code: 126, characters: String(UnicodeScalar(NSUpArrowFunctionKey)!))
     static let enter = PickerKey(code: 36, characters: "\r")
     static let commandEnter = PickerKey(code: 36, characters: "\r", modifiers: .command)
+
+    static func shortcut(_ shortcut: KeyShortcut) -> PickerKey {
+        let characters = switch Int(shortcut.keyCode) {
+        case kVK_Return: "\r"
+        case kVK_Space: " "
+        case kVK_Tab: "\t"
+        default: shortcut.key.lowercased()
+        }
+        return PickerKey(code: UInt16(shortcut.keyCode), characters: characters, modifiers: shortcut.modifierFlags)
+    }
     static let escape = PickerKey(code: 53, characters: "\u{1B}")
     static let tab = PickerKey(code: 48, characters: "\t")
     static let shiftTab = PickerKey(code: 48, characters: "\t", modifiers: .shift)
@@ -876,14 +901,27 @@ struct TargetPickerView: View {
             HStack(spacing: 10) {
                 TargetIcon(target: pending.target)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Sent to \(Text(pending.target.title).fontWeight(.semibold))")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(1)
-                    Text("Delivers in \(Int(left.rounded(.up))) s")
+                    HStack(spacing: 6) {
+                        if pending.intent == .immediate {
+                            Text("Immediate")
+                                .font(Typography.label)
+                                .tracking(0.7)
+                                .textCase(.uppercase)
+                                .foregroundStyle(Palette.onAccent)
+                                .padding(.horizontal, 5)
+                                .frame(height: 16)
+                                .background(Palette.accent, in: .rect(cornerRadius: Radius.tag, style: .continuous))
+                        }
+                        Text("Sent to \(Text(pending.target.title).fontWeight(.semibold))")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(1)
+                    }
+                    Text(pending.intent == .immediate ? "Interrupts it to fix now · delivers in \(Int(left.rounded(.up))) s" : "Delivers in \(Int(left.rounded(.up))) s")
                         .font(Typography.caption)
                         .monospacedDigit()
-                        .foregroundStyle(Palette.textTertiary)
+                        .foregroundStyle(pending.intent == .immediate ? Palette.accentText : Palette.textTertiary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 hint("↩", "Send now")
@@ -909,7 +947,7 @@ struct TargetPickerView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Sent to \(pending.target.title). Undo with escape.")
+        .accessibilityLabel(pending.intent == .immediate ? "Sent to \(pending.target.title) as immediate. Undo with escape." : "Sent to \(pending.target.title). Undo with escape.")
     }
 
     private var footer: some View {
@@ -918,11 +956,11 @@ struct TargetPickerView: View {
                 HStack(spacing: 12) {
                     hint("⇥", "Next group")
                     hint("esc", "Clipboard only")
-                    if model.canPaste { hint("⌘↩", "Send now") }
+                    hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
                     hint("esc", "Clipboard only")
-                    if model.canPaste { hint("⌘↩", "Send now") }
+                    hint(model.immediateShortcut().label, "Immediate")
                 }
             }
             .layoutPriority(1)

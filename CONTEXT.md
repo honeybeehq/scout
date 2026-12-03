@@ -17,6 +17,11 @@ Terms used in code, docs and UI. UI copy may use the plainer word in parentheses
 - **Clip.** The video for a snippet, cut from the session's media segments.
 - **Destination.** Where a snippet is delivered: an existing hive session, a new session, or the clipboard.
 - **Route (routing).** The rule for choosing a destination: match project, new session, or ask.
+- **Envelope.** What every delivery carries: an intent, why this destination was picked (route reason: user, suggestion, default or proof), an optional batch ID and one or more captures. Each capture holds its context, transcript or typed note, media and capture time. `ScoutEnvelope` in ScoutCore. Apiary gets it as a structured field; hive and the clipboard get it as markdown that starts with one header line.
+- **Intent.** How the receiving agent should treat a delivery: *polish* (the default) or *immediate*.
+- **Drop (polish drop).** A delivery with the polish intent. It is fire-and-forget: the agent acts on its own, makes the taste call and sweeps nearby for the same kind of flaw, without replying. ↩ or a click sends one.
+- **Immediate.** A delivery that asks the agent to stop, fix it now and report back. ⌘↩ in the destination sheet (remappable in Settings) sends one, and so does a transcript that starts or ends with “fix now”.
+- **Basket.** A dogfood queue that collects drops without opening the destination sheet and later sends them as one envelope per destination.
 - **Bridge.** Scout's local server that SDKs connect to.
 - **SDK.** A library inside the user's app that reports elements, routes and source locations over the bridge.
 - **Settings guide.** The floating card Scout shows beside System Settings while a permission is being granted.

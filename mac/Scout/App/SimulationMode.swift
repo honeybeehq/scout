@@ -559,13 +559,14 @@ enum SimulationMode {
         pickerSnapshot(model, "2-filtered", into: output)
         switch key {
         case "send": picker.post(.commandEnter)
+        case "immediate": picker.post(.shortcut(model.preferences.immediateShortcut))
         case "escape": picker.post(.escape)
         default: picker.post(.enter)
         }
         if key != "escape" {
             await waitFor(1) { picker.model.pending != nil }
             try? await Task.sleep(for: .milliseconds(600))
-            result["held"] = ["pending": picker.model.pending?.target.title ?? "", "seconds": picker.model.pending?.seconds ?? 0, "pressedEpochMs": Int((picker.model.pending?.started.timeIntervalSince1970 ?? 0) * 1000)]
+            result["held"] = ["pending": picker.model.pending?.target.title ?? "", "intent": picker.model.pending?.intent.rawValue ?? "", "routeReason": picker.model.pending?.reason.rawValue ?? "", "mode": picker.model.pending?.mode.rawValue ?? "", "seconds": picker.model.pending?.seconds ?? 0, "pressedEpochMs": Int((picker.model.pending?.started.timeIntervalSince1970 ?? 0) * 1000)]
             pickerSnapshot(model, "2b-undo-window", into: output)
         }
         await waitFor(10) { picker.model.confirmation != nil || picker.model.problem != nil }

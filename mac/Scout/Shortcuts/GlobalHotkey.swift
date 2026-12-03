@@ -12,6 +12,22 @@ struct KeyShortcut: Codable, Equatable {
     static let followPointer = KeyShortcut(keyCode: UInt32(kVK_ANSI_E), carbonModifiers: UInt32(controlKey | optionKey | shiftKey), key: "E")
     static let discardRecording = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(controlKey | optionKey), key: "X")
     static let escape = KeyShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0, key: "esc")
+    static let immediateSend = KeyShortcut(keyCode: UInt32(kVK_Return), carbonModifiers: UInt32(cmdKey), key: "↩")
+
+    var modifierFlags: NSEvent.ModifierFlags {
+        var flags: NSEvent.ModifierFlags = []
+        if carbonModifiers & UInt32(cmdKey) != 0 { flags.insert(.command) }
+        if carbonModifiers & UInt32(controlKey) != 0 { flags.insert(.control) }
+        if carbonModifiers & UInt32(optionKey) != 0 { flags.insert(.option) }
+        if carbonModifiers & UInt32(shiftKey) != 0 { flags.insert(.shift) }
+        return flags
+    }
+
+    func matches(_ event: NSEvent) -> Bool {
+        let code = Int(event.keyCode) == kVK_ANSI_KeypadEnter ? kVK_Return : Int(event.keyCode)
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        return code == Int(keyCode) && flags == modifierFlags
+    }
 
     var label: String { symbols.joined() }
 

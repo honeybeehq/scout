@@ -59,11 +59,15 @@ struct WalkthroughDelivery {
     let apiary: ApiaryBridge
     let hive: HiveClient
 
+    static func urgency(_ intent: ScoutEnvelope.Intent) -> String {
+        intent == .immediate ? "now" : "next"
+    }
+
     static func deliveryID(walkthrough: String, target: ApiaryTarget, mode: DeliveryMode) -> String {
         "scout:\(walkthrough):\(target.kind):\(target.id):\(mode.rawValue)"
     }
 
-    func deliver(bundle directory: URL, walkthrough: String, to target: ApiaryTarget, mode: DeliveryMode, viaApiary: Bool, dryRun: Bool) async throws -> DeliveryOutcome {
+    func deliver(bundle directory: URL, walkthrough: String, envelope: ScoutEnvelope, to target: ApiaryTarget, mode: DeliveryMode, viaApiary: Bool, dryRun: Bool) async throws -> DeliveryOutcome {
         let deliveryID = Self.deliveryID(walkthrough: walkthrough, target: target, mode: mode)
         let messageID = ScoutUUID.v5(deliveryID)
         let started = ContinuousClock.now
@@ -71,7 +75,7 @@ struct WalkthroughDelivery {
             DeliveryOutcome(route: route, mode: mode, title: title, deliveryID: deliveryID, messageID: messageID, deduped: deduped, fallbackReason: reason, roundTripMs: ApiaryBridge.milliseconds(ContinuousClock.now - started))
         }
         if dryRun {
-            NSLog("[scout-delivery] dry run: not delivering %@ to %@ %@", walkthrough, target.kind, target.id)
+            NSLog("[scout-delivery] dry run: not delivering %@ to %@ %@ as %@", walkthrough, target.kind, target.id, envelope.intent.rawValue)
             return outcome(.dryRun, title: target.title, reason: "dry run")
         }
         var reason = "apiary absent"
@@ -79,13 +83,16 @@ struct WalkthroughDelivery {
             return outcome(.clipboard, title: target.title, reason: reason)
         }
         if viaApiary {
-            let params: JSONValue = .object([
+            var fields: [String: JSONValue] = [
                 "deliveryId": .string(deliveryID),
                 "bundlePath": .string(directory.path),
                 "target": target.reference,
                 "mode": .string(mode.rawValue),
-                "urgency": .string("next"),
-            ])
+                "urgency": .string(Self.urgency(envelope.intent)),
+                "envelope": envelope.json,
+            ]
+            if envelope.routeReason != .proof { fields["note"] = .string(envelope.note) }
+            let params: JSONValue = .object(fields)
             do {
                 let answer = try await apiary.deliver(params)
                 var title = target.title
@@ -110,8 +117,8 @@ struct WalkthroughDelivery {
             throw Failure(code: "noSession", message: "\(target.title) has no session to send to.")
         }
         let text = try String(contentsOf: directory.appendingPathComponent(WalkthroughBundle.textName), encoding: .utf8)
-        let body = text.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-        let receipt = try await hive.send(to: session, body: body, idempotencyKey: messageID)
+        let body = envelope.markdown { _ in text }.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        let receipt = try await hive.send(to: session, body: body, urgency: Self.urgency(envelope.intent), idempotencyKey: messageID)
         return outcome(.hive, title: target.title, deduped: receipt.deduped, reason: reason)
     }
 }

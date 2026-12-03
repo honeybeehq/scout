@@ -192,6 +192,9 @@ private struct GeneralSettings: View {
                 SettingRow(title: "Discard recording", detail: "While scouting, asks to discard; press it again to delete the recording. Esc keeps it.") {
                     KeyHint(model.discardShortcut.symbols.joined(), large: true)
                 }
+                SettingRow(title: "Send as immediate", detail: "In the destination sheet, ↩ sends a polish drop the agent handles on its own. This shortcut asks it to stop and fix it now. Saying “fix now” at the start or end does the same.") {
+                    ImmediateShortcutField()
+                }
             }
             SplittingSection()
             SettingsSection(title: "App") {
@@ -429,5 +432,49 @@ private struct SDKSettings: View {
             }
             .padding(20)
         }
+    }
+}
+
+private struct ImmediateShortcutField: View {
+    @Environment(AppModel.self) private var model
+    @State private var recording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            KeyHint(recording ? "Press keys…" : model.preferences.immediateShortcut.label, large: true)
+                .opacity(recording ? 0.6 : 1)
+            if !recording, model.preferences.immediateShortcut != .immediateSend {
+                Button("Reset") { model.preferences.immediateShortcut = .immediateSend }
+                    .buttonStyle(QuietButtonStyle())
+            }
+            Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }
+                .buttonStyle(SecondaryButtonStyle())
+        }
+        .onDisappear(perform: stop)
+        .help(recording ? "Press the new shortcut with ⌘, ⌃ or ⌥. Esc cancels." : "Change the shortcut that sends as immediate")
+    }
+
+    private func start() {
+        recording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if event.keyCode == 53 {
+                stop()
+                return nil
+            }
+            guard let shortcut = KeyShortcut(event: event) else {
+                NSSound.beep()
+                return nil
+            }
+            model.preferences.immediateShortcut = shortcut
+            stop()
+            return nil
+        }
+    }
+
+    private func stop() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
     }
 }
