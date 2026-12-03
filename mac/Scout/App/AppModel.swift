@@ -650,12 +650,12 @@ final class AppModel {
         if chosen == nil { suggestions.offer(feedback: TargetSuggestions.feedback(from: finished.walkthrough)) }
     }
 
-    private func deliver(_ finished: FinishedWalkthrough, to target: ApiaryTarget, mode chosen: DeliveryMode, viaApiary: Bool, bound: Bool, intent requested: ScoutEnvelope.Intent, reason: ScoutEnvelope.RouteReason) {
+    private func deliver(_ finished: FinishedWalkthrough, to target: ApiaryTarget, mode picked: DeliveryMode, viaApiary: Bool, bound: Bool, intent requested: ScoutEnvelope.Intent, reason: ScoutEnvelope.RouteReason) {
         let model = picker.model
         let captures = [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)]
         let intent: ScoutEnvelope.Intent = bound ? .polish : ScoutEnvelope.intent(for: captures, requested: requested)
         let envelope = ScoutEnvelope(intent: intent, routeReason: reason, destination: ScoutEnvelope.Destination(kind: target.kind, id: target.id, title: target.title), captures: captures)
-        let mode: DeliveryMode = intent == .immediate ? .send : chosen
+        let mode: DeliveryMode = intent == .immediate ? .send : picked
         NSLog("[scout-envelope] %@ to %@:%@ as %@ (%@, asked %@)", finished.walkthrough.id, target.kind, target.id, intent.rawValue, reason.rawValue, requested.rawValue)
         let attached = picker.isOpen && pickerWalkthroughID == finished.walkthrough.id
         if attached { model.began() }
