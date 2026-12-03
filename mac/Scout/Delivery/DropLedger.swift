@@ -39,6 +39,9 @@ final class DropLedger {
         var at: Date
         var tracked: Bool
         var state: DropState
+        var unknown: Bool?
+
+        var counts: Bool { tracked && unknown != true }
     }
 
     private struct Stored: Codable {
@@ -82,12 +85,18 @@ final class DropLedger {
         tracksHandled = answer != nil
         for index in records.indices {
             let dropId = records[index].dropId
-            if answer?.unknown.contains(dropId) == true, records[index].tracked {
-                records[index].tracked = false
+            if answer?.unknown.contains(dropId) == true, records[index].unknown != true {
+                records[index].unknown = true
                 changed = true
-            } else if let state = answer?.states[dropId], records[index].state != state, !records[index].state.isClosed {
-                records[index].state = state
-                changed = true
+            } else if let state = answer?.states[dropId] {
+                if records[index].unknown != nil {
+                    records[index].unknown = nil
+                    changed = true
+                }
+                if records[index].state != state, !records[index].state.isClosed {
+                    records[index].state = state
+                    changed = true
+                }
             }
         }
         if changed { save() }
@@ -99,7 +108,7 @@ final class DropLedger {
         let current = records.filter { $0.at >= today && $0.at < end }
         for capture in Dictionary(grouping: current, by: \.capture).values {
             tally.dropped += 1
-            let tracked = capture.filter(\.tracked)
+            let tracked = capture.filter(\.counts)
             guard tracksHandled, !tracked.isEmpty, tracked.allSatisfy(\.state.isClosed) else { continue }
             if tracked.contains(where: { $0.state == .dismissed }) { tally.dismissed += 1 } else { tally.handled += 1 }
         }
