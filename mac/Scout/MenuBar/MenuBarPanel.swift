@@ -164,10 +164,10 @@ struct MenuBarPanel: View {
     private static func summary(_ finished: FinishedWalkthrough, waiting: Bool, sent: String?) -> MenuBarPanelState.WalkthroughSummary {
         let value = finished.walkthrough
         let asks = value.asks.items.count
-        let state = waiting ? "waiting in the basket" : sent.map { "sent to \($0) with the basket" } ?? "copied, paste with ⌘V"
+        let state = waiting ? "waiting in the basket" : sent.map { "sent to \($0) with the basket" }
         return .init(
             title: value.title ?? "Walkthrough",
-            summary: "\(WalkthroughText.clock(value.duration)) · \(asks) \(asks == 1 ? "ask" : "asks") · \(state)",
+            summary: [WalkthroughText.clock(value.duration), "\(asks) \(asks == 1 ? "ask" : "asks")", state].compactMap { $0 }.joined(separator: " · "),
             transcriptProblem: value.transcript.failure.map { "\(TranscriptProblem.title($0)): no transcript" }
                 ?? (value.transcript.isIncomplete ? "\(TranscriptProblem.gapsTitle(value.transcript.events ?? [])): words may be missing" : nil),
             inBasket: waiting

@@ -1257,7 +1257,7 @@ final class AppModel {
         } else if let id = pickerWalkthroughID {
             dismissedWhileFinishing.insert(id)
         }
-        picker.model.confirm("Not sent. It's in the menu to send or copy")
+        picker.model.confirm("Not sent. It's in the menu to send or copy", caution: true)
         picker.compact()
         picker.close(after: .milliseconds(1400))
     }
