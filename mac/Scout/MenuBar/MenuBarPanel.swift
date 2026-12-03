@@ -761,7 +761,7 @@ private struct UnsentRow: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Not delivered to \(item.target)")
+                Text(item.target.isEmpty ? "Not sent" : "Not delivered to \(item.target)")
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textSecondary)
                     .lineLimit(1)

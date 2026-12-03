@@ -593,6 +593,7 @@ final class AppModel {
     @ObservationIgnored private var deliveries: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var inFlight: [Int: UnsentWalkthrough] = [:]
     @ObservationIgnored private var queuedSends: [String: QueuedSend] = [:]
+    @ObservationIgnored private var dismissedWhileFinishing: Set<String> = []
     @ObservationIgnored private var deliveryCount = 0
     @ObservationIgnored private var quitWaiting = false
     @ObservationIgnored private var quitForced = false
@@ -955,6 +956,10 @@ final class AppModel {
             deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound, intent: send.intent, reason: send.reason)
             return
         }
+        if dismissedWhileFinishing.remove(id) != nil {
+            keepUnsent(finished)
+            return
+        }
         guard showing else { return }
         picker.model.ready(finished)
         if chosen == nil { suggestions.offer(feedback: TargetSuggestions.feedback(from: finished.walkthrough)) }
@@ -1247,9 +1252,20 @@ final class AppModel {
             return
         }
         chosen = nil
-        picker.model.confirm("Not sent. Send or copy it from the menu")
+        if let finished = picker.model.walkthrough {
+            keepUnsent(finished)
+        } else if let id = pickerWalkthroughID {
+            dismissedWhileFinishing.insert(id)
+        }
+        picker.model.confirm("Not sent. It's in the menu to send or copy")
         picker.compact()
         picker.close(after: .milliseconds(1400))
+    }
+
+    private func keepUnsent(_ finished: FinishedWalkthrough) {
+        let id = finished.walkthrough.id
+        guard !unsent.contains(where: { $0.id == id }) else { return }
+        notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: finished.walkthrough.title ?? "Walkthrough", target: "", reason: "Closed without choosing a destination", at: Date()))
     }
 
     private func copyFromPicker(_ intent: ScoutEnvelope.Intent) {
@@ -1312,7 +1328,7 @@ final class AppModel {
                 picker.model.refuse("The note couldn't be put on the clipboard.")
                 return
             }
-            notes.settled(finished.walkthrough.id, delivered: true)
+            delivered(finished.walkthrough.id)
             chosen = nil
             picker.model.confirm("On the clipboard")
             picker.compact()

@@ -245,10 +245,10 @@ enum SimulationMode {
             steps.append(describe(card, review: review, model: model, step: "destination chosen"))
         }
         if ProcessInfo.processInfo.arguments.contains("--delivery-send") {
-            NSPasteboard.general.clearContents()
+            let before = NSPasteboard.general.changeCount
             await model.dispatcher.send(card)
             var step = describe(card, review: review, model: model, step: "sent")
-            step["pasteboard"] = NSPasteboard.general.string(forType: .string) ?? ""
+            step["pasteboardChanged"] = NSPasteboard.general.changeCount != before
             steps.append(step)
         }
         review.save()

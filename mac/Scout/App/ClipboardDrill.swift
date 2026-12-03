@@ -44,13 +44,24 @@ enum ClipboardDrill {
         }
     }
 
-    private struct Saved {
-        var items: [[NSPasteboard.PasteboardType: Data]]
+    private struct Saved: Equatable {
+        var items: [[String: Data]]
+
+        static var file: URL? { argument("clipboard-saved").map { URL(fileURLWithPath: $0) } }
 
         static func take() -> Saved {
             Saved(items: (NSPasteboard.general.pasteboardItems ?? []).map { item in
-                Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+                Dictionary(item.types.compactMap { type in item.data(forType: type).map { (type.rawValue, $0) } }, uniquingKeysWith: { first, _ in first })
             })
+        }
+
+        static func keep() -> Saved {
+            if let file, let data = try? Data(contentsOf: file), let items = try? PropertyListDecoder().decode([[String: Data]].self, from: data) {
+                return Saved(items: items)
+            }
+            let saved = take()
+            if let file, let data = try? PropertyListEncoder().encode(saved.items) { try? data.write(to: file) }
+            return saved
         }
 
         func restore() {
@@ -58,7 +69,7 @@ enum ClipboardDrill {
             board.clearContents()
             let restored = items.map { stored -> NSPasteboardItem in
                 let item = NSPasteboardItem()
-                for (type, data) in stored { item.setData(data, forType: type) }
+                for (type, data) in stored { item.setData(data, forType: NSPasteboard.PasteboardType(type)) }
                 return item
             }
             if !restored.isEmpty { board.writeObjects(restored) }
@@ -68,22 +79,31 @@ enum ClipboardDrill {
     static func run(model: AppModel, fixtureURL: URL) async {
         let output = SimulationMode.outputDirectory
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let saved = Saved.take()
+        let saved = Saved.keep()
         var cases: [[String: Any]] = []
         var report: [String: Any] = ["phase": phase, "basketOn": model.basket.isOn, "savedItems": saved.items.count]
         func write() {
             report["cases"] = cases
             report["events"] = events
-            report["passed"] = !cases.isEmpty && cases.allSatisfy { $0["passed"] as? Bool == true }
+            report["passed"] = !cases.isEmpty && cases.allSatisfy { $0["passed"] as? Bool == true } && report["restored"] as? Bool == true
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? data.write(to: output.appendingPathComponent("clipboard-\(phase).json"))
             }
         }
+        func finish() {
+            saved.restore()
+            report["restored"] = Saved.take() == saved
+            note("restored the clipboard", ["items": saved.items.count, "same": report["restored"] ?? false])
+            write()
+            NSApp.terminate(nil)
+        }
+        if phase == "restore" {
+            finish()
+            return
+        }
         guard let fixture = try? WalkthroughFixture.load(fixtureURL) else {
             report["error"] = "fixture"
-            write()
-            saved.restore()
-            NSApp.terminate(nil)
+            finish()
             return
         }
         try? await Task.sleep(for: .seconds(1))
@@ -92,7 +112,9 @@ enum ClipboardDrill {
         case "hive":
             cases.append(await drill.check("hive send", expect: .unchanged) {
                 guard await drill.record() else { return ["error": "no recording"] }
-                return await drill.send(target, from: .hive)
+                var row = await drill.send(target, from: .hive)
+                row["ok"] = row["route"] as? String == "hive" && (row["problem"] as? String ?? "").isEmpty
+                return row
             })
         case "clipboard-only":
             cases.append(await drill.check("clipboard-only delivery", expect: .drop) {
@@ -102,27 +124,36 @@ enum ClipboardDrill {
                 model.picker.post(.enter)
                 await waitFor(3) { model.picker.model.confirmation != nil }
                 row["confirmation"] = model.picker.model.confirmation ?? ""
+                row["ok"] = row["confirmation"] as? String == "On the clipboard" && (row["rows"] as? [String])?.count == 1
                 drill.shot("clipboard-only-done")
                 try? await Task.sleep(for: .milliseconds(900))
                 return row
             })
+            cases.append(await drill.check("clipboard-only chosen while finishing", expect: .drop) {
+                let before = model.lastWalkthrough?.walkthrough.id
+                guard await drill.stop() else { return ["error": "no recording"] }
+                await waitFor(5) { model.picker.model.source != .loading }
+                var row: [String: Any] = ["finishing": model.picker.model.phase == .finishing, "rows": model.picker.model.filtered.map(\.title)]
+                model.picker.post(.enter)
+                await waitFor(3) { model.picker.model.confirmation != nil }
+                row["confirmation"] = model.picker.model.confirmation ?? ""
+                row["whileFinishing"] = NSPasteboard.general.string(forType: .string) ?? ""
+                await waitFor(90) { model.lastWalkthrough != nil && model.lastWalkthrough?.walkthrough.id != before }
+                try? await Task.sleep(for: .milliseconds(600))
+                row["ok"] = row["finishing"] as? Bool == true && (row["confirmation"] as? String ?? "").contains("clipboard")
+                return row
+            })
         case "basket":
             cases.append(await drill.check("basket batch", expect: .unchanged) {
-                await drill.basketBatch()
+                var row = await drill.basketBatch()
+                row["ok"] = row["done"] != nil && row["caution"] as? Bool == false && row["basketAfter"] as? Int == 0
+                return row
             })
         default:
             cases.append(await drill.check("bridge send", expect: .unchanged) {
                 guard await drill.record() else { return ["error": "no recording"] }
-                return await drill.send(target, from: .apiary)
-            })
-            cases.append(await drill.check("failed send", expect: .unchanged) {
-                let before = model.unsent.count
-                model.sendLastWalkthrough()
-                var row = await drill.send(failing, from: .apiary)
-                await waitFor(10) { model.unsent.count > before }
-                row["unsent"] = model.unsent.map { ["title": $0.title, "target": $0.target, "reason": $0.reason] }
-                row["inUnsentList"] = model.unsent.count > before
-                drill.menu("failed-send-unsent")
+                var row = await drill.send(target, from: .apiary)
+                row["ok"] = row["route"] as? String == "apiary" && (row["problem"] as? String ?? "").isEmpty
                 return row
             })
             cases.append(await drill.check("esc in the picker", expect: .unchanged) {
@@ -130,25 +161,36 @@ enum ClipboardDrill {
                 await waitFor(3) { model.picker.model.source != .loading }
                 model.picker.post(.escape)
                 await waitFor(2) { model.picker.model.confirmation != nil }
-                let row: [String: Any] = ["confirmation": model.picker.model.confirmation ?? ""]
+                var row: [String: Any] = ["confirmation": model.picker.model.confirmation ?? ""]
                 drill.shot("esc")
                 try? await Task.sleep(for: .milliseconds(1600))
+                let id = model.lastWalkthrough?.walkthrough.id
+                row["unsent"] = model.unsent.map { ["title": $0.title, "target": $0.target, "reason": $0.reason] }
+                row["ok"] = model.unsent.contains { $0.id == id && $0.target.isEmpty }
+                drill.menu("esc-unsent")
+                return row
+            })
+            cases.append(await drill.check("failed send", expect: .unchanged) {
+                model.sendLastWalkthrough()
+                var row = await drill.send(failing, from: .apiary)
+                let id = model.lastWalkthrough?.walkthrough.id
+                await waitFor(10) { model.unsent.contains { $0.id == id && !$0.target.isEmpty } }
+                row["unsent"] = model.unsent.map { ["title": $0.title, "target": $0.target, "reason": $0.reason] }
+                row["ok"] = model.unsent.contains { $0.id == id && $0.target.lowercased().contains(failing) }
+                drill.menu("failed-send-unsent")
                 return row
             })
             cases.append(await drill.check("explicit Copy", expect: .drop) {
                 model.copyLastWalkthrough()
-                return ["action": "menu Copy"]
+                return ["action": "menu Copy", "ok": true]
             })
             cases.append(await drill.check("⌘⌥X note", expect: .unchanged) {
-                await drill.writtenNote()
+                var row = await drill.writtenNote()
+                row["ok"] = row["route"] as? String == "apiary" && (row["problem"] as? String ?? "").isEmpty
+                return row
             })
         }
-        write()
-        saved.restore()
-        note("restored the clipboard", ["items": saved.items.count])
-        report["restored"] = Saved.take().items.count == saved.items.count
-        write()
-        NSApp.terminate(nil)
+        finish()
     }
 
     enum Expect: String {
@@ -182,24 +224,30 @@ enum ClipboardDrill {
             row["clipboardWalkthroughPath"] = walkthrough
             row["changeCountDelta"] = board.changeCount - count
             row["payloads"] = Array(ClipboardDrill.payloadLines().dropFirst(payloadsBefore))
+            let ok = row["error"] == nil && row["ok"] as? Bool == true
             switch expect {
             case .unchanged:
-                row["passed"] = after == sentinel && board.changeCount == count && row["error"] == nil
+                row["passed"] = ok && after == sentinel && board.changeCount == count
             case .drop:
-                row["passed"] = after.hasPrefix("Scout ·") && !walkthrough.isEmpty && row["error"] == nil
+                row["passed"] = ok && after.hasPrefix("Scout ·") && !walkthrough.isEmpty
             }
             note("\(name): \((row["passed"] as? Bool) == true ? "passed" : "FAILED")", ["clipboardAfter": row["clipboardAfter"] ?? ""])
             return row
         }
 
-        func record() async -> Bool {
+        func stop() async -> Bool {
             var finished = false
-            let before = model.lastWalkthrough?.walkthrough.id
             model.startScouting(inputFile: audio, result: .walkthrough) { finished = true }
             guard model.session != nil else { return false }
             await ClipboardDrill.waitFor(120) { finished }
             try? await Task.sleep(for: .milliseconds(800))
             model.stopScouting()
+            return true
+        }
+
+        func record() async -> Bool {
+            let before = model.lastWalkthrough?.walkthrough.id
+            guard await stop() else { return false }
             await ClipboardDrill.waitFor(90) { model.lastWalkthrough != nil && model.lastWalkthrough?.walkthrough.id != before }
             await ClipboardDrill.waitFor(5) { picker.model.source != .loading }
             note("recorded", ["walkthrough": model.lastWalkthrough?.walkthrough.id ?? "", "source": "\(picker.model.source)"])

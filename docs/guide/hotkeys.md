@@ -54,4 +54,4 @@ You can change the drawing shortcuts in Settings → General → Canvas, and the
 | `Tab` | Jump to the next group (`⇧Tab` goes back) |
 | `Enter` | Paste into the chosen chat |
 | `⌘↩` | Send to the chosen chat or session |
-| `Esc` | Send nothing; the walkthrough stays in the menu bar panel |
+| `Esc` | Send nothing; the walkthrough waits in the menu bar panel as *Not sent* |
