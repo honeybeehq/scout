@@ -18,7 +18,7 @@ sentences = [
     "This Pay now button is way too small. Make it full width, primary style.",
     "In the card number field, errors only show after I submit. Show them inline while I type.",
     "And the summary says shipping is free over forty euros, but the page charges four ninety. Check which one is right.",
-    "That's it.",
+    os.environ.get("SCOUT_FIXTURE_LAST", "That's it."),
 ]
 gap = 0.9
 parts = []
