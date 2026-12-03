@@ -103,20 +103,28 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         model.clearAll()
         let token = UUID()
         clearToken = token
+        pendingClear = cleared
         chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in
             guard let self, self.clearToken == token else { return }
             self.clearToken = nil
-            self.model.restore(cleared)
+            self.model.restore(self.pendingClear)
         }
     }
 
     private var clearToken: UUID?
+    private var pendingClear: [CanvasItem] = []
+
+    private func subtractDelivered(_ sent: [CanvasItem]) {
+        guard clearToken != nil else { return }
+        let delivered = Set(sent)
+        pendingClear = pendingClear.filter { item in !delivered.contains(item) && !(CanvasStore.roundTrip(item).map(delivered.contains) ?? false) }
+        guard pendingClear.isEmpty else { return }
+        clearToken = nil
+        if chrome.toastAction == "Undo" { chrome.dismissToast() }
+    }
 
     func removeDelivered(_ sent: [CanvasItem]) {
-        if clearToken != nil {
-            clearToken = nil
-            if chrome.toastAction == "Undo" { chrome.dismissToast() }
-        }
+        subtractDelivered(sent)
         model.removeDelivered(CanvasController.matching(sent, in: model.everything))
     }
 
@@ -170,10 +178,7 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         var sent = model.document
         sent.items = items
         if !CanvasStore.archiveNow(sent, into: CanvasStore.sentFolder) { NSLog("[scout-canvas] couldn't copy the sent sketch to Canvas/Sent; it stays in walkthrough %@", walkthroughID) }
-        if clearToken != nil {
-            clearToken = nil
-            if chrome.toastAction == "Undo" { chrome.dismissToast() }
-        }
+        subtractDelivered(items)
         model.removeDelivered(items)
         return true
     }

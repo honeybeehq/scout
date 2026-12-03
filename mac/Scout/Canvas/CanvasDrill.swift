@@ -955,10 +955,33 @@ enum CanvasDrill {
             let unsent = canvas.model.items.last?.id
             canvas.chrome.onClear()
             canvas.delivered(output.walkthrough.id)
+            check("Undo stays offered for the unsent part of a cleared drawing", canvas.chrome.toastAction == "Undo", ["toast": canvas.chrome.toast ?? ""])
             canvas.chrome.runToastAction()
-            check("a delivery during a clear's Undo window can't bring sent marks back", !canvas.model.items.contains { toSend.items.map(\.id).contains($0.id) }, ["items": canvas.model.items.map(\.id)])
-            canvas.model.restore(CanvasStore.load(.screen)?.items ?? [])
-            _ = unsent
+            check("that Undo brings back only the unsent mark", canvas.model.items.map(\.id) == [unsent].compactMap { $0 }, ["items": canvas.model.items.map(\.id)])
+        }
+        canvas.model.reset()
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        let held = canvas.model.document
+        if let output = try? CanvasExport.write(held, shots: CanvasExport.drawingOnly(for: held.items)) {
+            canvas.model.clearAll()
+            canvas.chrome.dismissToast()
+            canvas.model.stashForRecording()
+            canvas.delivered(output.walkthrough.id)
+            canvas.model.restoreStash()
+            canvas.model.undo()
+            check("a mark delivered while a recording held its history stays gone", !canvas.model.items.contains { held.items.map(\.id).contains($0.id) }, ["items": canvas.model.items.map(\.id)])
+        }
+        canvas.model.reset()
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        let last = canvas.model.document
+        if let output = try? CanvasExport.write(last, shots: CanvasExport.drawingOnly(for: last.items)) {
+            await pressHotkey(model, .screen)
+            canvas.delivered(output.walkthrough.id)
+            await pause(200)
+            let visible = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible }
+            check("delivering the last pinned mark closes the pinned bar and overlay", canvas.mode == .off && visible.isEmpty, ["mode": "\(canvas.mode)", "visible": visible.count])
         }
         canvas.leave()
     }
@@ -1224,6 +1247,25 @@ enum CanvasDrill {
         }.value
     }
 
+    private static func ownButtonLabels() async -> [String] {
+        await Task.detached {
+            let app = AXElement.application(ProcessInfo.processInfo.processIdentifier)
+            let windows = (app.attribute(kAXWindowsAttribute, as: [AXUIElement].self) ?? []).map(AXElement.init)
+            var labels: [String] = []
+            for window in windows {
+                var queue = [window]
+                var visited = 0
+                while !queue.isEmpty, visited < 600 {
+                    let element = queue.removeFirst()
+                    visited += 1
+                    if element.role == "AXButton" { labels.append("\(element.label ?? "-") \(element.frame.map { "\(Int($0.minX)),\(Int($0.minY))" } ?? "")") }
+                    queue.append(contentsOf: element.children)
+                }
+            }
+            return labels
+        }.value
+    }
+
     private static func realClear(canvas: CanvasController, near pay: CGRect, field: AXElement?) async {
         let stroke = CGPoint(x: pay.maxX + 160, y: pay.maxY + 120)
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
@@ -1243,10 +1285,19 @@ enum CanvasDrill {
         await pause(300)
         check("real click on the hover × clears a pinned drawing", chip != nil && canvas.model.isEmpty && canvas.mode == .off, ["chip": chip.map { "\($0)" } ?? "nil", "left": canvas.model.items.count])
         await shot("real-06-cleared-undo")
-        let undo = await ownButtons("Undo").first
-        if let undo { await HID.click(CGPoint(x: undo.midX, y: undo.midY)) }
-        await pause(300)
-        check("real click on Undo brings it back pinned", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned)
+        var undo = await ownButtons("Undo").first
+        if undo == nil {
+            await pause(500)
+            undo = await ownButtons("Undo").first
+        }
+        let labels = await ownButtonLabels()
+        if let undo {
+            HID.move(to: CGPoint(x: undo.midX, y: undo.midY))
+            await pause(150)
+            await HID.click(CGPoint(x: undo.midX, y: undo.midY))
+        }
+        await pause(400)
+        check("real click on Undo brings it back pinned", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned, ["undo": undo.map { "\($0)" } ?? "nil", "buttons": labels, "mode": "\(canvas.mode)", "items": canvas.model.items.count])
         let bar = await ownButtons("Clear the drawing").filter { $0.width >= 40 }.first
         if let bar { await HID.click(CGPoint(x: bar.midX, y: bar.midY)) }
         await pause(300)
@@ -1280,8 +1331,10 @@ enum CanvasDrill {
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
         await pause(400)
         let again = await ownButtons("Clear the drawing").filter { $0.width >= 40 }.first
+        let wasPinned = canvas.mode == .pinned && !canvas.model.isEmpty
         if let again { await HID.click(CGPoint(x: again.midX, y: again.midY)) }
         await pause(300)
+        let cleared = canvas.model.isEmpty && canvas.mode == .off
         HID.key(kVK_Escape)
         await pause(300)
         let before: String? = field?.attribute(kAXValueAttribute)
@@ -1289,7 +1342,7 @@ enum CanvasDrill {
         await pause(300)
         let after: String? = field?.attribute(kAXValueAttribute)
         let panels = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible }
-        check("after Clear then Esc the next key reaches Safari", field != nil && after == before.map { $0.replacingOccurrences(of: "Yb", with: "YZb") } && panels.isEmpty, ["before": before ?? "nil", "after": after ?? "nil", "visiblePanels": panels.count])
+        check("after Clear then Esc the next key reaches Safari", again != nil && wasPinned && cleared && before == "aXYb" && after == "aXYZb" && panels.isEmpty, ["button": again.map { "\($0)" } ?? "nil", "wasPinned": wasPinned, "cleared": cleared, "before": before ?? "nil", "after": after ?? "nil", "visiblePanels": panels.count])
         canvas.model.reset()
     }
 

@@ -162,7 +162,10 @@ final class CanvasModel {
 
     var ink: CanvasInk { CanvasInk.all[inkIndex] }
     var items: [CanvasItem] { document.items }
-    var everything: [CanvasItem] { document.items + (document.stashed ?? []) + history.undoStack.flatMap { $0 } + history.redoStack.flatMap { $0 } }
+    var everything: [CanvasItem] {
+        let saved = outsideHistory.map { $0.undoStack.flatMap { $0 } + $0.redoStack.flatMap { $0 } } ?? []
+        return document.items + (document.stashed ?? []) + history.undoStack.flatMap { $0 } + history.redoStack.flatMap { $0 } + saved
+    }
     var isEmpty: Bool { document.items.isEmpty }
     var width: Double { Self.widths[tool]?[widthStep] ?? 3.5 }
     private var snaps: Bool { kind == .screen }

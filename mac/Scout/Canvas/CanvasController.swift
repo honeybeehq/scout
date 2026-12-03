@@ -199,7 +199,10 @@ final class CanvasController {
     func clearDrawing() {
         model.finishText()
         model.cancelLive()
-        guard !model.isEmpty else { return }
+        guard !model.isEmpty else {
+            if mode == .pinned { leave() }
+            return
+        }
         let cleared = model.document
         guard CanvasStore.archiveNow(cleared, into: CanvasStore.clearedFolder) else {
             chrome.show(toast: "Scout couldn't keep a copy, so the drawing stays.", seconds: 5)
@@ -223,11 +226,16 @@ final class CanvasController {
                 toolbar.makeKey()
             }
         }
-        chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in self?.undoClear(cleared.items, repin: wasPinned, token: token) }
+        pendingClear = cleared.items
+        chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in
+            guard let self else { return }
+            self.undoClear(self.pendingClear, repin: wasPinned, token: token)
+        }
     }
 
     @ObservationIgnored private var clearToken: UUID?
     @ObservationIgnored private var clearedIDs: Set<String> = []
+    @ObservationIgnored private var pendingClear: [CanvasItem] = []
 
     private func undoClear(_ items: [CanvasItem], repin: Bool, token: UUID) {
         guard clearToken == token else { return }
@@ -439,8 +447,9 @@ final class CanvasController {
             var sent = model.document
             sent.items = items
             keepSent(sent, bundle: walkthroughID)
-            retireClear(touching: Set(items.map(\.id)))
+            retireClear(delivering: items)
             model.removeDelivered(items)
+            closeIfEmptyPin()
             return
         }
         let vectors = WalkthroughBundle.defaultRoot().appendingPathComponent(walkthroughID).appendingPathComponent(CanvasExport.documentName)
@@ -450,8 +459,9 @@ final class CanvasController {
             board.removeDelivered(sent.items)
             return
         }
-        retireClear(touching: Set(sent.items.map(\.id)))
+        retireClear(delivering: sent.items)
         model.removeDelivered(CanvasController.matching(sent.items, in: model.everything))
+        closeIfEmptyPin()
     }
 
     static func matching(_ delivered: [CanvasItem], in candidates: [CanvasItem]) -> [CanvasItem] {
@@ -464,10 +474,18 @@ final class CanvasController {
         NSLog("[scout-canvas] couldn't copy the sent drawing to Canvas/Sent; it stays in walkthrough %@", bundle)
     }
 
-    private func retireClear(touching ids: Set<String>) {
-        guard clearToken != nil, !clearedIDs.isDisjoint(with: ids) else { return }
+    private func retireClear(delivering sent: [CanvasItem]) {
+        guard clearToken != nil, !clearedIDs.isDisjoint(with: sent.map(\.id)) else { return }
+        let delivered = Set(sent)
+        pendingClear = pendingClear.filter { item in !delivered.contains(item) && !(CanvasStore.roundTrip(item).map(delivered.contains) ?? false) }
+        guard pendingClear.isEmpty else { return }
         clearToken = nil
         if chrome.toastAction == "Undo" { chrome.dismissToast() }
+    }
+
+    private func closeIfEmptyPin() {
+        guard mode == .pinned, model.isEmpty else { return }
+        leave()
     }
 
     func copy() {

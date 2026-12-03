@@ -99,6 +99,7 @@ struct CanvasToolbar: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(action == "Undo" ? KeyboardShortcut("z", modifiers: .command) : nil)
+                        .accessibilityLabel(action)
                         Button(action: chrome.dismissToast) {
                             Image(systemName: "xmark")
                                 .font(.system(size: 10, weight: .bold))
