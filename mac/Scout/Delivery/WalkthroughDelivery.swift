@@ -38,6 +38,7 @@ struct DeliveryOutcome: Sendable {
     var deduped: Bool
     var fallbackReason: String?
     var roundTripMs: Double
+    var tracksDrops = false
 
     var confirmation: String {
         switch route {
@@ -100,7 +101,9 @@ struct WalkthroughDelivery {
                 if case .string(let returned)? = answer["messageId"], returned != messageID {
                     throw Failure(code: "messageIdMismatch", message: "Apiary derived \(returned), Scout derived \(messageID).")
                 }
-                return outcome(.apiary, title: title)
+                var delivered = outcome(.apiary, title: title)
+                delivered.tracksDrops = answer[ApiaryBridge.tracksDropsField] == .bool(true)
+                return delivered
             } catch let error as ApiaryBridgeError {
                 switch error.code {
                 case "noRenderer", "notReady", "timeout", "unreachable", "absent":

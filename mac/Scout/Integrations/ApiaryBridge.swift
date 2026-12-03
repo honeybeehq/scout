@@ -271,10 +271,6 @@ actor ApiaryBridge {
         }
     }
 
-    func advertises(_ capability: String) -> Bool {
-        hello?.capabilities.contains(capability) == true
-    }
-
     func listDrops(_ ids: [String]) async throws -> ApiaryDrops? {
         guard try await ensure().capabilities.contains(Self.handledCapability) else { return nil }
         var drops = ApiaryDrops()
@@ -295,9 +291,13 @@ actor ApiaryBridge {
         return drops
     }
 
+    static let tracksDropsField = "scout.tracksDrops"
+
     func deliver(_ params: JSONValue, timeout: Duration = .milliseconds(3000)) async throws -> [String: JSONValue] {
-        let answer = try await call("deliver", params, timeout: timeout)
-        guard case .object(let fields) = answer else { throw ApiaryBridgeError.unreachable }
+        let hello = try await ensure()
+        let answer = try await send("deliver", params, timeout: timeout)
+        guard case .object(var fields) = answer else { throw ApiaryBridgeError.unreachable }
+        fields[Self.tracksDropsField] = .bool(hello.capabilities.contains(Self.handledCapability))
         return fields
     }
 

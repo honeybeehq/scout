@@ -12,13 +12,12 @@ struct DropTally: Equatable {
     var handled = 0
     var dismissed = 0
     var tracksHandled = false
+    var trackable = 0
     var viaHive = 0
     var copied = 0
     var unreported = 0
 
     var closed: Int { handled + dismissed }
-    var untracked: Int { viaHive + copied + unreported }
-    var trackable: Int { dropped - untracked }
     var isDone: Bool { tracksHandled && trackable > 0 && closed == trackable }
 
     var summary: String {
@@ -38,16 +37,19 @@ struct DropTally: Equatable {
     }
 
     var untrackedLine: String? {
-        guard tracksHandled, untracked > 0 else { return nil }
-        return untrackedParts.joined(separator: ", ") + " (not tracked)"
+        untrackedParts.isEmpty ? nil : untrackedParts.joined(separator: ", ") + " (not tracked)"
     }
 
     var explanation: String {
         let drops = dropped == 1 ? "Today you dropped 1 recording." : "Today you dropped \(dropped) recordings."
-        guard tracksHandled else { return "\(drops) Handled status is unavailable." }
-        var text = "\(drops) Apiary reports \(closed) of \(trackable) handled"
-        text += dismissed > 0 ? ", \(dismissed) of them dismissed at one or more destinations." : "."
-        if untracked > 0 { text += " \(untrackedParts.joined(separator: ", ")) can't report handled." }
+        var text = drops
+        if tracksHandled {
+            text += " Apiary reports \(closed) of \(trackable) handled"
+            text += dismissed > 0 ? ", \(dismissed) of them dismissed at one or more destinations." : "."
+        } else {
+            text += " Handled status is unavailable."
+        }
+        if !untrackedParts.isEmpty { text += " \(untrackedParts.joined(separator: ", ")) can't report handled." }
         return text
     }
 }
@@ -66,8 +68,6 @@ final class DropLedger {
         var state: DropState
         var unknown: Bool?
         var route: Route?
-
-        var counts: Bool { tracked && unknown != true }
     }
 
     private struct Stored: Codable {
@@ -90,11 +90,13 @@ final class DropLedger {
         records = stored.records.filter { $0.at > Self.horizon }
         if (stored.version ?? 1) < Self.version {
             for index in records.indices where records[index].route == nil {
-                if records[index].unknown == true {
+                if !records[index].tracked {
+                    records[index].route = .clipboard
+                } else if records[index].state != .received {
+                    records[index].route = .apiary
+                } else if records[index].unknown == true {
                     records[index].tracked = false
                     records[index].route = .hive
-                } else if !records[index].tracked {
-                    records[index].route = .clipboard
                 }
             }
             save()
@@ -136,6 +138,10 @@ final class DropLedger {
                     changed = true
                 }
             } else if let state = answer?.states[dropId] {
+                if records[index].route == nil {
+                    records[index].route = .apiary
+                    changed = true
+                }
                 if records[index].unknown != nil {
                     records[index].unknown = nil
                     changed = true
@@ -155,17 +161,13 @@ final class DropLedger {
         let current = records.filter { $0.at >= today && $0.at < end }
         for capture in Dictionary(grouping: current, by: \.capture).values {
             tally.dropped += 1
-            guard tracksHandled else { continue }
-            let tracked = capture.filter(\.counts)
-            if tracked.isEmpty {
-                switch capture.compactMap(\.route).first {
-                case .hive: tally.viaHive += 1
-                case .clipboard: tally.copied += 1
-                default: tally.unreported += 1
-                }
-                continue
-            }
-            guard tracked.allSatisfy(\.state.isClosed) else { continue }
+            if capture.contains(where: { $0.route == .hive && !$0.tracked }) { tally.viaHive += 1 }
+            if capture.contains(where: { $0.route == .clipboard }) { tally.copied += 1 }
+            if capture.contains(where: { $0.route == .apiary && !$0.tracked }) { tally.unreported += 1 }
+            let tracked = capture.filter(\.tracked)
+            guard !tracked.isEmpty else { continue }
+            tally.trackable += 1
+            guard tracksHandled, tracked.allSatisfy(\.state.isClosed) else { continue }
             if tracked.contains(where: { $0.state == .dismissed }) { tally.dismissed += 1 } else { tally.handled += 1 }
         }
         return tally

@@ -828,8 +828,7 @@ final class AppModel {
                     let outcome = try await delivery.deliver(bundle: folder, walkthrough: submission.batch, envelope: envelope, to: group, mode: .send, viaApiary: viaApiary && group.viaApiary, dryRun: SimulationMode.isDryRun)
                     lastDelivery = outcome
                     if let route = DropLedger.Route(rawValue: outcome.route.rawValue) {
-                        let advertised = await apiary.advertises(ApiaryBridge.handledCapability)
-                        let tracks = route == .apiary && advertised
+                        let tracks = route == .apiary && outcome.tracksDrops
                         for capture in captures {
                             drops.dropped(capture: capture.id, dropId: outcome.messageID, route: route, tracked: tracks)
                         }
@@ -1142,11 +1141,10 @@ final class AppModel {
 
     private func dropped(_ outcome: DeliveryOutcome, capture: String) {
         guard let route = DropLedger.Route(rawValue: outcome.route.rawValue) else { return }
+        let tracks = route == .apiary && outcome.tracksDrops
+        drops.dropped(capture: capture, dropId: outcome.messageID, route: route, tracked: tracks)
+        guard tracks else { return }
         Task {
-            let advertised = await apiary.advertises(ApiaryBridge.handledCapability)
-            let tracks = route == .apiary && advertised
-            drops.dropped(capture: capture, dropId: outcome.messageID, route: route, tracked: tracks)
-            guard tracks else { return }
             try? await Task.sleep(for: .seconds(3))
             await refreshDrops()
         }

@@ -159,7 +159,7 @@ enum BasketDrill {
 
         func tally() -> [String: Any] {
             let value = model.drops.tally
-            return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "summary": value.summary, "viaHive": value.viaHive, "copied": value.copied, "unreported": value.unreported, "isDone": value.isDone, "untrackedLine": value.untrackedLine ?? "", "tracksHandled": value.tracksHandled]
+            return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "summary": value.summary, "viaHive": value.viaHive, "copied": value.copied, "unreported": value.unreported, "isDone": value.isDone, "trackable": value.trackable, "untrackedLine": value.untrackedLine ?? "", "tracksHandled": value.tracksHandled]
         }
 
         func ledger() -> [String: Any] {

@@ -103,26 +103,26 @@ enum PanelGallery {
         ("content", MenuBarPanelState(
             recent: longTasks,
             lastWalkthrough: .init(title: "Checkout totals and the pay button on narrow windows", summary: "1:42 · 3 asks · copied, paste with ⌘V", transcriptProblem: nil),
-            drops: DropTally(dropped: 4, handled: 2, dismissed: 1, tracksHandled: true),
+            drops: DropTally(dropped: 4, handled: 2, dismissed: 1, tracksHandled: true, trackable: 4),
             hive: .connected(activeSessions: 4),
             apiaryRunning: true,
             sdkApps: ["checkout-web"]
         ), .manual),
         ("drops-handled", MenuBarPanelState(
             recent: Array(longTasks.suffix(3)),
-            drops: DropTally(dropped: 12, handled: 12, dismissed: 0, tracksHandled: true),
+            drops: DropTally(dropped: 12, handled: 12, dismissed: 0, tracksHandled: true, trackable: 12),
             hive: .connected(activeSessions: 3),
             apiaryRunning: true
         ), .automatic),
         ("drops-hive", MenuBarPanelState(
             recent: Array(longTasks.suffix(3)),
-            drops: DropTally(dropped: 3, handled: 2, dismissed: 0, tracksHandled: true, viaHive: 1),
+            drops: DropTally(dropped: 3, handled: 2, dismissed: 0, tracksHandled: true, trackable: 2, viaHive: 1),
             hive: .connected(activeSessions: 3),
             apiaryRunning: true
         ), .automatic),
         ("drops-hive-expanded", MenuBarPanelState(
             recent: Array(longTasks.suffix(3)),
-            drops: DropTally(dropped: 4, handled: 1, dismissed: 1, tracksHandled: true, viaHive: 1, copied: 1),
+            drops: DropTally(dropped: 4, handled: 1, dismissed: 1, tracksHandled: true, trackable: 2, viaHive: 1, copied: 1),
             dropsExpanded: true,
             hive: .connected(activeSessions: 3),
             apiaryRunning: true
