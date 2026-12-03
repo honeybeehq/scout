@@ -104,10 +104,16 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         let token = UUID()
         clearToken = token
         pendingClear = cleared
+        let depth = model.undoDepth
+        let count = cleared.count
         chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in
             guard let self, self.clearToken == token else { return }
             self.clearToken = nil
-            self.model.restore(self.pendingClear)
+            if self.model.isEmpty, self.model.undoDepth == depth, self.pendingClear.count == count {
+                self.model.undo()
+            } else {
+                self.model.restore(self.pendingClear)
+            }
         }
     }
 

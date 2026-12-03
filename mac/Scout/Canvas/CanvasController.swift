@@ -227,6 +227,7 @@ final class CanvasController {
             }
         }
         pendingClear = cleared.items
+        clearDepth = model.undoDepth
         chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in
             guard let self else { return }
             self.undoClear(self.pendingClear, repin: wasPinned, token: token)
@@ -236,12 +237,17 @@ final class CanvasController {
     @ObservationIgnored private var clearToken: UUID?
     @ObservationIgnored private var clearedIDs: Set<String> = []
     @ObservationIgnored private var pendingClear: [CanvasItem] = []
+    @ObservationIgnored private var clearDepth = 0
 
     private func undoClear(_ items: [CanvasItem], repin: Bool, token: UUID) {
         guard clearToken == token else { return }
         clearToken = nil
         endUndoWindow()
-        model.restore(items)
+        if model.isEmpty, model.undoDepth == clearDepth, items.count == clearedIDs.count {
+            model.undo()
+        } else {
+            model.restore(items)
+        }
         guard repin, mode == .off, !model.isEmpty else { return }
         mode = .pinned
         showPinned()
@@ -522,6 +528,10 @@ final class CanvasController {
     }
 
     private func sessionChanged(from old: ScoutingSession?) {
+        if clearToken != nil {
+            clearToken = nil
+            if chrome.toastAction == "Undo" { chrome.dismissToast() }
+        }
         if session != nil {
             synced = [:]
             keepsDrawingAfterSession = false
