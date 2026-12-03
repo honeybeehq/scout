@@ -11,7 +11,7 @@ Scout's shortcuts are global: they work in any app and need no permission. Apart
 | `⌃⌥⇧D` | Open the whiteboard |
 | `⌃⌥N` | Write a note: point at something, type, press `↩` |
 
-You can change the drawing shortcuts in Settings → General → Canvas, the note shortcut in Settings → General → Notes (before 0.2.8 it was `⌥⌘X`; Scout moves it to `⌃⌥N` once and keeps a shortcut you picked yourself), and the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
+You can change the drawing shortcuts in Settings → General → Canvas, the note shortcut in Settings → General → Notes (before 0.2.8 it was `⌥⌘X`; Scout moves it to `⌃⌥N` once, but keeps a shortcut you picked yourself and stays on `⌥⌘X` if you already gave `⌃⌥N` to another Scout shortcut), and the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
 
 ## While recording
 

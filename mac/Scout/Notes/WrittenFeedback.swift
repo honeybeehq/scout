@@ -88,12 +88,26 @@ final class WrittenFeedback {
 
     init() {
         let defaults = UserDefaults.standard
-        var saved = defaults.data(forKey: Self.shortcutKey).flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) }
+        func load(_ key: String) -> KeyShortcut? {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) }
+        }
+        func same(_ a: KeyShortcut?, _ b: KeyShortcut) -> Bool {
+            a?.keyCode == b.keyCode && a?.carbonModifiers == b.carbonModifiers
+        }
+        var saved = load(Self.shortcutKey)
         if !defaults.bool(forKey: Self.movedKey) {
-            if let old = saved, old.keyCode == KeyShortcut.retiredWrittenMode.keyCode, old.carbonModifiers == KeyShortcut.retiredWrittenMode.carbonModifiers {
-                defaults.removeObject(forKey: Self.shortcutKey)
-                saved = nil
-                NSLog("[scout-note] moved written notes from %@ to %@", old.label, Self.defaultShortcut.label)
+            let retired = KeyShortcut.retiredWrittenMode
+            if saved == nil || same(saved, retired) {
+                let others = (["shortcut.startScouting"] + CanvasHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
+                if others.contains(where: { same($0, Self.defaultShortcut) }) {
+                    if let data = try? JSONEncoder().encode(retired) { defaults.set(data, forKey: Self.shortcutKey) }
+                    saved = retired
+                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", retired.label, Self.defaultShortcut.label)
+                } else if saved != nil {
+                    defaults.removeObject(forKey: Self.shortcutKey)
+                    saved = nil
+                    NSLog("[scout-note] moved written notes from %@ to %@", retired.label, Self.defaultShortcut.label)
+                }
             }
             defaults.set(true, forKey: Self.movedKey)
         }
