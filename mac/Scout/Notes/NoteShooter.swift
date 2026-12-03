@@ -20,6 +20,8 @@ nonisolated struct NoteShot: Sendable {
     var cropRect: CGRect
     var window: NoteImage?
     var scale: Double
+    var windowRect: CGRect? = nil
+    var windowScale: Double? = nil
 }
 
 enum NoteShotError: LocalizedError {
@@ -152,11 +154,11 @@ nonisolated enum NoteShooter {
             throw NoteShotError.failed(error.localizedDescription)
         }
         let marked = outline(raw, mark: mark, in: cropRect, scale: scale) ?? raw
-        var windowImage: NoteImage?
+        var windowImage: (NoteImage, Double)?
         if includeWindow, let window, let scWindow = content.windows.first(where: { $0.windowID == window.id }) {
-            windowImage = try? await capture(scWindow).0
+            windowImage = try? await capture(scWindow)
         }
-        return NoteShot(crop: NoteImage(image: marked), cropRect: cropRect, window: windowImage, scale: scale)
+        return NoteShot(crop: NoteImage(image: marked), cropRect: cropRect, window: windowImage?.0, scale: scale, windowRect: windowImage == nil ? nil : window?.frame, windowScale: windowImage?.1)
     }
 
     static func capture(window: NoteWindow, content: SCShareableContent?) async throws -> NoteShot {

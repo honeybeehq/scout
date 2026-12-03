@@ -859,10 +859,10 @@ final class AppModel {
     }
 
     private func notDelivered(_ record: UnsentWalkthrough) {
-        notes.settled(record.id, delivered: false)
         unsent.removeAll { $0.id == record.id }
         unsent.insert(record, at: 0)
         UnsentWalkthroughs.save(unsent)
+        notes.settled(record.id, delivered: false)
         NSLog("[scout-safe-send] %@ not delivered, kept in the menu to send again: %@", record.id, record.reason)
     }
 
@@ -941,6 +941,18 @@ final class AppModel {
         let finished = request.finished
         openPicker(for: finished, expecting: finished.walkthrough.id, pressedAt: request.pressedAt, near: request.near)
         if request.immediate { picker.model.askedIntent = .immediate }
+        picker.model.onClipboard = { [weak self] intent in
+            guard let self else { return }
+            guard WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: intent) else {
+                picker.model.refuse("The note couldn't be put on the clipboard.")
+                return
+            }
+            notes.settled(finished.walkthrough.id, delivered: true)
+            chosen = nil
+            picker.model.confirm("On the clipboard")
+            picker.compact()
+            picker.close(after: .milliseconds(700))
+        }
     }
 
     func copyLastWalkthrough() {

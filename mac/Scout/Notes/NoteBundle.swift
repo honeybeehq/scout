@@ -44,7 +44,7 @@ nonisolated enum NoteBundle {
                 let windowFrame = "f\(number)w"
                 let path = "frames/\(windowFrame).png"
                 if (try? manager.copyItem(at: windowSource, to: bundle.url(for: path))) != nil {
-                    frames.append(Walkthrough.Frame(id: windowFrame, file: path, thumb: nil, t: t(capture.capturedAt), bbox: bbox, scale: capture.scale, reason: .scope))
+                    frames.append(Walkthrough.Frame(id: windowFrame, file: path, thumb: nil, t: t(capture.capturedAt), bbox: capture.windowBox ?? bbox, scale: capture.windowScale ?? capture.scale, reason: .scope))
                 }
             }
             for attachment in capture.attachments {

@@ -57,7 +57,7 @@ final class WrittenFeedback {
     private(set) var shortcut: KeyShortcut
     private(set) var hotkeyState: HotkeyState = .off
     private(set) var problem: NoteProblem?
-    private(set) var capturing = false
+    private(set) var pendingCaptures = 0
     private(set) var isSending = false
     private(set) var lastTimings: [String: Double] = [:]
     var focusToken = 0
@@ -78,6 +78,9 @@ final class WrittenFeedback {
     @ObservationIgnored private var sending: [String: (draft: String, pressedAt: ContinuousClock.Instant, sentAt: ContinuousClock.Instant)] = [:]
     @ObservationIgnored private var content: SCShareableContent?
     @ObservationIgnored private var lastAnchor: NoteAnchor?
+    @ObservationIgnored private var sendToken: UUID?
+    private static let saveFailed = "Scout can't save this draft to disk, so it would be lost on quit. Keep the card open and copy the text somewhere safe."
+    private static let interrupted = "Scout quit while this note was being sent, so it may have arrived already. Check before you send it again."
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.shortcutKey), let saved = try? JSONDecoder().decode(KeyShortcut.self, from: data) {
@@ -90,6 +93,7 @@ final class WrittenFeedback {
     var text: String {
         get { draft?.text ?? "" }
         set {
+            guard !isSending else { return }
             ensureDraft()
             draft?.text = newValue
             persist()
@@ -101,6 +105,8 @@ final class WrittenFeedback {
     var isEmpty: Bool { draft?.isEmpty ?? true }
 
     var isOpen: Bool { card.isOpen || aim.isActive }
+
+    var capturing: Bool { pendingCaptures > 0 }
 
     var isShortcutTaken: Bool {
         if case .taken = hotkeyState { return true }
@@ -135,6 +141,7 @@ final class WrittenFeedback {
             } else {
                 var restored = stored
                 restored.sending = nil
+                restored.interrupted = true
                 NoteStore.save(restored)
                 NSLog("[scout-note] %@ was being sent when Scout quit; restored as the draft", stored.id)
             }
@@ -218,7 +225,7 @@ final class WrittenFeedback {
     func open() {
         rememberFocus()
         restoreDraft()
-        problem = hotkeyProblem
+        problem = hotkeyProblem ?? interruptedProblem
         if let draft, !draft.isEmpty {
             showCard(anchor: lastAnchor ?? anchor(for: draft))
         } else {
@@ -229,8 +236,12 @@ final class WrittenFeedback {
     func openCard() {
         rememberFocus()
         restoreDraft()
-        problem = hotkeyProblem
+        problem = hotkeyProblem ?? interruptedProblem
         showCard(anchor: lastAnchor ?? draft.map(anchor(for:)) ?? .pointer(NSEvent.mouseLocation))
+    }
+
+    private var interruptedProblem: NoteProblem? {
+        draft?.interrupted == true ? NoteProblem(message: Self.interrupted) : nil
     }
 
     private var hotkeyProblem: NoteProblem? {
@@ -280,14 +291,14 @@ final class WrittenFeedback {
     private func capture(_ kind: NoteCapture.Kind, mark: CGRect, window: NoteWindow?, element: NoteElement?) {
         ensureDraft()
         guard let draftID = draft?.id else { return }
-        capturing = true
+        pendingCaptures += 1
         problem = nil
         showCard(anchor: kind == .window ? .window(mark) : .mark(mark, window: window?.frame))
         let content = content
         let fallback = previousApp?.processIdentifier
         let started = ContinuousClock.now
         Task {
-            defer { capturing = false }
+            defer { pendingCaptures -= 1 }
             do {
                 async let placed = Self.resolvePlace(window: window, fallback: fallback)
                 let shot = if kind == .window, let window {
@@ -315,6 +326,8 @@ final class WrittenFeedback {
                     mark: Walkthrough.Box(x: mark.minX, y: mark.minY, w: mark.width, h: mark.height),
                     crop: Walkthrough.Box(x: shot.cropRect.minX, y: shot.cropRect.minY, w: shot.cropRect.width, h: shot.cropRect.height),
                     scale: shot.scale,
+                    windowBox: shot.windowRect.map { Walkthrough.Box(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) },
+                    windowScale: shot.windowScale,
                     label: element?.title,
                     role: element?.role,
                     ancestry: element?.ancestry ?? [],
@@ -389,9 +402,9 @@ final class WrittenFeedback {
         guard !images.isEmpty else { return false }
         ensureDraft()
         guard let draftID = draft?.id else { return false }
-        capturing = true
+        pendingCaptures += 1
         Task {
-            defer { capturing = false }
+            defer { pendingCaptures -= 1 }
             for (image, name) in images {
                 let id = "c" + String(UUID().uuidString.lowercased().prefix(8))
                 let file = "\(id).png"
@@ -453,9 +466,12 @@ final class WrittenFeedback {
             return
         }
         draft.immediate = immediate
+        draft.interrupted = nil
         self.draft = draft
         persist()
         isSending = true
+        let token = UUID()
+        sendToken = token
         let near = card.frame.map { CGPoint(x: $0.minX - 12, y: $0.maxY + 12) } ?? NSEvent.mouseLocation
         let pressedAt = pressedAt
         let started = ContinuousClock.now
@@ -463,10 +479,21 @@ final class WrittenFeedback {
             defer { isSending = false }
             do {
                 let (directory, walkthrough) = try await NoteBundle.write(draft)
+                guard sendToken == token else {
+                    try? FileManager.default.removeItem(at: directory)
+                    NSLog("[scout-note] %@ closed while it was being written; kept as the draft", draft.id)
+                    return
+                }
+                sendToken = nil
                 let finished = FinishedWalkthrough(directory: directory, walkthrough: walkthrough, timings: [:])
                 var handed = draft
                 handed.sending = walkthrough.id
-                NoteStore.save(handed)
+                guard NoteStore.save(handed) else {
+                    try? FileManager.default.removeItem(at: directory)
+                    problem = NoteProblem(message: Self.saveFailed)
+                    card.refocus()
+                    return
+                }
                 sending[walkthrough.id] = (handed.id, pressedAt, .now)
                 self.draft = nil
                 thumbnails = [:]
@@ -517,6 +544,7 @@ final class WrittenFeedback {
     }
 
     func close() {
+        sendToken = nil
         aim.end()
         card.hide()
         if let draft, draft.isEmpty {
@@ -565,7 +593,11 @@ final class WrittenFeedback {
         current.updatedAt = Date()
         draft = current
         guard !current.isEmpty || FileManager.default.fileExists(atPath: NoteStore.folder(current.id).path) else { return }
-        NoteStore.save(current)
+        if NoteStore.save(current) {
+            if problem?.message == Self.saveFailed { problem = nil }
+        } else {
+            problem = NoteProblem(message: Self.saveFailed)
+        }
     }
 
     private func rememberFocus() {
