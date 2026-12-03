@@ -57,7 +57,6 @@ final class SnippetCard: Identifiable {
         case sending
         case sent(String)
         case failed(String)
-        case copiedInstead(String)
         case withdrawn
 
         var isFinished: Bool {
@@ -68,7 +67,6 @@ final class SnippetCard: Identifiable {
         var problem: String? {
             switch self {
             case .failed(let message): message
-            case .copiedInstead(let reason): "Not sent, copied to the clipboard instead. hive said: \(reason)"
             default: nil
             }
         }
@@ -124,7 +122,7 @@ final class SnippetCard: Identifiable {
 
     var needsAttention: Bool {
         switch state {
-        case .needsDestination, .held, .failed, .copiedInstead: true
+        case .needsDestination, .held, .failed: true
         default: false
         }
     }

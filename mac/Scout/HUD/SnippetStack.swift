@@ -237,7 +237,7 @@ private struct DeliveryControl: View {
                 .help(destination == "clipboard" ? "Copied to the clipboard" : "Sent to \(destination)")
         case .withdrawn:
             EmptyView()
-        case .failed, .copiedInstead:
+        case .failed:
             Button {
                 Task { await model.dispatcher.send(card) }
             } label: {
@@ -291,7 +291,6 @@ struct CardStateTag: View {
         case .sent("clipboard"): StateTag(text: "Copied", tone: .positive)
         case .sent: StateTag(text: "Sent", tone: .positive)
         case .failed: StateTag(text: "Failed", tone: .negative)
-        case .copiedInstead: StateTag(text: "Copied", tone: .caution)
         case .withdrawn: StateTag(text: "Withdrawn", tone: .neutral)
         case .held: StateTag(text: "Held", tone: .neutral)
         case .preparing: StateTag(text: "Preparing", tone: .neutral)
@@ -300,7 +299,7 @@ struct CardStateTag: View {
 
     static func color(for state: SnippetCard.State) -> Color {
         switch state {
-        case .needsDestination, .copiedInstead: Palette.caution
+        case .needsDestination: Palette.caution
         case .countdown, .sending: Palette.accent
         case .sent: Palette.positive
         case .failed: Palette.negative

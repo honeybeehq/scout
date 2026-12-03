@@ -127,12 +127,7 @@ final class Dispatcher {
                 }
             }
         } catch {
-            if dryRun || destination == .clipboard {
-                card.state = .failed(error.localizedDescription)
-            } else {
-                copy(task, body: body)
-                card.state = .copiedInstead(error.localizedDescription)
-            }
+            card.state = .failed(error.localizedDescription)
         }
         onCardChanged?(card)
     }

@@ -245,7 +245,7 @@ enum ReviewGallery {
         ("Footer overlaps the cookie banner when the page is scrolled to the very bottom", .sent("acme-web · claude"), shop),
         ("Show the total price in bold", .sending, shop),
         ("Avatar menu opens behind the sticky header on the orders page", .failed("hive did not answer in 10 s"), shop),
-        ("Rename “Workspace settings” to “Settings” everywhere in the sidebar and the command menu", .copiedInstead("session is busy"), shop),
+        ("Rename “Workspace settings” to “Settings” everywhere in the sidebar and the command menu", .failed("session is busy"), shop),
         ("Cart badge doesn't update after removing an item in the simulator", .held, fresh),
         ("Empty state for search results needs a clear button", .held, shop),
         ("Promo code field accepts spaces and then fails silently", .needsDestination, nil),

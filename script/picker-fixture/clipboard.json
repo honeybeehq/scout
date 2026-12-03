@@ -1,0 +1,65 @@
+{
+  "focused": null,
+  "targets": [
+    {
+      "kind": "champion",
+      "id": "scout",
+      "title": "Scout",
+      "championName": "Scout",
+      "championId": "scout",
+      "sessionId": "c1a0a1f2-0000-4000-8000-000000000001",
+      "workspaceId": "ws-honeybee",
+      "workspaceName": "Honeybee",
+      "subtitle": "Owns the Scout capture app",
+      "open": true,
+      "look": {
+        "key": "fixture-scout",
+        "tint": "#F0482A",
+        "tintDark": "#FF7A5E",
+        "glyph": "S"
+      },
+      "lastActiveAt": "now-5m"
+    },
+    {
+      "kind": "champion",
+      "id": "apiary",
+      "title": "Apiary",
+      "championName": "Apiary",
+      "championId": "apiary",
+      "sessionId": "c1a0a1f2-0000-4000-8000-000000000002",
+      "workspaceId": "ws-honeybee",
+      "workspaceName": "Honeybee",
+      "subtitle": "Owns the Apiary desktop app",
+      "open": true,
+      "look": {
+        "key": "fixture-apiary",
+        "tint": "#2F6FEB",
+        "tintDark": "#7AA7FF",
+        "glyph": "A"
+      },
+      "lastActiveAt": "now-20m"
+    },
+    {
+      "kind": "champion",
+      "id": "pollinate",
+      "title": "Pollinate",
+      "championName": "Pollinate",
+      "championId": "pollinate",
+      "sessionId": "c1a0a1f2-0000-4000-8000-000000000003",
+      "workspaceId": "ws-honeybee",
+      "workspaceName": "Honeybee",
+      "subtitle": "Triggers and schedules",
+      "open": false,
+      "look": {
+        "key": "fixture-pollinate",
+        "tint": "#0E8A6A",
+        "tintDark": "#3DDCB0",
+        "glyph": "P"
+      },
+      "lastActiveAt": "now-1h"
+    }
+  ],
+  "failDeliver": [
+    "champion:pollinate"
+  ]
+}

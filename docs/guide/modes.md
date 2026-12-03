@@ -6,15 +6,15 @@ A recording can end in two ways.
 |---|---|---|
 | Start it with | `⌃⌥S`, or *Start scouting* in the menu bar panel | *Record as tasks* in the menu bar panel |
 | What you get | One bundle with the whole recording, split into a short list of asks | Separate tasks, each with its own clip, transcript and pins |
-| Where it goes | You pick a destination when you finish, or it stays on the clipboard | Each task goes to its own destination; the review window helps you fix splits |
+| Where it goes | You pick a destination when you finish, or it stays in the menu bar panel | Each task goes to its own destination; the review window helps you fix splits |
 
 ## Walkthroughs
 
-A recording started with the shortcut ends as one walkthrough. It holds the transcript with word timings, key frames, the elements you pointed at, your drawings, how the captured area changed, a short list of asks and the video clip. Scout saves it under `~/Library/Application Support/Scout/walkthroughs` and puts its path on the clipboard, so you can paste it into Apiary with `⌘V`.
+A recording started with the shortcut ends as one walkthrough. It holds the transcript with word timings, key frames, the elements you pointed at, your drawings, how the captured area changed, a short list of asks and the video clip. Scout saves it under `~/Library/Application Support/Scout/walkthroughs`. It never touches the clipboard unless you pick *Clipboard only* or *Copy*.
 
 Scout splits what you said into asks by itself: requests, problems and pauses start a new one. Press `⌃⌥B` to start a new ask yourself. The bar shows "New ask", and what you say next begins the new ask.
 
-When you finish, a sheet opens near the pointer with chats and agent sessions you can send to. Search it by name; `Tab` jumps between the groups (focused chat, Champions, Project orchestrators, sessions, clipboard). Press `Enter` to paste into the chosen chat, `⌘↩` to send, or `Esc` to leave the walkthrough on the clipboard only. The menu bar panel keeps the last walkthrough with *Send…*, *Copy* and *Show in Finder*.
+When you finish, a sheet opens near the pointer with chats and agent sessions you can send to. Search it by name; `Tab` jumps between the groups (focused chat, Champions, Project orchestrators, sessions, clipboard). Press `Enter` to paste into the chosen chat, `⌘↩` to send, or `Esc` to send nothing. The menu bar panel keeps the last walkthrough with *Send…*, *Copy* and *Show in Finder*.
 
 ## Tasks
 

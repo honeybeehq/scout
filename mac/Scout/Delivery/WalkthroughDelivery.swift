@@ -26,7 +26,6 @@ struct DeliveryOutcome: Sendable {
     enum Route: String, Sendable {
         case apiary
         case hive
-        case clipboard
         case dryRun
     }
 
@@ -44,7 +43,6 @@ struct DeliveryOutcome: Sendable {
         switch route {
         case .apiary: mode == .paste ? "Pasted into \(title)" : "Sent to \(title)"
         case .hive: deduped ? "Already sent to \(title)" : "Sent to \(title)"
-        case .clipboard: "On the clipboard. Apiary isn't showing a chat"
         case .dryRun: "Dry run: not sent to \(title)"
         }
     }
@@ -55,6 +53,15 @@ struct WalkthroughDelivery {
         var code: String
         var message: String
         var errorDescription: String? { message }
+
+        static func unpasted(_ code: String) -> Failure {
+            let message = switch code {
+            case "absent": "Apiary isn't running"
+            case "noRenderer": "No Apiary window is open"
+            default: "Apiary didn't answer in time"
+            }
+            return Failure(code: code, message: message)
+        }
     }
 
     let apiary: ApiaryBridge
@@ -81,7 +88,7 @@ struct WalkthroughDelivery {
         }
         var reason = "apiary absent"
         if !viaApiary, mode == .paste {
-            return outcome(.clipboard, title: target.title, reason: reason)
+            throw Failure.unpasted("absent")
         }
         if viaApiary {
             var fields: [String: JSONValue] = [
@@ -113,7 +120,7 @@ struct WalkthroughDelivery {
                 }
             }
             if mode == .paste {
-                return outcome(.clipboard, title: target.title, reason: reason)
+                throw Failure.unpasted(reason)
             }
         }
         guard let session = target.sessionID else {

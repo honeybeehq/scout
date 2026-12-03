@@ -161,7 +161,7 @@ enum SimulationMode {
     }
 
     static var isRunning: Bool {
-        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || BasketDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
+        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || ClipboardDrill.fixture != nil || BasketDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
     }
 
     static var panelSharing: NSWindow.SharingType {
@@ -780,10 +780,6 @@ enum SimulationMode {
         asksDryRun || !(ScoutDataRoot.current.isRelease || asksLiveDelivery)
     }
 
-    static var writesPasteboard: Bool {
-        ScoutDataRoot.current.isRelease || asksLiveDelivery
-    }
-
     static var deliveryReason: String {
         if asksDryRun { return "--dry-run-delivery" }
         if ScoutDataRoot.current.isRelease { return "release" }
@@ -958,7 +954,7 @@ enum SimulationMode {
         let cards = session.cards + model.dispatcher.cards.filter { card in card.sessionID == session.id && !session.cards.contains { $0 === card } }
         let delivered = cards.filter { card in
             switch card.state {
-            case .sent, .sending, .copiedInstead: true
+            case .sent, .sending: true
             default: false
             }
         }

@@ -6,7 +6,7 @@ Scout delivers recordings and tasks to coding agents. You can use the clipboard 
 
 Without hive, each task is copied as text: the transcript, the elements you pointed at, and the paths of its clip and screenshots. Its folder is kept on disk. *Copy all* in the review window puts every waiting task on the clipboard at once, separated by `---`.
 
-A walkthrough leaves its bundle path on the clipboard, so you can paste it into a compatible app such as Apiary. The recording stays on disk.
+Scout only writes to the clipboard when you ask it to: *Clipboard only* in the destination sheet, *Copy* in the menu bar panel, or *Copy task*. A walkthrough on the clipboard carries its bundle path, so you can paste it into a compatible app such as Apiary. Sending to a chat or a session, and every basket batch, leaves the clipboard as it was. The recording stays on disk.
 
 ## hive
 
@@ -24,7 +24,7 @@ Settings → Agents also has:
 
 Scout finds the repo behind an app from the [web SDK](../sdk-protocol.md), a nectar preview, or the process listening on a `localhost` port. It shows the project it found on the task, so a wrong guess is visible before sending. Native apps aren't matched to a repo yet; with *Match project* their tasks wait for you to pick a destination.
 
-If a send fails, for example because hive stopped or the session is gone, Scout copies the task to the clipboard and marks it *Copied instead* with the reason. The task stays unsent, so you can send it again later. Sending the same task twice never delivers it twice.
+If a send fails, for example because hive stopped or the session is gone, Scout marks the task *Couldn't send* with the reason and leaves the clipboard alone. The task stays unsent, so you can send it again later. Sending the same task twice never delivers it twice.
 
 ## Apiary
 
@@ -36,7 +36,7 @@ Choosing a chat, with one click or `Enter`, doesn't deliver straight away. The b
 
 With *Suggest a target with TypeSafe* on (Settings → Agents, off by default), Scout asks TypeSafe which chat the recording belongs in as soon as you stop. A confident answer gets a *Suggested* badge and a "via TypeSafe" tag. If it arrives within about 300 ms of the sheet opening, and you haven't typed or moved yet, it is also selected, so `Enter` starts the same countdown. A later answer only highlights its row: your selection and the order of the rows stay as they are. When TypeSafe isn't sure, fails or is offline, the sheet is the normal list. The suggestion never sends anything by itself. The first time a recording finishes, the sheet offers *Suggest a target with TypeSafe?* with *Enable* and *Not now*. See [Privacy](privacy.md) for what is sent.
 
-Apiary's *Record feedback* on a proof starts a Scout recording tied to that proof. When you finish, the walkthrough goes into that proof's review, and a line says "In the review: …". If Apiary refuses or isn't reachable, the walkthrough stays on the clipboard and the line says why.
+Apiary's *Record feedback* on a proof starts a Scout recording tied to that proof. When you finish, the walkthrough goes into that proof's review, and a line says "In the review: …". If Apiary refuses or isn't reachable, the line says why and the walkthrough waits in the menu bar panel under *Not delivered*, with *Send again*.
 
 ## Linear
 

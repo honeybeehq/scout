@@ -132,10 +132,7 @@ final class AppModel {
         }
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
-        picker.model.onCopy = { [weak self] intent in
-            guard let self, let finished = picker.model.walkthrough else { return }
-            WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: intent)
-        }
+        picker.model.onCopy = { [weak self] intent in self?.copyFromPicker(intent) }
         picker.model.onDismiss = { [weak self] in self?.dismissPicker() }
         picker.model.onRevealDebug = { [weak self] url in self?.revealDebugData(at: url) }
         connectSuggestions()
@@ -197,6 +194,8 @@ final class AppModel {
         }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
+        } else if let fixture = ClipboardDrill.fixture {
+            Task { await ClipboardDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = BasketDrill.fixture {
             Task { await BasketDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = SimulationMode.walkthroughFixture {
@@ -513,7 +512,6 @@ final class AppModel {
         if let delay = SimulationMode.walkthroughFinishDelay { try? await Task.sleep(for: delay) }
         do {
             let outcome = try await walkthrough.finish(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough))
-            if SimulationMode.writesPasteboard, !basketing.contains(walkthrough.bundle.id) { WalkthroughPasteboard.put(outcome.directory, walkthrough: outcome.walkthrough) }
             var timings = outcome.timings.mapValues { $0 + (ended - pressedAt).seconds }
             timings["sessionEnded"] = (ended - pressedAt).seconds
             let finished = FinishedWalkthrough(directory: outcome.directory, walkthrough: outcome.walkthrough, timings: timings, debugDirectory: session.debug?.directory)
@@ -944,6 +942,14 @@ final class AppModel {
         }
         let showing = picker.isOpen && picker.model.confirmation == nil && pickerWalkthroughID == id
         if let send = queuedSends.removeValue(forKey: id) {
+            if send.target.kind == TargetPickerModel.clipboardKind {
+                if WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: send.intent) {
+                    delivered(id)
+                } else {
+                    notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: finished.walkthrough.title ?? "Walkthrough", target: "the clipboard", reason: "The clipboard didn't take it", at: Date()))
+                }
+                return
+            }
             if showing { picker.model.ready(finished) }
             NSLog("[scout-safe-send] %@ finished, delivering its queued send%@", id, showing ? "" : " in the background")
             deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound, intent: send.intent, reason: send.reason)
@@ -980,13 +986,6 @@ final class AppModel {
                 let outcome = try await delivery.deliver(bundle: finished.directory, walkthrough: finished.walkthrough.id, envelope: envelope, to: target, mode: mode, viaApiary: viaApiary, dryRun: SimulationMode.isDryRun)
                 lastDelivery = outcome
                 let current = attached && opening == pickerOpenings
-                if !current, outcome.route == .clipboard {
-                    var missed = record
-                    missed.reason = "Apiary wasn't reachable, so it only went to the clipboard"
-                    missed.at = Date()
-                    notDelivered(missed)
-                    return
-                }
                 delivered(finished.walkthrough.id)
                 dropped(outcome, capture: finished.walkthrough.id)
                 guard current else {
@@ -1018,7 +1017,7 @@ final class AppModel {
                 }
                 if bound {
                     chosen = nil
-                    let line = "On the clipboard: \(Self.boundReason(error))."
+                    let line = "Not added: \(Self.boundReason(error)). It's in the menu to send again."
                     lastDeliveryLine = line
                     model.confirm(line, caution: true)
                     picker.close(after: .seconds(4))
@@ -1033,19 +1032,7 @@ final class AppModel {
     }
 
     private static func boundLine(_ outcome: DeliveryOutcome) -> String {
-        switch outcome.route {
-        case .apiary:
-            return "In the review: \(outcome.title)"
-        case .dryRun:
-            return outcome.confirmation
-        case .hive, .clipboard:
-            let reason = switch outcome.fallbackReason {
-            case "absent": "Apiary isn't running"
-            case "noRenderer": "no Apiary window is open"
-            default: "Apiary didn't answer in time"
-            }
-            return "On the clipboard: \(reason)."
-        }
+        outcome.route == .apiary ? "In the review: \(outcome.title)" : outcome.confirmation
     }
 
     private static func failureReason(_ error: Error) -> String {
@@ -1240,7 +1227,6 @@ final class AppModel {
             canvas.delivered(output.walkthrough.id)
             return
         }
-        if SimulationMode.writesPasteboard { WalkthroughPasteboard.put(output.directory, walkthrough: output.walkthrough) }
         let finished = FinishedWalkthrough(directory: output.directory, walkthrough: output.walkthrough, timings: [:])
         lastWalkthrough = finished
         openPicker(for: finished, expecting: output.walkthrough.id, pressedAt: .now)
@@ -1261,7 +1247,24 @@ final class AppModel {
             return
         }
         chosen = nil
-        picker.model.confirm("On the clipboard")
+        picker.model.confirm("Not sent. Send or copy it from the menu")
+        picker.compact()
+        picker.close(after: .milliseconds(1400))
+    }
+
+    private func copyFromPicker(_ intent: ScoutEnvelope.Intent) {
+        chosen = nil
+        if let finished = picker.model.walkthrough {
+            guard WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: intent) else {
+                picker.model.refuse("The walkthrough couldn't be put on the clipboard.")
+                return
+            }
+            delivered(finished.walkthrough.id)
+            picker.model.confirm("On the clipboard")
+        } else if let id = pickerWalkthroughID {
+            queuedSends[id] = QueuedSend(target: TargetPickerModel.clipboard, mode: .send, viaApiary: false, bound: false, intent: intent, reason: .user)
+            picker.model.confirm("Goes on the clipboard when the recording is ready")
+        }
         picker.compact()
         picker.close(after: .milliseconds(700))
     }

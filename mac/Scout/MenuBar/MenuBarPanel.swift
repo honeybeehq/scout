@@ -667,7 +667,7 @@ private struct RecentTaskRow: View {
 
     private var tone: Tone {
         switch task.state {
-        case .needsDestination, .copiedInstead: .caution
+        case .needsDestination: .caution
         case .countdown, .sending: .neutral
         case .sent: .positive
         case .failed: .negative
@@ -681,7 +681,6 @@ private struct RecentTaskRow: View {
         case .countdown, .sending: "Sending"
         case .sent: task.linear ?? "Sent"
         case .failed: "Failed"
-        case .copiedInstead: "Copied instead"
         case .withdrawn: "Withdrawn"
         case .held: "Held"
         case .preparing: "Preparing"

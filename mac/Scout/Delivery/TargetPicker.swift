@@ -304,13 +304,9 @@ final class TargetPickerModel {
 
     func choose(_ mode: DeliveryMode, intent asked: ScoutEnvelope.Intent = .polish) {
         guard !delivering, confirmation == nil, pending == nil, let target = selected else { return }
-        if target.kind == Self.clipboardKind, let onClipboard {
-            onClipboard(asked == .immediate || askedIntent == .immediate ? .immediate : .polish)
-            return
-        }
         if target.kind == Self.clipboardKind {
-            if asked == .immediate { onCopy?(.immediate) }
-            onDismiss?()
+            let intent: ScoutEnvelope.Intent = asked == .immediate || askedIntent == .immediate ? .immediate : .polish
+            if let onClipboard { onClipboard(intent) } else { onCopy?(intent) }
             return
         }
         let seconds = Self.undoSeconds

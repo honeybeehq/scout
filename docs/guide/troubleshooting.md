@@ -20,9 +20,9 @@ Pinning needs the Accessibility permission. Hold `⌥` while recording, wait for
 
 Another app may use the same shortcut. Change Scout's shortcut in the *Point* step of the setup guide.
 
-## A task says "Copied instead"
+## A task says "Couldn't send"
 
-Scout couldn't reach hive or the session, so it put the task on the clipboard. Hover the task to see the reason. Make sure hive is running, then send the task again. It won't be delivered twice.
+Scout couldn't reach hive or the session. Your clipboard is left alone. Hover the task to see the reason. Make sure hive is running, then send the task again. It won't be delivered twice.
 
 ## A task says "Needs a destination"
 
