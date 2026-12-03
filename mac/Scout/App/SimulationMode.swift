@@ -633,7 +633,7 @@ enum SimulationMode {
         if parts.contains("shift") { flags.insert(.shift) }
         if parts.contains("cmd") { flags.insert(.command) }
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
-            NSApp.postEvent(event, atStart: false)
+            model.immediateRecorder.handle(event)
         }
         await waitFor(2) { !model.immediateRecorder.recording }
         try? await Task.sleep(for: .milliseconds(150))

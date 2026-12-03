@@ -439,23 +439,32 @@ private struct SDKSettings: View {
 final class ShortcutRecorder {
     private(set) var recording = false
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var reserved: (KeyShortcut) -> Bool = { _ in false }
+    @ObservationIgnored private var apply: (KeyShortcut) -> Void = { _ in }
 
     func start(rejecting reserved: @escaping (KeyShortcut) -> Bool = { _ in false }, _ apply: @escaping (KeyShortcut) -> Void) {
         stop()
+        self.reserved = reserved
+        self.apply = apply
         recording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            if event.keyCode == 53 {
-                self?.stop()
-                return nil
-            }
-            guard let shortcut = KeyShortcut(event: event), !reserved(shortcut) else {
-                NSSound.beep()
-                return nil
-            }
-            apply(shortcut)
-            self?.stop()
+            self?.handle(event)
             return nil
         }
+    }
+
+    func handle(_ event: NSEvent) {
+        guard recording else { return }
+        if event.keyCode == 53 {
+            stop()
+            return
+        }
+        guard let shortcut = KeyShortcut(event: event), !reserved(shortcut) else {
+            NSSound.beep()
+            return
+        }
+        apply(shortcut)
+        stop()
     }
 
     func stop() {
