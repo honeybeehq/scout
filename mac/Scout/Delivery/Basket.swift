@@ -35,7 +35,10 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
     var assignment: Assignment?
     var batchId: String?
     var batchKey: String?
+    var batchIntent: ScoutEnvelope.Intent?
     var problem: String?
+
+    var isAttempted: Bool { batchId != nil }
 
     var title: String {
         let words = capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -137,27 +140,41 @@ final class Basket {
     }
 
     @discardableResult
-    func mark(_ ids: Set<String>, batch: String?, key: String?, problem: String? = nil) -> Bool {
-        for index in items.indices where ids.contains(items[index].id) {
-            items[index].batchId = batch
-            items[index].batchKey = key
-            items[index].problem = problem
+    func mark(_ submissions: [BasketSubmission]) -> Bool {
+        let before = items
+        for submission in submissions {
+            let ids = Set(submission.items.map(\.id))
+            for index in items.indices where ids.contains(items[index].id) {
+                items[index].batchId = submission.batch
+                items[index].batchKey = submission.target.key
+                items[index].batchIntent = submission.intent
+            }
         }
-        return save()
+        guard save() else {
+            items = before
+            return false
+        }
+        return true
     }
 
-    func submissions(for group: BasketGroup, fresh: String) -> [BasketSubmission] {
+    func failed(_ ids: Set<String>, problem: String) {
+        for index in items.indices where ids.contains(items[index].id) {
+            items[index].problem = problem
+        }
+        save()
+    }
+
+    func submissions(for group: BasketGroup, fresh: String, intent: ScoutEnvelope.Intent) -> [BasketSubmission] {
         let key = group.target.key
         var rest = group.items
         var result: [BasketSubmission] = []
         for batch in Set(group.items.compactMap { $0.batchKey == key ? $0.batchId : nil }).sorted() {
-            let marked = Set(items.filter { $0.batchId == batch && $0.batchKey == key }.map(\.id))
-            let here = rest.filter { marked.contains($0.id) }
-            guard Set(here.map(\.id)) == marked else { continue }
-            result.append(BasketSubmission(target: group.target, batch: batch, items: here, reason: group.reason))
-            rest.removeAll { marked.contains($0.id) }
+            let marked = items.filter { $0.batchId == batch && $0.batchKey == key }
+            let ids = Set(marked.map(\.id))
+            result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
+            rest.removeAll { ids.contains($0.id) }
         }
-        if !rest.isEmpty { result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason)) }
+        if !rest.isEmpty { result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason, intent: ScoutEnvelope.intent(for: rest.map(\.capture), requested: intent))) }
         return result
     }
 
@@ -200,6 +217,7 @@ nonisolated struct BasketSubmission: Hashable {
     var batch: String
     var items: [BasketItem]
     var reason: ScoutEnvelope.RouteReason
+    var intent: ScoutEnvelope.Intent
 }
 
 nonisolated struct BasketGroup: Identifiable, Hashable {
@@ -239,7 +257,9 @@ enum BasketRouter {
         var result: [String: BasketItem.Assignment] = [:]
         var open: [BasketItem] = []
         for item in items {
-            if let assignment = item.assignment, assignment.reason == .user, byKey[assignment.key] != nil {
+            if let key = item.batchKey {
+                if let target = byKey[key] { result[item.id] = .init(destination: destination(target), reason: item.assignment?.reason ?? .standard) }
+            } else if let assignment = item.assignment, assignment.reason == .user, byKey[assignment.key] != nil {
                 result[item.id] = assignment
             } else {
                 open.append(item)

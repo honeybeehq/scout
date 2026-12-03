@@ -108,14 +108,17 @@ final class BasketSendModel {
     }
 
     func reassign(_ delta: Int) {
-        guard editable, let item = selectedItem, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
+        guard editable, let item = selectedItem, !item.isAttempted, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
         let rows = destinations
         guard rows.count > 1, let index = rows.firstIndex(where: { $0.key == current.target.key }) else { return }
         move(item, to: rows[(index + delta + rows.count) % rows.count])
     }
 
     func move(_ item: BasketItem, to target: ApiaryTarget) {
-        guard editable else { return }
+        guard editable, !item.isAttempted else {
+            NSSound.beep()
+            return
+        }
         let frozen = destinations
         var moved = item
         moved.assignment = .init(destination: BasketRouter.destination(target), reason: .user)
@@ -137,6 +140,10 @@ final class BasketSendModel {
 
     func leaveOut() {
         guard editable, let item = selectedItem else { return }
+        guard !item.isAttempted else {
+            NSSound.beep()
+            return
+        }
         let ids = items.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
         groups = groups.map { group in
@@ -525,7 +532,14 @@ struct BasketPanelView: View {
                 }
             }
             Spacer(minLength: 4)
-            if selected, model.pending == nil {
+            if item.isAttempted {
+                Text("Retry")
+                    .font(Typography.label)
+                    .tracking(0.7)
+                    .textCase(.uppercase)
+                    .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.caution)
+                    .help(item.problem.map { "Not confirmed last time: \($0). It's resent exactly as before, so the destination can tell it's the same message." } ?? "Resent exactly as before")
+            } else if selected, model.pending == nil {
                 KeyHint(model.shape == .sheet ? "⇥" : "→", emphasized: true)
             }
         }
