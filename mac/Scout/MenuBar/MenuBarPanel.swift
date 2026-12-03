@@ -13,6 +13,7 @@ struct MenuBarPanelState {
         let title: String
         let summary: String
         let transcriptProblem: String?
+        var inBasket = false
     }
 
     struct UnsentSummary: Identifiable {
@@ -98,7 +99,7 @@ struct MenuBarPanel: View {
             breakShortcut: model.breakShortcut.symbols.joined(),
             recent: model.dispatcher.cards.suffix(5).reversed().map(MenuBarPanelState.RecentTask.init),
             lastSessionSaveFailed: model.review?.saveError != nil,
-            lastWalkthrough: model.lastWalkthrough.map(Self.summary),
+            lastWalkthrough: model.lastWalkthrough.map { Self.summary($0, waiting: model.basket.items.contains { item in item.id == $0.walkthrough.id }, sent: model.basketSent[$0.walkthrough.id]) },
             walkthroughProblem: model.walkthroughProblem,
             unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason) },
             drops: model.drops.tally,
@@ -140,14 +141,16 @@ struct MenuBarPanel: View {
         )
     }
 
-    private static func summary(_ finished: FinishedWalkthrough) -> MenuBarPanelState.WalkthroughSummary {
+    private static func summary(_ finished: FinishedWalkthrough, waiting: Bool, sent: String?) -> MenuBarPanelState.WalkthroughSummary {
         let value = finished.walkthrough
         let asks = value.asks.items.count
+        let state = waiting ? "waiting in the basket" : sent.map { "sent to \($0) with the basket" } ?? "copied, paste with ⌘V"
         return .init(
             title: value.title ?? "Walkthrough",
-            summary: "\(WalkthroughText.clock(value.duration)) · \(asks) \(asks == 1 ? "ask" : "asks") · copied, paste with ⌘V",
+            summary: "\(WalkthroughText.clock(value.duration)) · \(asks) \(asks == 1 ? "ask" : "asks") · \(state)",
             transcriptProblem: value.transcript.failure.map { "\(TranscriptProblem.title($0)): no transcript" }
-                ?? (value.transcript.isIncomplete ? "\(TranscriptProblem.gapsTitle(value.transcript.events ?? [])): words may be missing" : nil)
+                ?? (value.transcript.isIncomplete ? "\(TranscriptProblem.gapsTitle(value.transcript.events ?? [])): words may be missing" : nil),
+            inBasket: waiting
         )
     }
 }
@@ -274,10 +277,7 @@ struct MenuBarPanelContent: View {
                     .foregroundStyle(Palette.textSecondary)
                     .contentTransition(.numericText())
                 Spacer(minLength: 8)
-                Button(action: actions.sendBasket) {
-                    Text("Send batch (\(state.basketCount))")
-                        .monospacedDigit()
-                }
+                Button("Review & send…", action: actions.sendBasket)
                 .buttonStyle(SecondaryButtonStyle())
                 .fixedSize()
                 .disabled(state.isScouting)
@@ -620,7 +620,7 @@ private struct LastWalkthroughRow: View {
                     .foregroundStyle(Palette.textSecondary)
                 }
                 HStack(spacing: 4) {
-                    Button("Send…", action: actions.sendWalkthrough)
+                    Button(walkthrough.inBasket ? "Review basket…" : "Send…", action: actions.sendWalkthrough)
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(isScouting)
                     Button("Optimise…", action: actions.optimiseWalkthrough)

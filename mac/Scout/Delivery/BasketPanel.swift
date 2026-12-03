@@ -27,7 +27,9 @@ final class BasketSendModel {
     private(set) var leftOut: [BasketItem] = []
     private(set) var pending: PendingBatch?
     private(set) var problem: String?
+    private(set) var automaticSending = false
     var selection: String?
+    var expanded: String?
     @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private var holding: Task<Void, Never>?
     @ObservationIgnored var keystrokes = 0
@@ -36,6 +38,7 @@ final class BasketSendModel {
     var onAssign: ((BasketItem, ApiaryTarget) -> Void)?
     var onRelease: (([BasketGroup], ScoutEnvelope.Intent, Bool) -> Void)?
     var onClose: (() -> Void)?
+    var onReview: (() -> Void)?
 
     var items: [BasketItem] { groups.flatMap(\.items) }
 
@@ -66,6 +69,7 @@ final class BasketSendModel {
         holding = nil
         pending = nil
         problem = nil
+        automaticSending = false
         groups = []
         leftOut = []
         selection = nil
@@ -91,7 +95,7 @@ final class BasketSendModel {
 
     var others: [ApiaryTarget] {
         let used = Set(groups.map(\.target.key))
-        return Array(destinations.prefix(9).filter { !used.contains($0.key) }.prefix(4))
+        return destinations.prefix(9).filter { !used.contains($0.key) }
     }
 
     func moveSelection(_ delta: Int) {
@@ -205,6 +209,7 @@ final class BasketSendModel {
         holding?.cancel()
         holding = nil
         self.pending = nil
+        automaticSending = pending.automatic
         phase = .sending
         onRelease?(groups, pending.intent, pending.automatic)
     }
@@ -242,6 +247,7 @@ final class BasketPanelController {
     var isKey: Bool { panel?.isKeyWindow == true }
 
     private var size: CGSize {
+        if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
         switch model.phase {
         case .added, .done: CGSize(width: 460, height: 52)
         default: CGSize(width: 460, height: 580)
@@ -371,6 +377,7 @@ final class BasketPanelController {
             return
         }
         switch event.keyCode {
+        case 49: model.expanded = model.expanded == model.selection ? nil : model.selection
         case 125: model.moveSelection(1)
         case 126: model.moveSelection(-1)
         case 48: model.reassign(shift ? -1 : 1)
@@ -405,6 +412,10 @@ struct BasketPanelView: View {
             case .resolving(let count):
                 header(resolving: count)
                 Spacer()
+            case .ready where model.pending?.automatic == true:
+                if let pending = model.pending { notice(pending) }
+            case .sending where model.automaticSending:
+                line("Sending the basket…", tone: .neutral, symbol: "tray.and.arrow.up.fill")
             case .ready, .sending:
                 header(resolving: nil)
                 ScrollViewReader { proxy in
@@ -423,6 +434,10 @@ struct BasketPanelView: View {
                     .onChange(of: model.selection) { _, id in
                         guard let id else { return }
                         withAnimation(Motion.snappy) { proxy.scrollTo(id, anchor: nil) }
+                    }
+                    .onChange(of: model.groups) {
+                        guard let id = model.selection else { return }
+                        DispatchQueue.main.async { withAnimation(Motion.snappy) { proxy.scrollTo(id, anchor: .center) } }
                     }
                 }
                 Rectangle().fill(Palette.hairline).frame(height: 1)
@@ -487,12 +502,10 @@ struct BasketPanelView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.text)
                     .lineLimit(1)
-                Image(systemName: "arrow.left")
-                    .font(.system(size: 9, weight: .bold))
+                Text(group.items.count == 1 ? "1 capture" : "\(group.items.count) captures")
+                    .font(Typography.caption)
+                    .monospacedDigit()
                     .foregroundStyle(Palette.textTertiary)
-                Text("\(group.items.count)")
-                    .font(Typography.numeric)
-                    .foregroundStyle(Palette.textSecondary)
                 Spacer(minLength: 6)
                 reasonTag(group)
                 if let number = model.number(of: group.target) {
@@ -520,12 +533,6 @@ struct BasketPanelView: View {
                 .tracking(0.7)
                 .textCase(.uppercase)
                 .foregroundStyle(Palette.accentText)
-        case .user:
-            Text("You moved")
-                .font(Typography.label)
-                .tracking(0.7)
-                .textCase(.uppercase)
-                .foregroundStyle(Palette.textTertiary)
         default:
             EmptyView()
         }
@@ -540,10 +547,11 @@ struct BasketPanelView: View {
                 .foregroundStyle(muted)
                 .frame(width: 14, height: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.excerpt.isEmpty ? item.title : item.excerpt)
+                Text(model.expanded == item.id ? item.excerpt : item.lead)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(selected ? Palette.onInk : Palette.text)
-                    .lineLimit(2)
+                    .lineLimit(model.expanded == item.id ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: model.expanded == item.id)
                 if let place = item.place {
                     Text(place)
                         .font(Typography.caption)
@@ -552,6 +560,13 @@ struct BasketPanelView: View {
                 }
             }
             Spacer(minLength: 4)
+            if item.assignment?.reason == .user, !item.isAttempted {
+                Text("Moved")
+                    .font(Typography.label)
+                    .tracking(0.7)
+                    .textCase(.uppercase)
+                    .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.textTertiary)
+            }
             if item.isAttempted {
                 Text("Retry")
                     .font(Typography.label)
@@ -599,6 +614,12 @@ struct BasketPanelView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    hint("1–9", "Move to")
+                    hint("⌫", "Leave out")
+                    hint("space", "Full text")
+                    hint(model.immediateShortcut().label, "Immediate")
+                }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
                     hint("⌫", "Leave out")
@@ -691,6 +712,48 @@ struct BasketPanelView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sending \(model.summary) in \(Int(pending.seconds)) seconds. Undo with escape.")
+    }
+
+    private func notice(_ pending: PendingBatch) -> some View {
+        TimelineView(.animation) { context in
+            let left = max(0, pending.seconds - context.date.timeIntervalSince(pending.started))
+            HStack(spacing: 10) {
+                Image(systemName: "tray.and.arrow.up.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.textSecondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Sending the basket by itself in \(Int(left.rounded(.up))) s")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.text)
+                        .lineLimit(1)
+                    Text(model.groups.map { "\($0.target.title) (\($0.items.count))" }.joined(separator: ", "))
+                        .font(Typography.caption)
+                        .foregroundStyle(Palette.textTertiary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Button("Review…") { model.onReview?() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .fixedSize()
+                Button("Undo") { model.undo() }
+                    .buttonStyle(PrimaryButtonStyle(large: false))
+                    .fixedSize()
+                    .help("Undo (esc or ⌘Z)")
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                GeometryReader { proxy in
+                    Rectangle()
+                        .fill(Palette.accent)
+                        .frame(width: proxy.size.width * left / max(pending.seconds, 0.1), height: 2)
+                }
+                .frame(height: 2)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Sending the basket by itself to \(model.groups.count) destinations. Undo or review.")
     }
 
     private func hint(_ key: String, _ label: String) -> some View {

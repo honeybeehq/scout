@@ -46,6 +46,11 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
         return words.isEmpty ? (capture.kind == .written ? "Note" : "Recording") : words
     }
 
+    var lead: String {
+        if capture.kind == .walkthrough, let title = capture.title, !title.isEmpty, title != "Walkthrough" { return title }
+        return excerpt.isEmpty ? title : excerpt
+    }
+
     var excerpt: String {
         capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
     }
