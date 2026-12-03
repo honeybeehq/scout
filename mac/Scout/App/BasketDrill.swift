@@ -76,7 +76,9 @@ enum BasketDrill {
         }
         let drill = Drill(model: model, output: output)
         try? await Task.sleep(for: .seconds(1))
+        let collecting = UserDefaults.standard.object(forKey: Basket.collectingKey)
         model.basket.isOn = true
+        UserDefaults.standard.set(collecting, forKey: Basket.collectingKey)
         drill.menu("0-launch")
         switch scenario {
         case "fill":
