@@ -395,7 +395,7 @@ struct MenuBarPanelContent: View {
                 .foregroundStyle(Palette.textSecondary)
             }
             if state.recent.isEmpty {
-                if state.lastWalkthrough == nil, state.unsent.isEmpty {
+                if state.lastWalkthrough == nil, state.unsent.isEmpty, state.drops.dropped == 0 {
                     Text("Nothing yet. Start scouting and talk through what you see.")
                         .font(Typography.callout)
                         .foregroundStyle(Palette.textTertiary)
