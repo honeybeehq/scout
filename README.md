@@ -27,7 +27,7 @@ Next up: first-contact approval for SDK clients, Next/Svelte adapters, and nativ
 
 ## Build from source
 
-See [Building from source](docs/guide/building-from-source.md) for requirements, signing and `script/build_and_run.sh`, and [Contributor checks](docs/contributing.md) for isolated test data.
+See [Building from source](docs/guide/building-from-source.md) for requirements, signing and `script/build_and_run.sh`, and [Contributor checks](docs/contributing.md) for isolated test data and the pre-push evidence guard (`script/install-hooks.sh`).
 
 ## Developer checks
 

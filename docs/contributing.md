@@ -2,6 +2,23 @@
 
 Use your own development signing team as described in the [source build instructions](guide/building-from-source.md).
 
+## Keep evidence out of the repository
+
+This repository is public. Rig output, recordings, screenshots, logs and build output belong in proofs, never in commits. `.rig/`, `.proof*/` and `.evidence/` are ignored, and `script/check-no-evidence.sh` fails when a commit range adds or changes a file over 5 MB or any path under those folders. It checks `origin/main..HEAD` by default and takes any `git log` range:
+
+```bash
+script/check-no-evidence.sh
+script/check-no-evidence.sh origin/main..my-branch
+```
+
+Install the pre-push hook once per clone to run the check on every push:
+
+```bash
+script/install-hooks.sh
+```
+
+The `No evidence` workflow runs the same check on every push and pull request.
+
 ## Isolate recording data
 
 Build a test copy with a bundle ID separate from the release app. Pass `--data-root=<absolute path>` to the test executable, or set `SCOUT_DATA_ROOT` to that path. Use a fresh temporary directory for each run and keep simulation output in it too. Sessions, walkthroughs and the SDK bridge discovery file (`bridge.json`) follow this root. Apiary discovery is separate: use `--apiary-bridge=<file>` to point at an isolated mock discovery file when checking that integration. Do not point a test run at your everyday Scout data. See [data storage](architecture.md) for defaults and pruning behavior.
