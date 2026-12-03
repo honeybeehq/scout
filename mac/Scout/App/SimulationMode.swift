@@ -572,6 +572,12 @@ enum SimulationMode {
             try? await Task.sleep(for: .milliseconds(600))
             result["held"] = ["pending": picker.model.pending?.target.title ?? "", "intent": picker.model.pending?.intent.rawValue ?? "", "routeReason": picker.model.pending?.reason.rawValue ?? "", "mode": picker.model.pending?.mode.rawValue ?? "", "seconds": picker.model.pending?.seconds ?? 0, "pressedEpochMs": Int((picker.model.pending?.started.timeIntervalSince1970 ?? 0) * 1000)]
             pickerSnapshot(model, "2b-undo-window", into: output)
+            if ProcessInfo.processInfo.arguments.contains("--pick-upgrade") {
+                picker.post(.shortcut(model.preferences.immediateShortcut))
+                try? await Task.sleep(for: .milliseconds(400))
+                result["upgraded"] = ["intent": picker.model.pending?.intent.rawValue ?? "", "mode": picker.model.pending?.mode.rawValue ?? ""]
+                pickerSnapshot(model, "2c-upgraded", into: output)
+            }
         }
         await waitFor(10) { picker.model.confirmation != nil || picker.model.problem != nil }
         result["confirmation"] = picker.model.confirmation ?? ""
