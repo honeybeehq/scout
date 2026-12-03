@@ -17,6 +17,8 @@ final class CanvasChrome {
     @ObservationIgnored var onPin: () -> Void = {}
     var toastAction: String?
     var toastOnly = false
+    @ObservationIgnored var contentSize: CGSize = .zero
+    @ObservationIgnored var onResize: () -> Void = {}
     @ObservationIgnored var onRefocus: () -> Void = {}
     @ObservationIgnored var onClear: () -> Void = {}
     @ObservationIgnored var onToastExpired: () -> Void = {}
@@ -59,12 +61,6 @@ final class CanvasChrome {
     }
 }
 
-final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return hit === self ? nil : hit
-    }
-}
 
 struct CanvasToolbar: View {
     let model: CanvasModel
@@ -74,7 +70,6 @@ struct CanvasToolbar: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Spacer(minLength: 0)
             if chrome.showsHelp, !chrome.pinned {
                 CanvasShortcutCard(chrome: chrome, board: model.kind == .board)
                     .transition(.opacity.combined(with: .offset(y: 6)))
@@ -130,8 +125,13 @@ struct CanvasToolbar: View {
                 bar
             }
         }
+        .fixedSize()
+        .padding(EdgeInsets(top: 10, leading: 12, bottom: 4, trailing: 12))
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
+            chrome.contentSize = size
+            DispatchQueue.main.async { chrome.onResize() }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .padding(.bottom, 2)
         .opacity(model.live == nil ? 1 : 0.35)
         .animation(.easeOut(duration: 0.12), value: model.live == nil)
         .animation(Motion.snappy, value: chrome.showsHelp)

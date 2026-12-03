@@ -19,7 +19,11 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
 
     private func layoutToolbar() {
         guard let toolbarHost, let container = toolbarHost.superview else { return }
-        toolbarHost.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: min(container.bounds.height, chrome.showsHelp ? 470 : 120))
+        let scale = app?.preferences.uiSize.scale ?? 1
+        let measured = chrome.contentSize
+        let width = measured == .zero ? container.bounds.width : min(ceil(measured.width * scale), container.bounds.width)
+        let height = measured == .zero ? (chrome.showsHelp ? 470 : 120) : min(ceil(measured.height * scale), container.bounds.height)
+        toolbarHost.frame = CGRect(x: (container.bounds.width - width) / 2, y: 0, width: width, height: height)
     }
 
     var isOpen: Bool { window?.isVisible == true }
@@ -54,6 +58,7 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         chrome.onSend = { [weak self] in self?.send() }
         chrome.onClear = { [weak self] in self?.clear() }
         chrome.onClose = { [weak self] in self?.close() }
+        chrome.onResize = { [weak self] in self?.layoutToolbar() }
         chrome.onRefocus = { [weak self] in
             guard let self, let surface, model.editingID == nil else { return }
             window?.makeFirstResponder(surface)
@@ -241,11 +246,11 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         surface.onPan = { [weak self] delta in self?.pan(by: delta) }
         surface.onZoom = { [weak self] factor, point in self?.zoom(by: factor, around: point) }
         container.addSubview(surface)
-        let toolbar = PassthroughHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        let toolbar = NSHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
         toolbar.sizingOptions = []
         toolbar.frame = CGRect(x: 0, y: 0, width: container.bounds.width, height: 120)
         toolbarHost = toolbar
-        toolbar.autoresizingMask = [.width, .maxYMargin]
+        toolbar.autoresizingMask = [.minXMargin, .maxXMargin, .maxYMargin]
         container.addSubview(toolbar)
         window.contentView = container
         self.surface = surface

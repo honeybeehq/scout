@@ -45,6 +45,7 @@ final class CanvasController {
 
     @ObservationIgnored private var panels: [(screen: CGRect, panel: CanvasPanel, surface: CanvasSurface, display: CGDirectDisplayID)] = []
     @ObservationIgnored private var toolbar: NSPanel?
+    @ObservationIgnored private var toolbarScreen: CGRect?
     @ObservationIgnored private var previousApp: NSRunningApplication?
     @ObservationIgnored private weak var previousWindow: NSWindow?
     @ObservationIgnored private var enteredAt: TimeInterval = 0
@@ -79,6 +80,10 @@ final class CanvasController {
         chrome.onDraw = { [weak self] in self?.enter() }
         chrome.onClear = { [weak self] in self?.clearDrawing() }
         chrome.onToastExpired = { [weak self] in self?.toastExpired() }
+        chrome.onResize = { [weak self] in
+            guard let self, let toolbar = self.toolbar, toolbar.isVisible, let screen = self.toolbarScreen else { return }
+            self.showToolbar(on: screen)
+        }
         chrome.onPin = { [weak self] in self?.pin() }
         chrome.onRefocus = { [weak self] in self?.refocus() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -623,7 +628,7 @@ final class CanvasController {
         panel.animationBehavior = .none
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = PassthroughHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
+        let host = NSHostingView(rootView: AnyView(CanvasToolbar(model: model, chrome: chrome).scaledToUISize().environment(app)))
         host.sizingOptions = []
         host.autoresizingMask = [.width, .height]
         panel.contentView = host
@@ -634,8 +639,12 @@ final class CanvasController {
         guard let toolbar else { return }
         let scale = app?.preferences.uiSize.scale ?? 1
         let visible = NSScreen.screens.first { $0.frame == screen }?.visibleFrame ?? screen
+        toolbarScreen = screen
         chrome.compact = 900 * scale + 40 > visible.width
-        let size = CGSize(width: min(900 * scale + 40, visible.width), height: (chrome.showsHelp ? 360 : 92) * scale)
+        let measured = chrome.contentSize
+        let size = measured == .zero
+            ? CGSize(width: min(900 * scale + 40, visible.width), height: (chrome.showsHelp ? 360 : 92) * scale)
+            : CGSize(width: min(ceil(measured.width * scale), visible.width), height: ceil(measured.height * scale))
         toolbar.setFrame(CGRect(x: visible.midX - size.width / 2, y: visible.minY + 12, width: size.width, height: size.height), display: false)
         toolbar.orderFrontRegardless()
     }

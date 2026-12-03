@@ -864,13 +864,17 @@ enum CanvasDrill {
         check("pinned bar offers Edit and Clear", canvas.mode == .pinned && canvas.chrome.pinned)
         await shot("\(scheme)-clear-01-pinned")
         let archivedBefore = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
-        canvas.chrome.onClear()
+        let clicked = await clickOwnButton("Clear the drawing", wide: true)
+        if !clicked { canvas.chrome.onClear() }
         await pause(300)
+        if AXIsProcessTrusted() { check("a click on the pinned bar's Clear reaches the button", clicked && canvas.model.isEmpty) }
         let archived = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
         check("one click on Clear removes a pinned drawing", canvas.model.isEmpty && canvas.mode == .off && canvas.chrome.toastAction == "Undo" && archived == archivedBefore + 1, ["mode": "\(canvas.mode)", "toast": canvas.chrome.toast ?? "", "archived": archived - archivedBefore])
         await shot("\(scheme)-clear-02-undo-toast")
-        canvas.chrome.runToastAction()
+        let undid = await clickOwnButton("Undo", wide: false)
+        if !undid { canvas.chrome.runToastAction() }
         await pause(300)
+        if AXIsProcessTrusted() { check("a click on the toast's Undo reaches the button", undid) }
         check("Undo brings the pinned drawing back", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned)
         check("Undo from the toast keeps Redo", canvas.model.canRedo)
         await pressHotkey(model, .screen)
@@ -935,7 +939,7 @@ enum CanvasDrill {
         await pause(200)
         canvas.chrome.dismissToast()
         await pause(250)
-        let lingering = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.height > 60 }
+        let lingering = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.width > 60 }
         check("dismissing the cleared toast closes its panel and gives back the keyboard", lingering.isEmpty && lingering.allSatisfy { !$0.acceptsKey }, ["visible": lingering.count])
         await pressHotkey(model, .screen)
         await input.key(kVK_ANSI_R, "r")
@@ -944,7 +948,7 @@ enum CanvasDrill {
         let pinnedItems = canvas.model.items.map(\.id)
         canvas.chrome.onClear()
         await pause(200)
-        if let toolbar = NSApp.windows.first(where: { $0 is CanvasPanel && $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.height > 60 }),
+        if let toolbar = NSApp.windows.first(where: { $0 is CanvasPanel && $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.width > 60 }),
            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: toolbar.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: UInt16(kVK_ANSI_Z)) {
             check("after a pinned Clear the Undo toast holds the keyboard", (toolbar as? CanvasPanel)?.acceptsKey == true)
             _ = toolbar.performKeyEquivalent(with: event)
@@ -1259,6 +1263,20 @@ enum CanvasDrill {
             }
             return frames
         }.value
+    }
+
+    private static func clickOwnButton(_ label: String, wide: Bool) async -> Bool {
+        guard let frame = await ownButtons(label).first(where: { wide ? $0.width >= 40 : true }) else { return false }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let screenPoint = NSPoint(x: frame.midX, y: primaryHeight - frame.midY)
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.contains(screenPoint) && $0.level.rawValue >= CanvasController.toolbarLevel.rawValue }) else { return false }
+        let location = window.convertPoint(fromScreen: screenPoint)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else { return false }
+            window.sendEvent(event)
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+        return true
     }
 
     private static func ownButtonLabels() async -> [String] {
