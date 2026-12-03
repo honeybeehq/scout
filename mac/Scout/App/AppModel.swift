@@ -653,7 +653,6 @@ final class AppModel {
     private func connectBasket() {
         dispatcher.collects = { [weak self] in self?.basket.isOn == true }
         let model = basketPanel.model
-        model.shape = BasketSendModel.Shape(rawValue: Self.argument("basket-shape") ?? "") ?? .panel
         model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         model.onAssign = { [weak self] item, target in
             self?.basket.assign(item.id, to: BasketRouter.destination(target), reason: .user)
