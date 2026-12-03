@@ -135,7 +135,16 @@ final class TargetPickerModel {
         return .sessions
     }
 
-    private static func score(_ target: ApiaryTarget, text: String, words: [Substring]) -> Int? {
+    static func search(_ targets: [ApiaryTarget], query: String) -> [ApiaryTarget] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return targets }
+        return targets.enumerated()
+            .compactMap { index, target in score(target, text: target.searchText, words: words).map { ($0, index, target) } }
+            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
+            .map(\.2)
+    }
+
+    static func score(_ target: ApiaryTarget, text: String, words: [Substring]) -> Int? {
         let title = target.title.lowercased()
         var total = 0
         for word in words {

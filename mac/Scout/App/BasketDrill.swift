@@ -15,6 +15,12 @@ enum BasketDrill {
 
     private static var scenario: String { argument("basket-scenario") ?? "dogfood" }
     private static var voiceExpect: String? { argument("basket-voice-expect") }
+    private static var overrides: [String: String] {
+        Dictionary((argument("basket-expect") ?? "").split(separator: ",").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: ":", maxSplits: 1).map(String.init)
+            return parts.count == 2 ? (parts[0], parts[1].lowercased()) : nil
+        }, uniquingKeysWith: { _, last in last })
+    }
     private static var deliveryLog: URL? { argument("basket-log").map { URL(fileURLWithPath: $0) } }
     private static var paceMs: Int { Int(argument("basket-pace-ms") ?? "") ?? 120 }
 
@@ -175,6 +181,7 @@ enum BasketDrill {
         }
 
         func expected(_ item: BasketItem) -> String? {
+            if let override = BasketDrill.overrides[item.id] { return override }
             if let note = BasketDrill.notes.first(where: { $0.id == item.id }) { return note.expect }
             return BasketDrill.voiceExpect
         }
@@ -217,6 +224,15 @@ enum BasketDrill {
                 let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
                 if let number = send.destinations.firstIndex(where: { $0.title.lowercased().contains(want) }).map({ $0 + 1 }), number <= 9 {
                     await post(PickerKey(code: codes[number - 1], characters: "\(number)"))
+                } else {
+                    for character in want.prefix(8) {
+                        await post(PickerKey(code: character == " " ? 49 : 0, characters: String(character)))
+                    }
+                    result["chooserMatches"] = send.found.prefix(8).map(\.title)
+                    result["chooserDestinations"] = send.destinations.count
+                    try? await Task.sleep(for: .milliseconds(250))
+                    shot("2b-chooser", both: true)
+                    await post(.enter)
                 }
                 note("fixed \(id)", ["now": groupKey(of: id) ?? ""])
             }

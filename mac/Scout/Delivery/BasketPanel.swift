@@ -30,6 +30,9 @@ final class BasketSendModel {
     private(set) var automaticSending = false
     var selection: String?
     var expanded: String?
+    private(set) var finding = false
+    private(set) var findQuery = ""
+    private(set) var findSelection = 0
     @ObservationIgnored private var order: [String] = []
     @ObservationIgnored private var holding: Task<Void, Never>?
     @ObservationIgnored var keystrokes = 0
@@ -70,6 +73,8 @@ final class BasketSendModel {
         pending = nil
         problem = nil
         automaticSending = false
+        finding = false
+        findQuery = ""
         groups = []
         leftOut = []
         selection = nil
@@ -114,6 +119,64 @@ final class BasketSendModel {
         let target = destinations[number - 1]
         guard !(groups.first { $0.items.contains { $0.id == item.id } }?.target.key == target.key) else { return }
         move(item, to: target)
+    }
+
+    var found: [ApiaryTarget] {
+        TargetPickerModel.search(destinations, query: findQuery)
+    }
+
+    var foundTarget: ApiaryTarget? {
+        let rows = found
+        return rows.indices.contains(findSelection) ? rows[findSelection] : nil
+    }
+
+    func startFind(_ text: String = "") {
+        guard editable, let item = selectedItem else { return }
+        guard !item.isAttempted else {
+            NSSound.beep()
+            return
+        }
+        finding = true
+        findQuery = text
+        findSelection = 0
+    }
+
+    func typeFind(_ text: String) {
+        guard finding else { return }
+        findQuery += text
+        findSelection = 0
+    }
+
+    func eraseFind() {
+        guard finding else { return }
+        if findQuery.isEmpty {
+            finding = false
+        } else {
+            findQuery.removeLast()
+            findSelection = 0
+        }
+    }
+
+    func moveFind(_ delta: Int) {
+        let count = min(found.count, 8)
+        guard finding, count > 0 else { return }
+        findSelection = (findSelection + delta + count) % count
+    }
+
+    func chooseFound() {
+        guard finding, let item = selectedItem, let target = foundTarget else {
+            NSSound.beep()
+            return
+        }
+        finding = false
+        findQuery = ""
+        guard !(groups.first { $0.items.contains { $0.id == item.id } }?.target.key == target.key) else { return }
+        move(item, to: target)
+    }
+
+    func cancelFind() {
+        finding = false
+        findQuery = ""
     }
 
     func number(of target: ApiaryTarget) -> Int? {
@@ -368,8 +431,29 @@ final class BasketPanelController {
             }
             return
         }
+        let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        if model.finding {
+            switch event.keyCode {
+            case 53: model.cancelFind()
+            case 36, 76: model.chooseFound()
+            case 125: model.moveFind(1)
+            case 126: model.moveFind(-1)
+            case 51, 117: model.eraseFind()
+            default:
+                if plain, let text = event.characters, !text.isEmpty, text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                    model.typeFind(text)
+                } else {
+                    model.keystrokes -= 1
+                }
+            }
+            return
+        }
         if model.phase == .ready, model.immediateShortcut().matches(event) {
             model.send(intent: .immediate)
+            return
+        }
+        if plain, let text = event.charactersIgnoringModifiers, text == "/" || (text.count == 1 && text.unicodeScalars.allSatisfy { CharacterSet.letters.contains($0) }) {
+            model.startFind(text == "/" ? "" : (event.characters ?? text))
             return
         }
         if event.modifierFlags.intersection([.command, .control, .option]).isEmpty, let digit = event.charactersIgnoringModifiers.flatMap(Int.init), (1...9).contains(digit) {
@@ -418,6 +502,9 @@ struct BasketPanelView: View {
                 line("Sending the basket…", tone: .neutral, symbol: "tray.and.arrow.up.fill")
             case .ready, .sending:
                 header(resolving: nil)
+                if model.finding {
+                    chooser
+                } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -440,9 +527,12 @@ struct BasketPanelView: View {
                         DispatchQueue.main.async { withAnimation(Motion.snappy) { proxy.scrollTo(id, anchor: .center) } }
                     }
                 }
+                }
                 Rectangle().fill(Palette.hairline).frame(height: 1)
                 if let pending = model.pending {
                     undoBar(pending)
+                } else if model.finding {
+                    findFooter
                 } else {
                     footer
                 }
@@ -616,9 +706,14 @@ struct BasketPanelView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
+                    hint("A–Z", "Find")
                     hint("⌫", "Leave out")
-                    hint("space", "Full text")
                     hint(model.immediateShortcut().label, "Immediate")
+                }
+                HStack(spacing: 12) {
+                    hint("1–9", "Move to")
+                    hint("A–Z", "Find")
+                    hint("⌫", "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -712,6 +807,99 @@ struct BasketPanelView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sending \(model.summary) in \(Int(pending.seconds)) seconds. Undo with escape.")
+    }
+
+    private var chooser: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let item = model.selectedItem {
+                Text("Move “\(item.lead)” to")
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Palette.textTertiary)
+                HStack(spacing: 1) {
+                    Text(model.findQuery.isEmpty ? "Find a Champion, Project or session" : model.findQuery)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(model.findQuery.isEmpty ? Palette.textTertiary : Palette.text)
+                        .lineLimit(1)
+                    if !model.findQuery.isEmpty {
+                        Rectangle().fill(Palette.accent).frame(width: 2, height: 17)
+                    }
+                }
+                Spacer(minLength: 6)
+                Text(model.found.count == 1 ? "1 match" : "\(model.found.count) matches")
+                    .font(Typography.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.textTertiary)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 36)
+            .background(Palette.raised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                let rows = Array(model.found.prefix(8).enumerated())
+                ForEach(rows, id: \.element.key) { index, target in
+                    let selected = index == model.findSelection
+                    let current = model.groups.first { $0.items.contains { $0.id == model.selection } }?.target.key == target.key
+                    HStack(spacing: 10) {
+                        TargetIcon(target: target)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HighlightText(text: target.title, query: model.findQuery, color: selected ? Palette.onInk : Palette.text, dim: selected ? Palette.onInk.opacity(0.72) : Palette.textSecondary)
+                                .lineLimit(1)
+                            if let detail = target.workspaceLabel ?? target.subtitle {
+                                Text(detail)
+                                    .font(Typography.caption)
+                                    .foregroundStyle(selected ? Palette.onInk.opacity(0.72) : Palette.textTertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 6)
+                        if current {
+                            Text("Now")
+                                .font(Typography.label)
+                                .tracking(0.7)
+                                .textCase(.uppercase)
+                                .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.textTertiary)
+                        }
+                        if selected { KeyHint("↩", emphasized: true) }
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 38)
+                    .background(selected ? Palette.ink : .clear, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        model.moveFind(index - model.findSelection)
+                        model.chooseFound()
+                    }
+                }
+                if model.found.isEmpty {
+                    Text("No destination matches “\(model.findQuery)”")
+                        .font(Typography.callout)
+                        .foregroundStyle(Palette.textTertiary)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 6)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var findFooter: some View {
+        HStack(spacing: 12) {
+            hint("↑↓", "Choose")
+            hint("↩", "Move")
+            hint("esc", "Back")
+            Spacer(minLength: 6)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
     }
 
     private func notice(_ pending: PendingBatch) -> some View {
