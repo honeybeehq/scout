@@ -147,14 +147,10 @@ final class BasketSendModel {
         findSelection = 0
     }
 
-    func eraseFind() {
-        guard finding else { return }
-        if findQuery.isEmpty {
-            finding = false
-        } else {
-            findQuery.removeLast()
-            findSelection = 0
-        }
+    func eraseFind(all: Bool = false) {
+        guard finding, !findQuery.isEmpty else { return }
+        if all { findQuery = "" } else { findQuery.removeLast() }
+        findSelection = 0
     }
 
     func moveFind(_ delta: Int) {
@@ -433,14 +429,17 @@ final class BasketPanelController {
         }
         let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
         if model.finding {
+            let command = event.modifierFlags.contains(.command)
             switch event.keyCode {
             case 53: model.cancelFind()
             case 36, 76: model.chooseFound()
             case 125: model.moveFind(1)
             case 126: model.moveFind(-1)
-            case 51, 117: model.eraseFind()
+            case 51, 117: model.eraseFind(all: command)
+            case 9 where command:
+                if let text = NSPasteboard.general.string(forType: .string)?.replacingOccurrences(of: "\n", with: " ") { model.typeFind(text) }
             default:
-                if plain, let text = event.characters, !text.isEmpty, text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                if event.modifierFlags.intersection([.command, .control]).isEmpty, let text = event.characters, Self.isText(text) {
                     model.typeFind(text)
                 } else {
                     model.keystrokes -= 1
@@ -475,6 +474,12 @@ final class BasketPanelController {
         }
     }
 
+    private static func isText(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy { scalar in
+            !CharacterSet.controlCharacters.contains(scalar) && !(0xF700...0xF8FF).contains(scalar.value)
+        }
+    }
+
     private func stopListening() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
@@ -502,9 +507,7 @@ struct BasketPanelView: View {
                 line("Sending the basket…", tone: .neutral, symbol: "tray.and.arrow.up.fill")
             case .ready, .sending:
                 header(resolving: nil)
-                if model.finding {
-                    chooser
-                } else {
+                ZStack(alignment: .topLeading) {
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) {
@@ -526,6 +529,10 @@ struct BasketPanelView: View {
                         guard let id = model.selection else { return }
                         DispatchQueue.main.async { withAnimation(Motion.snappy) { proxy.scrollTo(id, anchor: .center) } }
                     }
+                }
+                if model.finding {
+                    chooser
+                        .background(Palette.hud)
                 }
                 }
                 Rectangle().fill(Palette.hairline).frame(height: 1)
@@ -707,8 +714,14 @@ struct BasketPanelView: View {
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
                     hint("A–Z", "Find")
+                    hint("space", "Full text")
                     hint("⌫", "Leave out")
-                    hint(model.immediateShortcut().label, "Immediate")
+                }
+                HStack(spacing: 12) {
+                    hint("1–9", "Move")
+                    hint("A–Z", "Find")
+                    hint("space", "Text")
+                    hint("⌫", "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -895,6 +908,7 @@ struct BasketPanelView: View {
         HStack(spacing: 12) {
             hint("↑↓", "Choose")
             hint("↩", "Move")
+            hint("⌫", "Erase")
             hint("esc", "Back")
             Spacer(minLength: 6)
         }
