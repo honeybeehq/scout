@@ -1016,6 +1016,9 @@ enum CanvasDrill {
             let need = CGSize(width: canvas.chrome.contentSize.width * size.scale, height: canvas.chrome.contentSize.height * size.scale)
             let fits = bar.map { abs($0.frame.width - ceil(need.width)) <= 1 && abs($0.frame.height - ceil(need.height)) <= 1 } ?? false
             check("the pinned bar refits when the size changes to \(size.rawValue)", fits && canvas.mode == .pinned, ["frame": bar.map { NSStringFromRect($0.frame) } ?? "nil", "need": NSStringFromSize(need)])
+            let side = CanvasClearChip.size * size.scale
+            let chips = NSApp.windows.filter { $0 is CanvasPanel && !($0.contentView is CanvasSurface) && !($0.contentView is CanvasToolbarHost) && $0.frame.width < 60 }
+            check("the hover × refits when the size changes to \(size.rawValue)", chips.contains { abs($0.frame.width - side) <= 0.5 }, ["chips": chips.map { NSStringFromRect($0.frame) }, "side": side])
         }
         canvas.chrome.onClear()
         await pause(200)
@@ -1041,6 +1044,17 @@ enum CanvasDrill {
             check("blank space beside the shortcut card draws on the whiteboard", false, ["host": host == nil ? "nil" : "found"])
         }
         board.chrome.showsHelp = false
+        board.chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") {}
+        await pause(600)
+        if let host, let container = host.superview, let toast = board.chrome.hitFrames["toast"] {
+            let scale = model.preferences.uiSize.scale
+            let beside = host.convert(CGPoint(x: (toast.minX - 12) * scale, y: toast.midY * scale), to: container)
+            let onToast = host.convert(CGPoint(x: toast.midX * scale, y: toast.midY * scale), to: container)
+            check("blank space beside a whiteboard toast draws on the whiteboard", container.hitTest(beside) is CanvasSurface && !(container.hitTest(onToast) is CanvasSurface), ["toast": NSStringFromRect(toast)])
+        } else {
+            check("blank space beside a whiteboard toast draws on the whiteboard", false)
+        }
+        board.chrome.dismissToast()
         board.close()
     }
 

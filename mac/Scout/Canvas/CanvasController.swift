@@ -83,6 +83,7 @@ final class CanvasController {
         chrome.onResize = { [weak self] in
             guard let self, let toolbar = self.toolbar, toolbar.isVisible, let screen = self.toolbarScreen else { return }
             self.showToolbar(on: screen)
+            if self.mode == .pinned { self.showChip() }
         }
         chrome.onPin = { [weak self] in self?.pin() }
         chrome.onRefocus = { [weak self] in self?.refocus() }

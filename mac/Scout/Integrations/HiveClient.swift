@@ -63,10 +63,13 @@ nonisolated struct HiveClient: Sendable {
     }
 
     static var defaultSocketPath: String {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains(where: { $0.hasPrefix("--canvas-drill=") }) {
+            return arguments.first { $0.hasPrefix("--drill-hive-socket=") }.map { String($0.dropFirst("--drill-hive-socket=".count)) } ?? "/dev/null/hived.sock"
+        }
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["HIVE_V2_SOCKET_PATH"] { return path }
         if let dataDirectory = environment["HIVE_V2_DATA_DIR"] { return dataDirectory + "/hived.sock" }
-        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--canvas-drill=") }) { return "/dev/null/hived.sock" }
         return NSHomeDirectory() + "/.hive/v2/hived.sock"
     }
 

@@ -17,9 +17,9 @@ nonisolated struct ApiaryDiscovery: Decodable, Sendable {
         if let argument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) }) {
             return String(argument.dropFirst(prefix.count))
         }
+        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--canvas-drill=") }) { return "/dev/null/scout-bridge.json" }
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["SCOUT_APIARY_BRIDGE"], !path.isEmpty { return path }
-        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--canvas-drill=") }) { return "/dev/null/scout-bridge.json" }
         let home = environment["APIARY_HOME_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.apiary"
         return home + "/scout-bridge.json"
     }

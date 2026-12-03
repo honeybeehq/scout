@@ -20,7 +20,7 @@ run() {
   local basket=--basket=off
   for arg in "$@"; do [[ "$arg" == --basket=* ]] && basket="$arg"; done
   HIVE_V2_SOCKET_PATH="$out/bridge/hived.sock" perl -e 'alarm shift; exec @ARGV' 240 "$app/Contents/MacOS/Scout" \
-    --data-root="$out/data" --apiary-bridge="$out/bridge/scout-bridge.json" \
+    --data-root="$out/data" --apiary-bridge="$out/bridge/scout-bridge.json" --drill-hive-socket="$out/bridge/hived.sock" \
     --canvas-drill="$out/drill" --canvas-delivery-run="$out/bridge" --live-delivery "$basket" "$@" >> "$out/scout.log" 2>&1 || true
 }
 run --canvas-drill-phase=full "$@"

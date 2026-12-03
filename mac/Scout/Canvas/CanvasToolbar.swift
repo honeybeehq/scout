@@ -117,8 +117,8 @@ struct CanvasToolbar: View {
                     .background(Palette.hud, in: .rect(cornerRadius: Radius.control, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
-                    .frame(maxWidth: 560)
                     .hitArea("toast", chrome)
+                    .frame(maxWidth: 560)
                     .transition(.opacity.combined(with: .offset(y: 4)))
             }
             if chrome.toastOnly {
