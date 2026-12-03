@@ -56,8 +56,23 @@ enum FinalizeJournal {
         try? FileManager.default.removeItem(at: file(id))
     }
 
+    static var keptMediaFile: URL { ScoutPaths.support.appendingPathComponent("kept-media.json") }
+
+    static func keepMedia(of session: URL) {
+        var kept = keptMedia()
+        guard !kept.contains(session.path) else { return }
+        kept.append(session.path)
+        try? FileManager.default.createDirectory(at: keptMediaFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(kept).write(to: keptMediaFile, options: .atomic)
+    }
+
+    static func keptMedia() -> [String] {
+        guard let data = try? Data(contentsOf: keptMediaFile) else { return [] }
+        return ((try? JSONDecoder().decode([String].self, from: data)) ?? []).filter { FileManager.default.fileExists(atPath: $0) }
+    }
+
     static func protectedSessions() -> [String] {
-        ids().compactMap { load($0)?.sessionDirectory?.path }
+        ids().compactMap { load($0)?.sessionDirectory?.path } + keptMedia()
     }
 }
 

@@ -1415,7 +1415,8 @@ final class AppModel {
                 if onDisk.allSatisfy(listed.contains), outcome.walkthrough.clip != nil || listed.isEmpty {
                     Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
                 } else {
-                    NSLog("[scout-finalize] kept %@: the clip wasn't rebuilt from all %d segments", media.path, onDisk.count)
+                    FinalizeJournal.keepMedia(of: session)
+                    NSLog("[scout-finalize] kept %@ for good: the clip wasn't rebuilt from all %d segments", media.path, onDisk.count)
                 }
             }
             if lastWalkthrough == nil || interactive { lastWalkthrough = finished }
