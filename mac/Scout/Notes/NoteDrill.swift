@@ -70,6 +70,8 @@ enum NoteDrill {
             report["burst"] = await drill.burst()
         case "basket":
             report["basket"] = await drill.basket()
+        case "probe":
+            report["probe"] = await drill.probe()
         case "crash":
             report["crash"] = await drill.crashAfterTyping(output: output, report: report)
         case "relaunch":
@@ -343,6 +345,36 @@ enum NoteDrill {
             var row: [String: Any] = ["bridgeHit": answer?.hit ?? false, "place": ["proof": place.proofID ?? "", "proofTitle": place.proofTitle ?? "", "project": place.projectID ?? "", "projectTitle": place.projectTitle ?? "", "workspace": place.workspace ?? "", "product": place.product ?? ""], "proofLine": notes.proofLine ?? ""]
             await key(36)
             row["send"] = await sendThroughPicker("proof")
+            return row
+        }
+
+        func probe() async -> [String: Any] {
+            final class Seen: @unchecked Sendable { var rows: [[String: Any]] = [] }
+            let seen = Seen()
+            let card = notes.card
+            let monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { event in
+                var row: [String: Any] = ["type": event.type == .keyDown ? "down" : event.type == .keyUp ? "up" : "flags", "code": Int(event.keyCode), "flags": Int(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue), "window": event.windowNumber, "cardKey": card.isKey]
+                if event.type != .flagsChanged {
+                    row["chars"] = event.characters ?? ""
+                    row["plain"] = event.charactersIgnoringModifiers ?? ""
+                }
+                seen.rows.append(row)
+                return event
+            }
+            defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+            guard await open() else { return ["error": "did not open"] }
+            if notes.aim.isActive { await key(49) }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            try? await Task.sleep(for: .milliseconds(300))
+            var steps: [[String: Any]] = []
+            for character in "Draft fbFB xyz" {
+                let before = seen.rows.count
+                await type(String(character))
+                try? await Task.sleep(for: .milliseconds(80))
+                steps.append(["char": String(character), "text": notes.text, "events": Array(seen.rows[before...]), "responder": notes.card.windowState["firstResponder"] ?? ""])
+            }
+            let row: [String: Any] = ["final": notes.text, "steps": steps, "cardWindow": notes.card.windowState]
+            notes.discardDraft()
             return row
         }
 
