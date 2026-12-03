@@ -16,6 +16,8 @@ mac/Scout.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/*
 !mac/Scout.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 .swiftpm/
 node_modules/
-.proof/
+.proof*/
+.rig/
+.evidence/
 site/dist/
 .audit/
