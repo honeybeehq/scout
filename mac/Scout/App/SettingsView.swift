@@ -196,6 +196,10 @@ private struct GeneralSettings: View {
                 }
                 ImmediateShortcutRow()
             }
+            SettingsSection(title: "Notes") {
+                NoteShortcutRow()
+            }
+            .id("notes")
             SplittingSection()
             SettingsSection(title: "App") {
                 SettingRow(title: "Open Scout at login", detail: nil, divider: false) {

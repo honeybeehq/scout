@@ -58,6 +58,8 @@ instance = "fixture-" + secrets.token_hex(4)
 log = open(os.path.join(run, "serve.log"), "a", buffering=1)
 deliveries = open(os.path.join(run, "deliveries.log"), "a", buffering=1)
 payloads = open(os.path.join(run, "payloads.jsonl"), "a", buffering=1)
+payload_dir = os.path.join(run, "payloads")
+os.makedirs(payload_dir, exist_ok=True)
 now = time.time() * 1000
 
 
@@ -92,7 +94,28 @@ hive_views = fixture.get("hive") or [
     for target in fixture.get("targets", [])
     if target.get("sessionId") and target.get("lastActiveAt")
 ]
-capabilities = ["focusedChat", "listTargets", "listTargets.look", "deliver"] + (["listTargets.context"] if context else []) + (["drops.handled"] if handled else [])
+capabilities = ["focusedChat", "listTargets", "listTargets.look", "deliver", "pointAt"] + (["listTargets.context"] if context else []) + (["drops.handled"] if handled else [])
+
+
+def payload(params, title):
+    bundle = params.get("bundlePath") or ""
+    files = []
+    for folder, _, names in os.walk(bundle):
+        for name in sorted(names):
+            path = os.path.join(folder, name)
+            files.append({"path": os.path.relpath(path, bundle), "bytes": os.path.getsize(path)})
+    entry = {}
+    text = ""
+    try:
+        entry = json.load(open(os.path.join(bundle, "walkthrough.json")))
+        text = open(os.path.join(bundle, "walkthrough.md")).read()
+    except OSError:
+        pass
+    count = len([name for name in os.listdir(payload_dir) if name.endswith(".json")]) + 1
+    out = os.path.join(payload_dir, f"{count:04d}.json")
+    shown = {key: value for key, value in params.items() if key != "envelope"}
+    json.dump({"receivedEpochMs": round(time.time() * 1000), "targetTitle": title, "params": shown, "envelope": params.get("envelope"), "files": files, "markdown": text, "walkthrough": entry}, open(out, "w"), indent=2)
+    return out
 
 
 def lines(conn):
@@ -126,6 +149,9 @@ def apiary(conn):
         elif verb == "listTargets":
             wants = request.get("params", {}).get("context", True) is not False
             result = {"targets": targets if wants else [row(target, False) for target in fixture.get("targets", [])]}
+        elif verb == "pointAt":
+            stack = fixture.get("pointAt")
+            result = {"hit": bool(stack), "stack": stack or [], "staleWindows": False}
         elif verb == "deliver":
             params = request.get("params", {})
             target = params.get("target", {})
@@ -137,7 +163,8 @@ def apiary(conn):
                 continue
             log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
             payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
-            deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+            saved = payload(params, title)
+            deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title} {saved}\n")
             result = {"target": {"title": title}} if title else {}
             if handled and isinstance(params.get("deliveryId"), str):
                 drop_id = str(uuid.uuid5(NAMESPACE, params["deliveryId"]))

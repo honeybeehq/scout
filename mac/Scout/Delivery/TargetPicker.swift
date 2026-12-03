@@ -633,7 +633,7 @@ struct TargetPickerView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text("Send walkthrough")
+                Text(isNote ? "Send note" : "Send walkthrough")
                     .font(Typography.headline)
                     .foregroundStyle(Palette.text)
                 if let meta {
@@ -681,8 +681,16 @@ struct TargetPickerView: View {
         }
     }
 
+    private var isNote: Bool {
+        model.walkthrough.map { NoteText.isNote($0.walkthrough) } ?? false
+    }
+
     private var meta: String? {
         guard let value = model.walkthrough?.walkthrough else { return nil }
+        if isNote {
+            let captures = value.frames.filter { !$0.id.hasSuffix("w") }.count
+            return captures == 0 ? nil : "\(captures) \(captures == 1 ? "capture" : "captures")"
+        }
         let pins = value.pointers.filter { $0.via == .pin }.count
         let asks = value.asks.items.count
         var parts = [WalkthroughText.clock(value.duration)]
@@ -970,11 +978,11 @@ struct TargetPickerView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("⇥", "Next group")
-                    hint("esc", "Clipboard only")
+                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
-                    hint("esc", "Clipboard only")
+                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
             }

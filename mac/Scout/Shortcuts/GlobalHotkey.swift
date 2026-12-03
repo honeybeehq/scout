@@ -94,11 +94,15 @@ final class GlobalHotkey {
 
     @discardableResult
     func register(_ shortcut: KeyShortcut) -> Bool {
+        registerStatus(shortcut) == noErr
+    }
+
+    func registerStatus(_ shortcut: KeyShortcut) -> OSStatus {
         unregister()
         let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
         let status = RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers, hotKeyID, GetApplicationEventTarget(), 0, &reference)
         if status != noErr { reference = nil }
-        return status == noErr
+        return status
     }
 
     func sendPressedEvent() -> OSStatus {
