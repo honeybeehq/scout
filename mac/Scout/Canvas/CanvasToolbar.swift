@@ -15,16 +15,41 @@ final class CanvasChrome {
     @ObservationIgnored var onClose: () -> Void = {}
     @ObservationIgnored var onDraw: () -> Void = {}
     @ObservationIgnored var onPin: () -> Void = {}
+    var toastAction: String?
+    var toastOnly = false
     @ObservationIgnored var onRefocus: () -> Void = {}
+    @ObservationIgnored var onClear: () -> Void = {}
+    @ObservationIgnored var onToastExpired: () -> Void = {}
+    @ObservationIgnored private var toastRun: (() -> Void)?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
-    func show(toast text: String, seconds: Double = 3.2) {
+    func show(toast text: String, seconds: Double = 3.2, action: String? = nil, run: (() -> Void)? = nil) {
         toastTask?.cancel()
-        withAnimation(Motion.snappy) { toast = text }
+        toastRun = run
+        withAnimation(Motion.snappy) {
+            toast = text
+            toastAction = action
+        }
         toastTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil }
+            self?.dismissToast()
+            self?.onToastExpired()
+        }
+    }
+
+    func runToastAction() {
+        let run = toastRun
+        dismissToast()
+        run?()
+    }
+
+    func dismissToast() {
+        toastTask?.cancel()
+        toastRun = nil
+        withAnimation(.easeOut(duration: 0.2)) {
+            toast = nil
+            toastAction = nil
         }
     }
 }
@@ -50,10 +75,24 @@ struct CanvasToolbar: View {
                     .transition(.opacity.combined(with: .offset(y: 6)))
             }
             if let toast = chrome.toast {
-                Text(toast)
-                    .font(Typography.callout.weight(.medium))
-                    .foregroundStyle(Palette.text)
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Text(toast)
+                        .font(Typography.callout.weight(.medium))
+                        .foregroundStyle(Palette.text)
+                        .multilineTextAlignment(.center)
+                    if let action = chrome.toastAction {
+                        Button(action: chrome.runToastAction) {
+                            Text(action)
+                                .font(Typography.headline)
+                                .foregroundStyle(Palette.text)
+                                .padding(.horizontal, 8)
+                                .frame(height: 22)
+                                .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .frame(minHeight: 28)
@@ -63,7 +102,9 @@ struct CanvasToolbar: View {
                     .frame(maxWidth: 560)
                     .transition(.opacity.combined(with: .offset(y: 4)))
             }
-            if chrome.pinned {
+            if chrome.toastOnly {
+                EmptyView()
+            } else if chrome.pinned {
                 pinnedBar
             } else {
                 bar
@@ -102,6 +143,10 @@ struct CanvasToolbar: View {
                 model.redo()
                 chrome.onRefocus()
             }
+            IconButton(symbol: "trash", help: "Clear the drawing  ⌘⌫", enabled: !model.isEmpty) {
+                chrome.onClear()
+                chrome.onRefocus()
+            }
             IconButton(symbol: "questionmark", help: "Shortcuts  ?", enabled: true, selected: chrome.showsHelp) {
                 model.onCommand?(.help)
                 chrome.onRefocus()
@@ -138,11 +183,24 @@ struct CanvasToolbar: View {
             Image(systemName: "pin.fill")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Palette.textSecondary)
-            Text("Drawing stays on screen")
+            Text("Drawing on screen")
                 .font(Typography.callout.weight(.medium))
                 .foregroundStyle(Palette.text)
-            LabeledKey(title: "Draw", key: chrome.drawShortcut, help: "Draw again", filled: true, action: chrome.onDraw)
-            IconButton(symbol: "xmark", help: "Put the drawing away. It comes back next time", enabled: true, action: chrome.onClose)
+            LabeledKey(title: "Edit", key: chrome.drawShortcut, help: "Draw on it again", filled: true, action: chrome.onDraw)
+            Button(action: chrome.onClear) {
+                HStack(spacing: 5) {
+                    Image(systemName: "trash").font(.system(size: 11, weight: .semibold))
+                    Text("Clear").font(Typography.headline)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 24)
+                .foregroundStyle(Palette.text)
+                .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Remove the drawing. Undo brings it back")
+            .accessibilityLabel("Clear the drawing")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)
@@ -172,7 +230,8 @@ private struct CanvasShortcutCard: View {
             ("⇧", "Straight lines, squares and circles"),
             ("⌘Z  ⇧⌘Z", "Undo and redo"),
             ("⌘C", "Copy the image"),
-            ("⌘⌫", "Clear everything"),
+            ("⌫", "Delete the selected mark, or the one under the pointer"),
+            ("⌘⌫", "Clear the drawing (⌘Z brings it back)"),
         ]
         if board {
             rows.append(("space-drag", "Move around; pinch or ⌘-scroll zooms"))
@@ -316,5 +375,28 @@ private struct IconButton: View {
         .onHover { hovering = $0 }
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+struct CanvasClearChip: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(hovering ? Palette.onInk : Palette.textSecondary)
+                .frame(width: 24, height: 24)
+                .background(hovering ? Palette.ink : Palette.hud, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.stroke))
+                .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: 30, height: 30)
+        .onHover { hovering = $0 }
+        .help("Clear the drawing. Undo brings it back")
+        .accessibilityLabel("Clear the drawing")
     }
 }

@@ -35,6 +35,8 @@ run --canvas-drill-phase=blank "$@"
 cp "$out/drill/canvas-drill.json" "$out/drill/blank.json" 2>/dev/null || true
 run --canvas-drill-phase=basket --basket=on "$@"
 cp "$out/drill/canvas-drill.json" "$out/drill/basket.json" 2>/dev/null || true
+run --canvas-drill-phase=clear "$@"
+cp "$out/drill/canvas-drill.json" "$out/drill/clear.json" 2>/dev/null || true
 run --canvas-drill-phase=note "$@"
 cp "$out/drill/canvas-drill.json" "$out/drill/note.json" 2>/dev/null || true
 run --canvas-drill-phase=multidisplay "$@"
@@ -50,7 +52,7 @@ fi
 python3 - "$out/drill" <<'PY'
 import json, os, sys
 d = sys.argv[1]
-for name in ["full", "relaunch", "session", "blank", "basket", "note", "multidisplay", "realclick", "realclick-relaunch"]:
+for name in ["full", "relaunch", "session", "blank", "basket", "clear", "note", "multidisplay", "realclick", "realclick-relaunch"]:
     path = os.path.join(d, name + ".json")
     if not os.path.exists(path):
         print(f"{name}: missing"); continue

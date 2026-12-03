@@ -14,6 +14,10 @@ nonisolated enum CanvasStore {
         folder.appendingPathComponent("Sent", isDirectory: true)
     }
 
+    static var clearedFolder: URL {
+        folder.appendingPathComponent("Cleared", isDirectory: true)
+    }
+
     private static let queue = DispatchQueue(label: "scout.canvas.store", qos: .utility)
 
     static func load(_ kind: CanvasKind) -> CanvasDocument? {
@@ -40,11 +44,11 @@ nonisolated enum CanvasStore {
         queue.sync {}
     }
 
-    static func archive(_ document: CanvasDocument) {
+    static func archive(_ document: CanvasDocument, into target: URL = sentFolder) {
         queue.async {
-            try? FileManager.default.createDirectory(at: sentFolder, withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
             guard let data = try? encoder.encode(document) else { return }
-            try? data.write(to: sentFolder.appendingPathComponent("\(document.id).json"), options: .atomic)
+            try? data.write(to: target.appendingPathComponent("\(document.id)-\(Int(document.updatedAt.timeIntervalSince1970)).json"), options: .atomic)
         }
     }
 

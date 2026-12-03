@@ -33,6 +33,7 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
             case .leave: self?.close()
             case .copy: self?.copy()
             case .passThrough: break
+            case .clear: self?.clear()
             case .help:
                 self?.chrome.showsHelp.toggle()
                 self?.layoutToolbar()
@@ -42,6 +43,7 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         chrome.drawShortcut = KeyShortcut.whiteboard.label
         chrome.pinnable = false
         chrome.onSend = { [weak self] in self?.send() }
+        chrome.onClear = { [weak self] in self?.clear() }
         chrome.onClose = { [weak self] in self?.close() }
         chrome.onRefocus = { [weak self] in
             guard let self, let surface, model.editingID == nil else { return }
@@ -79,6 +81,14 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
             chrome.show(toast: "Your sketch is back · ⌘⌫ clears it")
             model.markDraftSeen()
         }
+    }
+
+    func clear() {
+        model.finishText()
+        guard !model.isEmpty else { return }
+        CanvasStore.archive(model.document, into: CanvasStore.clearedFolder)
+        model.clearAll()
+        chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in self?.model.undo() }
     }
 
     func close() {

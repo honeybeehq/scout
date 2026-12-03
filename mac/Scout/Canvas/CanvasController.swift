@@ -74,6 +74,8 @@ final class CanvasController {
         chrome.onSend = { [weak self] in self?.send() }
         chrome.onClose = { [weak self] in self?.perform(.leave) }
         chrome.onDraw = { [weak self] in self?.enter() }
+        chrome.onClear = { [weak self] in self?.clearDrawing() }
+        chrome.onToastExpired = { [weak self] in self?.toastExpired() }
         chrome.onPin = { [weak self] in self?.pin() }
         chrome.onRefocus = { [weak self] in self?.refocus() }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -151,6 +153,10 @@ final class CanvasController {
             noteID = session == nil ? openNote() : nil
             chrome.sendTitle = session != nil ? "Keep" : noteID != nil ? "Add to note" : "Send"
         }
+        let reopened = mode == .off && !model.isEmpty && !sending
+        undoWindowOpen = false
+        chrome.toastOnly = false
+        hideChip()
         mode = .drawing
         let pointer = NSEvent.mouseLocation
         let active = panels.first { $0.screen.contains(pointer) } ?? panels.first
@@ -175,16 +181,62 @@ final class CanvasController {
             NSLog("[scout-canvas] hotkey to drawable %.1f ms (shown %.1f ms, key %@)", drawable, shown, (active?.panel.isKeyWindow ?? false) ? "yes" : "no")
             onMeasure?("hotkeyToDrawable", drawable)
         }
-        if model.restoredDraft {
-            chrome.show(toast: "Your drawing is back · ⌘⌫ clears it")
-            model.markDraftSeen()
+        if reopened {
+            chrome.show(toast: "Your last drawing is back.", seconds: 5, action: "Clear") { [weak self] in self?.clearDrawing() }
         }
+        model.markDraftSeen()
         if model.isEmpty || model.document.context == nil {
             Task.detached(priority: .userInitiated) {
                 let context = CanvasContext.capture()
                 await MainActor.run { [weak self] in self?.model.setContext(context) }
             }
         }
+    }
+
+    func clearDrawing() {
+        model.finishText()
+        model.cancelLive()
+        guard !model.isEmpty else { return }
+        let cleared = model.document
+        let wasPinned = mode == .pinned
+        model.clearAll()
+        CanvasStore.archive(cleared, into: CanvasStore.clearedFolder)
+        if wasPinned {
+            mode = .off
+            hideChip()
+            panels.forEach { $0.panel.orderOut(nil) }
+            undoWindowOpen = true
+            chrome.toastOnly = true
+        }
+        chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in self?.undoClear(repin: wasPinned) }
+    }
+
+    private func undoClear(repin: Bool) {
+        undoWindowOpen = false
+        chrome.toastOnly = false
+        model.undo()
+        guard repin, !model.isEmpty else { return }
+        mode = .pinned
+        showPinned()
+    }
+
+    private func toastExpired() {
+        guard undoWindowOpen else { return }
+        undoWindowOpen = false
+        chrome.toastOnly = false
+        if mode == .off { toolbar?.orderOut(nil) }
+    }
+
+    @ObservationIgnored private var undoWindowOpen = false
+
+    private func showPinned() {
+        for entry in panels {
+            entry.panel.ignoresMouseEvents = true
+            entry.panel.acceptsKey = false
+            entry.panel.orderFrontRegardless()
+        }
+        showToolbar(on: currentScreen)
+        showChip()
     }
 
     func pin() {
@@ -204,6 +256,7 @@ final class CanvasController {
         }
         restoreFocus()
         showToolbar(on: currentScreen)
+        showChip()
     }
 
     func leave() {
@@ -213,6 +266,7 @@ final class CanvasController {
         model.clearHover()
         chrome.showsHelp = false
         mode = .off
+        hideChip()
         panels.forEach { $0.panel.orderOut(nil) }
         toolbar?.orderOut(nil)
         restoreFocus()
@@ -250,6 +304,8 @@ final class CanvasController {
         case .passThrough: pin()
         case .copy: copy()
         case .send: send()
+        case .clear:
+            clearDrawing()
         case .help:
             chrome.showsHelp.toggle()
             if mode != .off { showToolbar(on: currentScreen) }
@@ -490,6 +546,66 @@ final class CanvasController {
 
     private static func displayID(of screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    @ObservationIgnored private var chip: NSPanel?
+    @ObservationIgnored private var chipTimer: Timer?
+
+    private func showChip() {
+        guard mode == .pinned else { return }
+        if chip == nil { chip = makeChip() }
+        chipTimer?.invalidate()
+        chipTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateChip() }
+        }
+        updateChip()
+    }
+
+    private func hideChip() {
+        chipTimer?.invalidate()
+        chipTimer = nil
+        chip?.orderOut(nil)
+    }
+
+    private func updateChip() {
+        guard mode == .pinned, let chip else {
+            hideChip()
+            return
+        }
+        let bounds = model.items.reduce(CGRect.null) { $0.union(model.bounds(of: $1)) }
+        guard !bounds.isNull else {
+            chip.orderOut(nil)
+            return
+        }
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let appkit = CGRect(x: bounds.minX, y: primaryHeight - bounds.maxY, width: bounds.width, height: bounds.height)
+        let size = chip.frame.size
+        let origin = CGPoint(x: appkit.maxX - size.width / 2, y: appkit.maxY - size.height / 2)
+        let near = appkit.insetBy(dx: -48, dy: -48).contains(NSEvent.mouseLocation) || chip.frame.contains(NSEvent.mouseLocation)
+        if near {
+            if chip.frame.origin != origin { chip.setFrameOrigin(origin) }
+            if !chip.isVisible { chip.orderFrontRegardless() }
+        } else if chip.isVisible {
+            chip.orderOut(nil)
+        }
+    }
+
+    private func makeChip() -> NSPanel {
+        let panel = CanvasPanel(contentRect: CGRect(x: 0, y: 0, width: 30, height: 30), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.acceptsKey = false
+        panel.level = Self.toolbarLevel
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.sharingType = SimulationMode.panelSharing
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let host = NSHostingView(rootView: AnyView(CanvasClearChip { [weak self] in self?.clearDrawing() }.environment(app)))
+        host.sizingOptions = []
+        host.frame = panel.contentLayoutRect
+        panel.contentView = host
+        return panel
     }
 
     @concurrent

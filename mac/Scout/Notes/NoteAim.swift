@@ -82,6 +82,7 @@ final class NoteAim {
     @ObservationIgnored private var dragBounds: CGRect = .infinite
     @ObservationIgnored private var hoverSignature: String?
     @ObservationIgnored var modeFrames: [Mode: CGRect] = [:]
+    @ObservationIgnored var cancelFrame: CGRect?
 
     var hovered: NoteElement? { chain.indices.contains(level) ? chain[level] : chain.last }
 
@@ -219,6 +220,10 @@ final class NoteAim {
     }
 
     func pickMode(at point: CGPoint) -> Bool {
+        if let cancelFrame, cancelFrame.insetBy(dx: -2, dy: -2).contains(point) {
+            cancel()
+            return true
+        }
         guard let hit = modeFrames.first(where: { $0.value.insetBy(dx: -2, dy: -2).contains(point) })?.key else { return false }
         mode = hit
         return true
@@ -491,9 +496,17 @@ private struct NoteModeStrip: View {
                 Text("mode").font(Typography.caption).foregroundStyle(Palette.textTertiary)
                 KeyHint("Space")
                 Text(aim.adding ? "back to note" : "just write").font(Typography.caption).foregroundStyle(Palette.textTertiary)
-                KeyHint("esc")
-                Text("cancel").font(Typography.caption).foregroundStyle(Palette.textTertiary)
             }
+            HStack(spacing: 5) {
+                Text("Cancel").font(Typography.headline).foregroundStyle(Palette.text)
+                KeyHint("esc")
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { aim.cancelFrame = $0.offsetBy(dx: screenOrigin.x, dy: screenOrigin.y) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel("Cancel")
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)

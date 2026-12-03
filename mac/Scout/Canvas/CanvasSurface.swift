@@ -226,7 +226,7 @@ final class CanvasSurface: NSView, NSTextFieldDelegate {
         case ("c", false): model.onCommand?(.copy)
         case ("a", false): model.selectAll()
         default:
-            if Int(event.keyCode) == kVK_Delete { model.clearAll() } else if Int(event.keyCode) == kVK_Return { model.onCommand?(.send) } else { return false }
+            if Int(event.keyCode) == kVK_Delete { model.onCommand?(.clear) } else if Int(event.keyCode) == kVK_Return { model.onCommand?(.send) } else { return false }
         }
         return true
     }
@@ -243,7 +243,8 @@ final class CanvasSurface: NSView, NSTextFieldDelegate {
             model.onCommand?(.send)
             return
         case kVK_Delete, kVK_ForwardDelete:
-            model.deleteSelection()
+            let pointer = window.map { toGlobal(convert($0.mouseLocationOutsideOfEventStream, from: nil)) }
+            model.deleteMark(near: pointer)
             return
         case kVK_Tab:
             if model.kind == .screen { model.onCommand?(.passThrough) }

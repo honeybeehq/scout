@@ -51,3 +51,4 @@ Whenever the operator flags a specific detail:
 - **2026-12-03 — Drop by default:** Most Scout captures are fire-and-forget drops (no chat reply expected); optimize the default path for speed, smart routing, and zero extra confirmation clicks.
 - **2026-12-03 — Privacy before publishing:** Treat screen recordings and public repos with strict redaction checks; never publish recordings containing personal handles, credentials, or unintended windows.
 - **2026-12-03 — Protect source media first:** Never rebuild or replace a walkthrough clip until its source media is durably protected on disk.
+- **2026-12-03 — One obvious way out:** Anything Scout leaves on screen (a pinned drawing, note aim, a toast with an action) has a visible one-click dismiss or clear, not just a shortcut. Clearing is undoable and keeps a copy until the user deletes it.

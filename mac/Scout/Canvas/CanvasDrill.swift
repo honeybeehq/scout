@@ -60,6 +60,8 @@ enum CanvasDrill {
             await basket(model: model)
         case "note":
             await note(model: model)
+        case "clear":
+            await clear(model: model)
         case "multidisplay":
             await multidisplay(model: model)
         case "release":
@@ -833,6 +835,65 @@ enum CanvasDrill {
         canvas.model.resolveTarget = fast
     }
 
+    private static func clear(model: AppModel) async {
+        let canvas = model.canvas
+        guard let pay = fixture?.frame(of: "Pay now") else { return }
+        canvas.model.reset()
+        let scheme = schemes.first ?? "dark"
+        await pressHotkey(model, .screen)
+        let input = Input(canvas: canvas)
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        await input.key(kVK_ANSI_P, "p")
+        await input.scribble(around: pay.offsetBy(dx: 0, dy: 90))
+        let drawn = canvas.model.items.map(\.id)
+        await pressHotkey(model, .screen)
+        check("pinned bar offers Edit and Clear", canvas.mode == .pinned && canvas.chrome.pinned)
+        await shot("\(scheme)-clear-01-pinned")
+        let archivedBefore = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
+        canvas.chrome.onClear()
+        await pause(300)
+        let archived = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
+        check("one click on Clear removes a pinned drawing", canvas.model.isEmpty && canvas.mode == .off && canvas.chrome.toastAction == "Undo" && archived == archivedBefore + 1, ["mode": "\(canvas.mode)", "toast": canvas.chrome.toast ?? "", "archived": archived - archivedBefore])
+        await shot("\(scheme)-clear-02-undo-toast")
+        canvas.chrome.runToastAction()
+        await pause(300)
+        check("Undo brings the pinned drawing back", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned)
+        await pressHotkey(model, .screen)
+        check("⌃⌥D on a pinned drawing opens it for editing", canvas.mode == .drawing)
+        canvas.chrome.onClear()
+        await pause(200)
+        check("toolbar Clear empties the canvas and stays drawable", canvas.model.isEmpty && canvas.mode == .drawing)
+        await input.command(kVK_ANSI_Z, "z")
+        check("⌘Z after Clear restores it", canvas.model.items.map(\.id) == drawn)
+        await input.key(kVK_Delete, "\u{7f}")
+        check("⌫ with nothing selected removes one mark", canvas.model.items.count == drawn.count - 1)
+        await input.command(kVK_ANSI_Z, "z")
+        await input.key(kVK_ANSI_V, "v")
+        if let box = canvas.model.items.first(where: { $0.tool == .box }) {
+            await input.click(CGPoint(x: box.rect.minX + 1, y: box.rect.midY))
+            await input.key(kVK_Delete, "\u{7f}")
+            check("⌫ removes the selected mark", !canvas.model.items.contains { $0.id == box.id } && canvas.model.items.count == drawn.count - 1)
+            await input.command(kVK_ANSI_Z, "z")
+        }
+        await input.command(kVK_Delete, "\u{7f}")
+        check("⌘⌫ clears everything", canvas.model.isEmpty)
+        await input.command(kVK_ANSI_Z, "z")
+        check("⌘Z after ⌘⌫ restores everything", canvas.model.items.map(\.id) == drawn)
+        await input.key(kVK_Escape, "\u{1b}")
+        await input.key(kVK_Escape, "\u{1b}")
+        await pause(300)
+        check("Esc puts the drawing away and keeps the draft", canvas.mode == .off && (CanvasStore.load(.screen)?.items.count ?? 0) == drawn.count)
+        await pressHotkey(model, .screen)
+        await pause(200)
+        check("reopening a put-away drawing offers Clear", canvas.chrome.toastAction == "Clear", ["toast": canvas.chrome.toast ?? ""])
+        await shot("\(scheme)-clear-03-back-toast")
+        canvas.chrome.runToastAction()
+        await pause(200)
+        check("that Clear empties it", canvas.model.isEmpty, ["left": canvas.model.items.count])
+        canvas.leave()
+    }
+
     private static func note(model: AppModel) async {
         let canvas = model.canvas
         guard let pay = fixture?.frame(of: "Pay now") else { return }
@@ -1048,6 +1109,7 @@ enum CanvasDrill {
         check("real send delivered via the mock bridge", bundle != nil, ["bundlePath": bundle ?? ""])
         if let bundle { inspect(bundle: URL(fileURLWithPath: bundle), name: "real", expectRefs: true) }
         await pause(1500)
+        await realClear(canvas: canvas, near: pay)
         await caret(app: app, canvas: canvas, near: pay)
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
         await pause(300)
@@ -1072,6 +1134,74 @@ enum CanvasDrill {
         var count = 0
         for i in stride(from: 0, to: width * height * 4, by: 16) where pixels[i] > 200 && pixels[i + 1] < 110 && pixels[i + 2] < 140 { count += 1 }
         return count
+    }
+
+    private static func ownButtons(_ label: String) async -> [CGRect] {
+        await Task.detached {
+            let app = AXElement.application(ProcessInfo.processInfo.processIdentifier)
+            let windows = (app.attribute(kAXWindowsAttribute, as: [AXUIElement].self) ?? []).map(AXElement.init)
+            var frames: [CGRect] = []
+            for window in windows {
+                var queue = [window]
+                var visited = 0
+                while !queue.isEmpty, visited < 600 {
+                    let element = queue.removeFirst()
+                    visited += 1
+                    if element.role == "AXButton", element.label == label, let frame = element.frame { frames.append(frame) }
+                    queue.append(contentsOf: element.children)
+                }
+            }
+            return frames
+        }.value
+    }
+
+    private static func realClear(canvas: CanvasController, near pay: CGRect) async {
+        let stroke = CGPoint(x: pay.maxX + 160, y: pay.maxY + 120)
+        HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
+        await pause(300)
+        HID.key(kVK_ANSI_P)
+        await HID.drag(from: stroke, to: CGPoint(x: stroke.x + 220, y: stroke.y + 30))
+        HID.key(kVK_ANSI_R)
+        await HID.drag(from: CGPoint(x: stroke.x, y: stroke.y + 70), to: CGPoint(x: stroke.x + 200, y: stroke.y + 150))
+        let drawn = canvas.model.items.map(\.id)
+        HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
+        await pause(400)
+        HID.move(to: CGPoint(x: stroke.x + 100, y: stroke.y + 40))
+        await pause(500)
+        await shot("real-05-pinned-hover")
+        let chip = await ownButtons("Clear the drawing").filter { $0.width < 40 }.first
+        if let chip { await HID.click(CGPoint(x: chip.midX, y: chip.midY)) }
+        await pause(300)
+        check("real click on the hover × clears a pinned drawing", chip != nil && canvas.model.isEmpty && canvas.mode == .off, ["chip": chip.map { "\($0)" } ?? "nil", "left": canvas.model.items.count])
+        await shot("real-06-cleared-undo")
+        let undo = await ownButtons("Undo").first
+        if let undo { await HID.click(CGPoint(x: undo.midX, y: undo.midY)) }
+        await pause(300)
+        check("real click on Undo brings it back pinned", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned)
+        let bar = await ownButtons("Clear the drawing").filter { $0.width >= 40 }.first
+        if let bar { await HID.click(CGPoint(x: bar.midX, y: bar.midY)) }
+        await pause(300)
+        check("real click on the pinned bar's Clear clears it", bar != nil && canvas.model.isEmpty, ["bar": bar.map { "\($0)" } ?? "nil"])
+        HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
+        await pause(300)
+        HID.key(kVK_ANSI_Z, flags: [.maskCommand])
+        await pause(200)
+        check("real ⌃⌥D then ⌘Z restores a cleared drawing", canvas.model.items.map(\.id) == drawn && canvas.mode == .drawing)
+        HID.move(to: CGPoint(x: stroke.x + 110, y: stroke.y + 15))
+        await pause(150)
+        HID.key(kVK_Delete)
+        await pause(200)
+        check("real ⌫ removes the mark under the pointer", canvas.model.items.count == drawn.count - 1 && canvas.model.items.contains { $0.tool == .box }, ["left": canvas.model.items.map(\.tool.rawValue)])
+        HID.key(kVK_ANSI_Z, flags: [.maskCommand])
+        HID.key(kVK_Delete, flags: [.maskCommand])
+        await pause(200)
+        check("real ⌘⌫ clears everything", canvas.model.isEmpty)
+        HID.key(kVK_ANSI_Z, flags: [.maskCommand])
+        await pause(200)
+        check("real ⌘Z restores it", canvas.model.items.map(\.id) == drawn)
+        HID.key(kVK_Delete, flags: [.maskCommand])
+        HID.key(kVK_Escape)
+        await pause(300)
     }
 
     private static func caret(app: NSRunningApplication, canvas: CanvasController, near pay: CGRect) async {

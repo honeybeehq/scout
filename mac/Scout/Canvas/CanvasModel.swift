@@ -10,6 +10,7 @@ final class CanvasModel {
         case copy
         case passThrough
         case help
+        case clear
     }
 
     let kind: CanvasKind
@@ -576,6 +577,16 @@ final class CanvasModel {
         guard !selection.isEmpty else { return }
         change { items in items.removeAll { selection.contains($0.id) } }
         selection = []
+        redraw()
+    }
+
+    func deleteMark(near point: CGPoint?) {
+        if !selection.isEmpty {
+            deleteSelection()
+            return
+        }
+        guard let target = point.flatMap(topItem(at:)) ?? document.items.last else { return }
+        change { items in items.removeAll { $0.id == target.id } }
         redraw()
     }
 
