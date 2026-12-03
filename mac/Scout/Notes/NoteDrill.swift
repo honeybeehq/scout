@@ -66,6 +66,8 @@ enum NoteDrill {
             report["proof"] = await drill.proof()
         case "draft":
             report["draft"] = await drill.draft()
+        case "burst":
+            report["burst"] = await drill.burst()
         case "crash":
             report["crash"] = await drill.crashAfterTyping(output: output, report: report)
         case "relaunch":
@@ -340,6 +342,23 @@ enum NoteDrill {
             await key(36)
             row["send"] = await sendThroughPicker("proof")
             return row
+        }
+
+        func burst() async -> [String: Any] {
+            let expected = "Draft text typed the moment the card opens, every key counts"
+            var rounds: [[String: Any]] = []
+            for round in 1...6 {
+                guard await open() else { break }
+                if notes.aim.isActive { await key(49) }
+                _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+                await type(expected)
+                try? await Task.sleep(for: .milliseconds(150))
+                rounds.append(["round": round, "match": notes.text == expected, "text": notes.text, "selection": notes.card.selection])
+                notes.discardDraft()
+                _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            return ["rounds": rounds, "allMatch": rounds.allSatisfy { $0["match"] as? Bool == true }, "keyMs": Int(NoteDrill.argument("note-key-ms") ?? "") ?? 45]
         }
 
         func draft() async -> [String: Any] {
