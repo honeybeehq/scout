@@ -66,6 +66,9 @@ nonisolated enum NoteBundle {
                     url: capture.place?.url
                 ))
             }
+            for (offset, target) in (capture.targets ?? []).enumerated() {
+                pointers.append(pointer(for: target, id: "\(pointerID)t\(offset + 1)", t: t(capture.capturedAt), frame: frameID, url: capture.place?.url))
+            }
             if let place = capture.place {
                 apps.append(Walkthrough.AppMoment(t: t(capture.capturedAt), bundleId: place.bundleID, name: place.app, windowTitle: place.windowTitle, url: place.url))
             }
@@ -106,6 +109,28 @@ nonisolated enum NoteBundle {
             asks: Walkthrough.Asks(status: .ready, engine: engine, items: [ask]),
             clip: nil,
             events: draft.immediate ? [Walkthrough.Event(t: end, kind: .key, detail: "fix now")] : nil
+        )
+    }
+
+    static func pointer(for target: Target, id: String, t: Int, frame: String, url: String?) -> Walkthrough.Pointer {
+        let rect = target.frame
+        let source: Walkthrough.PointerSource = switch target.provider {
+        case .accessibility: .ax
+        case .web, .native: .sdk
+        case .region: .none
+        }
+        let sdk = target.component != nil || target.selector != nil || target.source != nil ? Walkthrough.SDKElement(component: target.component, source: target.source?.description, selector: target.selector) : nil
+        return Walkthrough.Pointer(
+            id: id,
+            t: t,
+            via: .pin,
+            at: Walkthrough.Spot(x: rect.map { $0.x + $0.width / 2 } ?? 0, y: rect.map { $0.y + $0.height / 2 } ?? 0),
+            frame: frame,
+            source: source,
+            label: target.displayName,
+            ax: Walkthrough.AXElement(role: target.role, title: target.label, bounds: rect.map(Walkthrough.Box.init)),
+            sdk: sdk,
+            url: url
         )
     }
 
