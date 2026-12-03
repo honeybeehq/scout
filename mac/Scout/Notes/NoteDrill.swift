@@ -105,15 +105,34 @@ enum NoteDrill {
     }
 
     static func post(_ shortcut: KeyShortcut) {
-        var flags: CGEventFlags = []
-        if shortcut.modifierFlags.contains(.command) { flags.insert(.maskCommand) }
-        if shortcut.modifierFlags.contains(.control) { flags.insert(.maskControl) }
-        if shortcut.modifierFlags.contains(.option) { flags.insert(.maskAlternate) }
-        if shortcut.modifierFlags.contains(.shift) { flags.insert(.maskShift) }
+        let all: [(NSEvent.ModifierFlags, CGEventFlags, CGKeyCode)] = [(.control, .maskControl, 59), (.option, .maskAlternate, 58), (.shift, .maskShift, 56), (.command, .maskCommand, 55)]
+        let held = all.filter { shortcut.modifierFlags.contains($0.0) }
         let source = CGEventSource(stateID: .hidSystemState)
+        var flags: CGEventFlags = []
+        for modifier in held {
+            flags.insert(modifier.1)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: modifier.2, keyDown: true)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: down)
             event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+        for modifier in held.reversed() {
+            flags.remove(modifier.1)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: modifier.2, keyDown: false)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    static func releaseModifiers() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for code: CGKeyCode in [55, 56, 58, 59, 54, 60, 61, 62] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+            event?.flags = []
             event?.post(tap: .cghidEventTap)
         }
     }
@@ -533,6 +552,8 @@ enum NoteDrill {
                 row["focusAfter"] = NoteDrill.focus()
                 runs.append(row)
             }
+            NoteDrill.releaseModifiers()
+            try? await Task.sleep(for: .milliseconds(200))
             return ["runs": runs, "heldModifiersAfter": NoteDrill.heldModifiers]
         }
 
