@@ -13,7 +13,7 @@ struct NoteShortcutRow: View {
         if recording { return "Press the new shortcut. Esc cancels." }
         if let message { return message }
         if notes.isShortcutTaken { return "\(notes.shortcut.label) is taken by another app, so it does nothing in Scout. Pick another shortcut, or free it in the other app and Scout picks it up within 20 s." }
-        return "Works in any app, full screen too. Point at something, type a note, press ↩. ⌘↩ marks it fix now."
+        return "Works in any app, full screen too. Point at something, type a note, press ↩. \(model.preferences.immediateShortcut.label) sends it as immediate."
     }
 
     var body: some View {

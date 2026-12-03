@@ -68,6 +68,7 @@ final class WrittenFeedback {
     @ObservationIgnored var openScreenRecordingAccess: (() -> Void)?
     @ObservationIgnored var openShortcutSettings: (() -> Void)?
     @ObservationIgnored var clashes: ((KeyShortcut) -> String?)?
+    @ObservationIgnored var immediateShortcut: () -> KeyShortcut = { .immediateSend }
 
     @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var retry: Task<Void, Never>?
@@ -474,7 +475,7 @@ final class WrittenFeedback {
                 card.hide()
                 aim.end()
                 lastTimings = ["hotkeyToSend": (started - pressedAt).seconds * 1000, "bundleWrite": (ContinuousClock.now - started).seconds * 1000]
-                NSLog("[scout-note] %@ written as %@ with %d capture(s) in %.0f ms%@", handed.id, walkthrough.id, handed.captures.count, (ContinuousClock.now - started).seconds * 1000, immediate ? ", fix now" : "")
+                NSLog("[scout-note] %@ written as %@ with %d capture(s) in %.0f ms%@", handed.id, walkthrough.id, handed.captures.count, (ContinuousClock.now - started).seconds * 1000, immediate ? ", immediate" : "")
                 if let dropIntoBasket, dropIntoBasket(finished) {
                     settled(walkthrough.id, delivered: true)
                     restoreFocus()

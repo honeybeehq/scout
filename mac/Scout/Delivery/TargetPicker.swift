@@ -112,6 +112,7 @@ final class TargetPickerModel {
     var onChoose: ((ApiaryTarget, DeliveryMode, ScoutEnvelope.Intent, ScoutEnvelope.RouteReason) -> Void)?
     var immediateShortcut: () -> KeyShortcut = { .immediateSend }
     var onCopy: ((ScoutEnvelope.Intent) -> Void)?
+    var askedIntent: ScoutEnvelope.Intent = .polish
     var onDismiss: (() -> Void)?
     var onRevealDebug: ((URL) -> Void)?
     var onSuggestionShown: ((Suggestion, Duration?) -> Void)?
@@ -202,6 +203,7 @@ final class TargetPickerModel {
 
     func reset(with walkthrough: FinishedWalkthrough? = nil) {
         release()
+        askedIntent = .polish
         phase = walkthrough == nil ? .finishing : .ready
         self.walkthrough = walkthrough
         targets = []
@@ -307,7 +309,7 @@ final class TargetPickerModel {
         }
         let seconds = Self.undoSeconds
         let captures = walkthrough.map { [ScoutEnvelope.Capture(walkthrough: $0.walkthrough, bundle: $0.directory)] } ?? []
-        let intent = ScoutEnvelope.intent(for: captures, requested: asked)
+        let intent = ScoutEnvelope.intent(for: captures, requested: askedIntent == .immediate ? .immediate : asked)
         let reason: ScoutEnvelope.RouteReason = target.key == suggestedKey && suggestion != .none ? .suggestion : interacted || !query.isEmpty ? .user : .standard
         pending = PendingSend(target: target, mode: intent == .immediate || !canPaste ? .send : mode, intent: intent, reason: reason, started: Date(), seconds: seconds)
         problem = nil
