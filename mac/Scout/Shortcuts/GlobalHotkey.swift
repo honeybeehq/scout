@@ -97,12 +97,28 @@ final class GlobalHotkey {
         registerStatus(shortcut) == noErr
     }
 
-    func registerStatus(_ shortcut: KeyShortcut) -> OSStatus {
+    static let systemShortcutErr: OSStatus = -1
+
+    func registerStatus(_ shortcut: KeyShortcut, exclusive: Bool = false) -> OSStatus {
         unregister()
+        if exclusive, Self.isSystemShortcut(shortcut) { return Self.systemShortcutErr }
         let hotKeyID = EventHotKeyID(signature: Self.signature, id: id)
-        let status = RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers, hotKeyID, GetApplicationEventTarget(), 0, &reference)
+        let status = RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers, hotKeyID, GetApplicationEventTarget(), exclusive ? OptionBits(kEventHotKeyExclusive) : 0, &reference)
         if status != noErr { reference = nil }
         return status
+    }
+
+    static func isSystemShortcut(_ shortcut: KeyShortcut) -> Bool {
+        var unmanaged: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&unmanaged) == noErr, let entries = unmanaged?.takeRetainedValue() as? [[String: Any]] else { return false }
+        let mask = UInt32(cmdKey | optionKey | controlKey | shiftKey)
+        return entries.contains { entry in
+            guard (entry[kHISymbolicHotKeyEnabled as String] as? Bool) == true,
+                  let code = entry[kHISymbolicHotKeyCode as String] as? Int,
+                  let modifiers = entry[kHISymbolicHotKeyModifiers as String] as? Int
+            else { return false }
+            return UInt32(code) == shortcut.keyCode && UInt32(modifiers) & mask == shortcut.carbonModifiers & mask
+        }
     }
 
     func sendPressedEvent() -> OSStatus {

@@ -154,7 +154,7 @@ final class WrittenFeedback {
 
     private func register() {
         guard let hotkey else { return }
-        let status = hotkey.registerStatus(shortcut)
+        let status = hotkey.registerStatus(shortcut, exclusive: true)
         if status == noErr {
             if case .taken = hotkeyState { NSLog("[scout-note] %@ is free now; written notes are on it", shortcut.label) }
             hotkeyState = .on
@@ -246,7 +246,7 @@ final class WrittenFeedback {
 
     private var hotkeyProblem: NoteProblem? {
         guard case .taken = hotkeyState else { return nil }
-        return NoteProblem(message: "\(shortcut.label) is taken by another app, so Scout can't use it.", action: .changeShortcut)
+        return NoteProblem(message: (hotkeyState == .taken(GlobalHotkey.systemShortcutErr) ? "macOS uses \(shortcut.label) for a keyboard shortcut, so Scout can't." : "\(shortcut.label) is taken by another app, so Scout can't use it."), action: .changeShortcut)
     }
 
     func addCapture() {
