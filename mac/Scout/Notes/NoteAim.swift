@@ -198,9 +198,9 @@ final class NoteAim {
             guard let parent = element.parent else { break }
             element = parent
         }
-        if !inWindowApp, window != nil, links.first.map({ !$0.rect.insetBy(dx: -1, dy: -1).contains(point) }) ?? true {
-            let inside = chain(at: point, inside: window, inWindowApp: true)
-            if !inside.isEmpty { return inside }
+        if links.first.map({ !$0.rect.insetBy(dx: -1, dy: -1).contains(point) }) ?? true {
+            guard !inWindowApp, window != nil else { return [] }
+            return chain(at: point, inside: window, inWindowApp: true)
         }
         for index in links.indices {
             links[index].ancestry = links.dropFirst(index + 1).prefix(4).map { link in
