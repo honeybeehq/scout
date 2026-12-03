@@ -115,11 +115,16 @@ final class WalkthroughRecorder {
         bundle.discard()
     }
 
+    @discardableResult
+    func checkpoint(at end: SessionTime, sources: Sources) -> Bool {
+        FinalizeJournal.save(FinalizeState(id: bundle.id, root: bundle.root, sessionDirectory: sessionDirectory, builder: builder, end: end, sources: sources, transcriptEngine: transcriptEngine, media: media?.snapshot, startedAt: Date()))
+    }
+
     func finish(at end: SessionTime, sources: Sources) async throws -> Outcome {
         var timings: [String: Double] = [:]
         let started = ContinuousClock.now
         func mark(_ name: String) { timings[name] = (ContinuousClock.now - started).seconds }
-        let journaled = FinalizeJournal.save(FinalizeState(id: bundle.id, root: bundle.root, sessionDirectory: sessionDirectory, builder: builder, end: end, sources: sources, transcriptEngine: transcriptEngine, media: media?.snapshot, startedAt: Date()))
+        let journaled = checkpoint(at: end, sources: sources)
         NSLog("[scout-finalize] %@ finalizing%@", bundle.id, journaled ? ", state saved" : ", state NOT saved")
         if let hold = SimulationMode.finalizeHold {
             NSLog("[scout-finalize] drill: holding %@ for %.1f s", bundle.id, hold)

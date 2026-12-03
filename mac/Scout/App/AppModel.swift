@@ -515,6 +515,7 @@ final class AppModel {
     }
 
     private func finishWalkthrough(_ walkthrough: WalkthroughRecorder, of session: ScoutingSession, pressedAt: ContinuousClock.Instant, handedOff: (() -> Void)? = nil) async {
+        walkthrough.checkpoint(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough))
         await session.end()
         let ended = ContinuousClock.now
         if let delay = SimulationMode.walkthroughFinishDelay { try? await Task.sleep(for: delay) }
@@ -529,6 +530,19 @@ final class AppModel {
             walkthroughReady(finished)
         } catch {
             let id = walkthrough.bundle.id
+            if let finished = existingFinal(id) {
+                NSLog("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
+                FinalizeJournal.remove(id)
+                lastWalkthrough = finished
+                walkthroughProblem = nil
+                handedOff?()
+                walkthroughReady(finished)
+                stackChanged()
+                finishDebug(of: session, walkthrough: finished)
+                let media = session.directory.appendingPathComponent("media", isDirectory: true)
+                Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
+                return
+            }
             track(id, directory: walkthrough.bundle.partialDirectory)
             basketing.remove(id)
             queuedSends.removeValue(forKey: id)
@@ -1132,7 +1146,7 @@ final class AppModel {
                 if !queuedSends.isEmpty || !basketing.isEmpty { deadline = min(max(deadline, .now + .seconds(15)), started + .seconds(120)) }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            for record in inFlight.values { notDelivered(record) }
+            for record in inFlight.values { notDelivered(record, keepingChoice: true) }
             quitForced = true
             NSLog("[scout-safe-send] quitting after %.0f ms, %d deliveries and %d queued sends left, %d recordings listed as not delivered", (ContinuousClock.now - started).seconds * 1000, deliveries.count, queuedSends.count, unsent.count)
             NSApp.terminate(nil)
@@ -1171,11 +1185,12 @@ final class AppModel {
         } catch {}
     }
 
-    private func notDelivered(_ record: UnsentWalkthrough) {
-        if record.needsFinalize != true { untrack(record.id) }
+    private func notDelivered(_ record: UnsentWalkthrough, keepingChoice: Bool = false) {
         unsent.removeAll { $0.id == record.id }
         unsent.insert(record, at: 0)
-        if UnsentWalkthroughs.save(unsent) { notes.settled(record.id, delivered: false) }
+        let saved = UnsentWalkthroughs.save(unsent)
+        if saved, record.needsFinalize != true, !keepingChoice { untrack(record.id) }
+        if saved { notes.settled(record.id, delivered: false) }
         NSLog("[scout-safe-send] %@ not delivered, kept in the menu to send again: %@", record.id, record.reason)
     }
 
@@ -1183,6 +1198,7 @@ final class AppModel {
         guard !isScouting else { return }
         guard let finished = UnsentWalkthroughs.finished(record) else {
             NSSound.beep()
+            guard !record.directory.lastPathComponent.hasSuffix(WalkthroughBundle.partialSuffix) else { return }
             unsent.removeAll { $0.id == record.id }
             UnsentWalkthroughs.save(unsent)
             return
@@ -1302,7 +1318,6 @@ final class AppModel {
         } else if dismissedWhileFinishing.contains(id) {
             entry.choice = .dismissed
         }
-        guard pending[id] != entry else { return }
         pending[id] = entry
         PendingWalkthroughs.save(Array(pending.values))
     }
@@ -1312,7 +1327,20 @@ final class AppModel {
         PendingWalkthroughs.save(Array(pending.values))
     }
 
-    private func finalizeFailed(_ id: String, error: Error) {
+    private func existingFinal(_ id: String) -> FinishedWalkthrough? {
+        let root = FinalizeJournal.load(id)?.root ?? WalkthroughBundle.defaultRoot()
+        return UnsentWalkthroughs.finished(UnsentWalkthrough(id: id, directory: WalkthroughBundle(id: id, root: root).directory, title: "", target: "", reason: "", at: Date()))
+    }
+
+    private func finalizeFailed(_ id: String, error: Error, interactive: Bool = false) {
+        if let finished = existingFinal(id) {
+            NSLog("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
+            FinalizeJournal.remove(id)
+            unsent.removeAll { $0.id == id && $0.needsFinalize == true }
+            UnsentWalkthroughs.save(unsent)
+            resume(id, finished: finished, interactive: interactive)
+            return
+        }
         let entry = pending[id]
         let directory = entry?.directory ?? WalkthroughBundle(id: id, root: WalkthroughBundle.defaultRoot()).partialDirectory
         let target = switch entry?.choice ?? PendingWalkthrough.Choice.none {
@@ -1334,7 +1362,7 @@ final class AppModel {
         NSLog("[scout-finalize] %d recordings were interrupted while finishing or before they were sent; recovering", ids.count)
         for id in ids.sorted() {
             let finalDirectory = WalkthroughBundle(id: id, root: FinalizeJournal.load(id)?.root ?? WalkthroughBundle.defaultRoot()).directory
-            if let finished = UnsentWalkthroughs.finished(UnsentWalkthrough(id: id, directory: finalDirectory, title: "", target: "", reason: "", at: Date())) {
+            if let finished = existingFinal(id) {
                 FinalizeJournal.remove(id)
                 resume(id, finished: finished, interactive: false)
             } else if FinalizeJournal.load(id) != nil {
@@ -1348,6 +1376,13 @@ final class AppModel {
 
     private func refinalize(_ id: String, interactive: Bool) async {
         guard !refinalizing.contains(id), let state = FinalizeJournal.load(id) else { return }
+        if let finished = existingFinal(id) {
+            FinalizeJournal.remove(id)
+            unsent.removeAll { $0.id == id }
+            UnsentWalkthroughs.save(unsent)
+            resume(id, finished: finished, interactive: interactive)
+            return
+        }
         refinalizing.insert(id)
         defer { refinalizing.remove(id) }
         if pending[id] == nil {
@@ -1369,7 +1404,7 @@ final class AppModel {
             NSLog("[scout-finalize] %@ finished after %@", id, interactive ? "Retry" : "relaunch")
             resume(id, finished: finished, interactive: interactive)
         } catch {
-            finalizeFailed(id, error: error)
+            finalizeFailed(id, error: error, interactive: interactive)
         }
     }
 

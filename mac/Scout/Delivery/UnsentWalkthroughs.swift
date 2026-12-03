@@ -18,7 +18,8 @@ enum UnsentWalkthroughs {
         guard let data = try? Data(contentsOf: file), let items = try? JSONDecoder().decode([UnsentWalkthrough].self, from: data) else { return [] }
         return items.filter { item in
             let entry = item.directory.appendingPathComponent(WalkthroughBundle.entryName).path
-            return FileManager.default.fileExists(atPath: item.needsFinalize == true ? item.directory.path : entry)
+            let partial = item.needsFinalize == true || item.directory.lastPathComponent.hasSuffix(WalkthroughBundle.partialSuffix)
+            return FileManager.default.fileExists(atPath: partial ? item.directory.path : entry)
         }
     }
 

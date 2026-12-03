@@ -15,6 +15,7 @@ enum FinalizeDrill {
 
     private static var phase: String { argument("finalize-phase") ?? "kill" }
     private static var choice: String { argument("finalize-choice") ?? "scout" }
+    private static var label: String { argument("finalize-label") ?? choice }
     private static var payloads: URL? { argument("finalize-payloads").map { URL(fileURLWithPath: $0) } }
 
     private static var events: [[String: Any]] = []
@@ -48,8 +49,8 @@ enum FinalizeDrill {
     static func run(model: AppModel, fixtureURL: URL) async {
         let output = SimulationMode.outputDirectory
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let marker = output.appendingPathComponent("finalize-\(choice).id")
-        var report: [String: Any] = ["phase": phase, "choice": choice]
+        let marker = output.appendingPathComponent("finalize-\(label).id")
+        var report: [String: Any] = ["phase": phase, "choice": choice, "label": label]
         var checks: [[String: Any]] = []
         func check(_ name: String, _ passed: Bool, _ detail: Any = "") {
             checks.append(["check": name, "passed": passed, "detail": detail])
@@ -60,7 +61,7 @@ enum FinalizeDrill {
             report["events"] = events
             report["passed"] = !checks.isEmpty && checks.allSatisfy { $0["passed"] as? Bool == true }
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: output.appendingPathComponent("finalize-\(phase)-\(choice).json"))
+                try? data.write(to: output.appendingPathComponent("finalize-\(phase)-\(label).json"))
             }
         }
         func state(_ id: String) -> [String: Any] {
@@ -90,9 +91,15 @@ enum FinalizeDrill {
             if phase == "kill" {
                 let saved = await waitFor(20) { FinalizeJournal.load(id) != nil && PendingWalkthroughs.load().contains { $0.id == id && $0.choice.rawValue == expectedChoice } }
                 check("finalize state and the choice are on disk before the kill", saved, state(id))
+                if label != "early", let first = FinalizeJournal.load(id)?.startedAt {
+                    let inside = await waitFor(60) { (FinalizeJournal.load(id)?.startedAt ?? first) > first }
+                    check("killed inside finish, after its own state save", inside, ["checkpoint": first.timeIntervalSince1970, "finish": FinalizeJournal.load(id)?.startedAt.timeIntervalSince1970 ?? 0])
+                } else {
+                    check("killed before finish started, with only the checkpoint saved", !FileManager.default.fileExists(atPath: WalkthroughBundle(id: id).directory.path), state(id))
+                }
                 report["before"] = state(id)
                 write()
-                try? Data().write(to: output.appendingPathComponent("finalize-\(choice).ready"))
+                try? Data().write(to: output.appendingPathComponent("finalize-\(label).ready"))
                 note("ready to be killed")
                 try? await Task.sleep(for: .seconds(600))
                 return
@@ -129,7 +136,7 @@ enum FinalizeDrill {
                 check("not listed as unsent", !model.unsent.contains { $0.id == id }, model.unsent.map(\.reason))
             }
             check("the saved state and the pending choice are cleaned up", state(id)["finalizeState"] as? Bool == false && (state(id)["pending"] as? String ?? "").isEmpty, state(id))
-            menu("finalize-relaunch-\(choice)")
+            menu("finalize-relaunch-\(label)")
         case "error-retry":
             guard let id = try? String(contentsOf: marker, encoding: .utf8) else {
                 check("found the failed recording", false)
