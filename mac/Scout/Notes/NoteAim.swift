@@ -198,6 +198,10 @@ final class NoteAim {
             guard let parent = element.parent else { break }
             element = parent
         }
+        if !inWindowApp, window != nil, links.first.map({ !$0.rect.insetBy(dx: -1, dy: -1).contains(point) }) ?? true {
+            let inside = chain(at: point, inside: window, inWindowApp: true)
+            if !inside.isEmpty { return inside }
+        }
         for index in links.indices {
             links[index].ancestry = links.dropFirst(index + 1).prefix(4).map { link in
                 [link.role, link.label.map { "“\($0.prefix(40))”" }].compactMap { $0 }.joined(separator: " ")

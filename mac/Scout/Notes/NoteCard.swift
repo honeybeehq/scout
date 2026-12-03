@@ -60,13 +60,28 @@ final class NoteCardController {
         listen()
         notes.focusToken += 1
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.panel?.isKeyWindow == true else { return }
-            self.notes?.focusToken += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(30)) { [weak self] in
-                guard let editor = self?.panel?.firstResponder as? NSTextView else { return }
-                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            guard let self, let panel = self.panel, panel.isKeyWindow else { return }
+            if panel.firstResponder is NSTextView {
+                self.caretToEnd()
+            } else {
+                self.notes?.focusToken += 1
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(80)) { [weak self] in self?.caretToEnd() }
         }
+    }
+
+    private func caretToEnd() {
+        guard let editor = panel?.firstResponder as? NSTextView else { return }
+        let length = (editor.string as NSString).length
+        let selected = editor.selectedRange()
+        guard length > 0, selected.location == 0, selected.length == length else { return }
+        editor.setSelectedRange(NSRange(location: length, length: 0))
+    }
+
+    var selection: [Int] {
+        guard let editor = panel?.firstResponder as? NSTextView else { return [] }
+        let range = editor.selectedRange()
+        return [range.location, range.length, (editor.string as NSString).length]
     }
 
     func refocus() {

@@ -355,7 +355,8 @@ enum NoteDrill {
             renderMenu("draft-waiting")
             _ = await open()
             _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
-            row["reopened"] = ["text": notes.text, "cardOpen": notes.card.isOpen, "aim": notes.aim.isActive]
+            try? await Task.sleep(for: .milliseconds(250))
+            row["reopened"] = ["text": notes.text, "cardOpen": notes.card.isOpen, "aim": notes.aim.isActive, "selection": notes.card.selection]
             shotCard("draft-2-reopened")
             await key(53)
             _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
@@ -383,7 +384,9 @@ enum NoteDrill {
             renderMenu("relaunch-draft")
             guard await open() else { return row }
             _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            try? await Task.sleep(for: .milliseconds(250))
             row["reopened"] = notes.text
+            row["selection"] = notes.card.selection
             shotCard("relaunch-reopened")
             await key(53)
             return row
