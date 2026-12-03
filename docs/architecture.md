@@ -108,7 +108,12 @@ Pruning runs only in the release app launched without `--` flags and without an 
     frames/<ms>.png            key frames at start, pins, strokes, scope changes, each ask, scene changes spread over the recording, end (≤ 1600 px)
     frames/thumbs/<ms>.jpg     ≤ 320 px previews
     clip.mp4                   the session's segments joined without re-encoding
+  Notes/<note_id>/             a written note that hasn't been delivered yet
+    draft.json                 text, captures, app and page, proof and Project, saved on every keystroke
+    c<id>.png, c<id>-window.png  each capture with its mark outlined, and the whole window behind it
 ```
+
+A written note (Notes/) is turned into an ordinary walkthrough bundle when it is sent: `NoteBundle` copies each capture into `frames/fN.png` (the window image as `fNw.png`), element captures and Apiary hits become pointers, the text becomes one segment and one ask, and `transcript.engine` is `typed`. `walkthrough.md` is then rendered by `NoteText` (ScoutCore): the note, where it was written, `proof:` and `project:` when known, and the captures. From there it takes the same picker, undo window, delivery and not-delivered path as a spoken walkthrough. The draft folder is removed once delivery succeeds or fails into the not-delivered list.
 
 A recording started with the hotkey or Start scouting ends as a walkthrough. `WalkthroughRecorder` (Session/) feeds every signal to `WalkthroughBuilder` (ScoutCore) while the session runs and writes pin, stroke and scope frames into the `.partial` folder as they happen. Dwells and visual changes only become candidates. Finishing adds one frame per ask, then fills the budget (3 frames a minute, 40 to 180) with the candidates farthest from any frame so far, then the end frame. These frames are cut from the recorded segments in four lanes. Then come the clip, the JSON and the text. Asks are capped at 2 a minute (12 to 120), keeping the strongest ask in each slice of the recording first, so they cover all of it; each ask names its frame. Strokes and scope changes enter through `WalkthroughRecorder.add(_:)`; until the capture overlay calls it, a bundle has one `screen` scope and no drawings. Leftover `.partial` folders older than a day are removed at launch. The bundle path goes on the clipboard as `com.trmd.scout.walkthrough` and as a file URL to `walkthrough.json`. The plain text is the envelope's markdown. "Record as tasks" in the menu bar starts a session that ends in tasks and review, as before.
 

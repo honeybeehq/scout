@@ -25,3 +25,6 @@ Terms used in code, docs and UI. UI copy may use the plainer word in parentheses
 - **Bridge.** Scout's local server that SDKs connect to.
 - **SDK.** A library inside the user's app that reports elements, routes and source locations over the bridge.
 - **Settings guide.** The floating card Scout shows beside System Settings while a permission is being granted.
+- **Note (written feedback).** Feedback typed instead of spoken: the note shortcut (⌥⌘X by default), zero or more captures and a line of text. A sent note is a walkthrough bundle whose transcript engine is `typed`, so it reaches its destination the same way a spoken walkthrough does.
+- **Capture.** One image in a note: an element, an area or a window marked with Aim, or a pasted image. Element and area captures keep the mark outlined plus the whole window as a second image.
+- **Draft.** A note that hasn't been sent. Saved on every keystroke and capture, and restored by the note shortcut until it is delivered.
