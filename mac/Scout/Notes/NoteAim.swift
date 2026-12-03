@@ -179,11 +179,9 @@ final class NoteAim {
 
     nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
         let own = ProcessInfo.processInfo.processIdentifier
-        var hit = inWindowApp ? window.flatMap { AXElement.application($0.pid).element(at: point) } : AXElement.systemWide.element(at: point)
-        if hit?.processID == own || hit == nil, let pid = window?.pid {
-            hit = AXElement.application(pid).element(at: point)
-        }
-        guard var element = hit, element.processID != own else { return [] }
+        guard let pid = inWindowApp ? window?.pid : NoteShooter.ownerPID(at: point) ?? window?.pid, pid != own,
+              var element = AXElement.application(pid).element(at: point), element.processID != own
+        else { return [] }
         var links: [NoteElement] = []
         var seen: Set<String> = []
         for _ in 0..<12 {
