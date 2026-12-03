@@ -68,6 +68,8 @@ enum NoteDrill {
             report["draft"] = await drill.draft()
         case "burst":
             report["burst"] = await drill.burst()
+        case "basket":
+            report["basket"] = await drill.basket()
         case "crash":
             report["crash"] = await drill.crashAfterTyping(output: output, report: report)
         case "relaunch":
@@ -341,6 +343,36 @@ enum NoteDrill {
             var row: [String: Any] = ["bridgeHit": answer?.hit ?? false, "place": ["proof": place.proofID ?? "", "proofTitle": place.proofTitle ?? "", "project": place.projectID ?? "", "projectTitle": place.projectTitle ?? "", "workspace": place.workspace ?? "", "product": place.product ?? ""], "proofLine": notes.proofLine ?? ""]
             await key(36)
             row["send"] = await sendThroughPicker("proof")
+            return row
+        }
+
+        func basket() async -> [String: Any] {
+            var row: [String: Any] = ["isOn": model.basket.isOn, "countBefore": model.basket.count, "focusBefore": NoteDrill.focus()]
+            guard await open() else { return ["error": "did not open"] }
+            if let window = NoteDrill.window(of: NoteDrill.apps.first ?? "Safari") {
+                notes.aim.mode = .window
+                notes.aim.finish(.window(window))
+            } else if notes.aim.isActive {
+                await key(49)
+            }
+            _ = await NoteDrill.waitFor(6) { notes.card.isOpen && !notes.capturing }
+            await type("Basket note: tighten the checkout spacing")
+            shotCard("basket-typed")
+            let deliveries = NoteDrill.delivered().count
+            await key(36)
+            _ = await NoteDrill.waitFor(3) { model.basket.count > (row["countBefore"] as? Int ?? 0) }
+            try? await Task.sleep(for: .milliseconds(400))
+            await shotDisplay("basket-dropped")
+            row["countAfter"] = model.basket.count
+            row["pickerOpened"] = picker.isOpen
+            row["cardOpen"] = notes.card.isOpen
+            row["deliveriesDuring"] = NoteDrill.delivered().count - deliveries
+            row["draftsLeft"] = NoteStore.loadAll().count
+            if let item = model.basket.items.last {
+                row["item"] = ["id": item.id, "source": item.context.source.rawValue, "kind": item.capture.kind.rawValue, "typed": item.capture.typed ?? "", "media": item.capture.media.map { [$0.kind.rawValue, URL(fileURLWithPath: $0.path).lastPathComponent] }]
+            }
+            row["focusAfter"] = NoteDrill.focus()
+            renderMenu("basket")
             return row
         }
 

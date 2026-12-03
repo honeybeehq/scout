@@ -1204,6 +1204,8 @@ final class AppModel {
     private func connectNotes() {
         notes.present = { [weak self] request in self?.presentNote(request) }
         notes.immediateShortcut = { [preferences] in preferences.immediateShortcut }
+        notes.basketIsOn = { [basket] in basket.isOn }
+        notes.dropIntoBasket = { [basket] finished in basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .written)) }
         notes.pointAtApiary = { [apiary] point, pid in
             guard await apiary.apiaryPID() == pid, let answer = await apiary.pointAt(Point(x: point.x, y: point.y), reason: "note", retry: true), answer.hit else { return nil }
             return answer.stack
