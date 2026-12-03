@@ -80,6 +80,41 @@ enum QueuedSendDrill {
             probes.append(await drill.typeProbe("send-menu"))
             model.picker.post(.escape)
             report["probes"] = probes
+        case "handled":
+            func tally() -> [String: Any] {
+                let value = model.drops.tally
+                return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "tracksHandled": value.tracksHandled, "summary": value.summary, "detail": value.detail ?? ""]
+            }
+            await model.refreshDrops()
+            report["atLaunch"] = tally()
+            drill.menu("handled-0-launch", both: true)
+            let deliveries = Int(argument("handled-deliveries") ?? "2") ?? 2
+            for index in 0..<deliveries {
+                let before = model.drops.records.count
+                report["queued\(index)"] = await drill.recordAndQueue(index.isMultiple(of: 2) ? queuedTarget : otherTarget)
+                await waitFor(60) { model.drops.records.count > before }
+                note("dropped", tally())
+            }
+            try? await Task.sleep(for: .seconds(4))
+            var tallies: [[String: Any]] = [tally()]
+            drill.menu("handled-1-dropped", both: true)
+            var last = model.drops.tally
+            let deadline = Date().addingTimeInterval(Double(argument("handled-wait") ?? "") ?? 90)
+            var step = 2
+            while Date() < deadline {
+                await model.refreshDrops()
+                if model.drops.tally != last {
+                    last = model.drops.tally
+                    tallies.append(tally())
+                    note("tally changed", tally())
+                    drill.menu("handled-\(step)", both: true)
+                    step += 1
+                    if last.dropped > 0, last.closed == last.dropped { break }
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            report["tallies"] = tallies
+            report["ledger"] = model.drops.records.map { ["capture": $0.capture, "dropId": $0.dropId, "tracked": $0.tracked, "state": $0.state.rawValue] }
         case "relaunch":
             report["unsentAtLaunch"] = unsentReport()
             report["unsentFile"] = FileManager.default.fileExists(atPath: UnsentWalkthroughs.file.path)
@@ -256,8 +291,10 @@ enum QueuedSendDrill {
             try? picker.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("picker-\(name).png"))
         }
 
-        func menu(_ name: String) {
-            PanelGallery.render(MenuBarPanel().environment(model), scheme: .dark, to: output.appendingPathComponent("menu-\(name).png"))
+        func menu(_ name: String, both: Bool = false) {
+            for scheme in both ? [ColorScheme.dark, .light] : [.dark] {
+                PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name)\(both ? (scheme == .dark ? "-dark" : "-light") : "").png"))
+            }
         }
     }
 }
