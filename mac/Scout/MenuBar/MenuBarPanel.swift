@@ -99,7 +99,7 @@ struct MenuBarPanel: View {
             breakShortcut: model.breakShortcut.symbols.joined(),
             recent: model.dispatcher.cards.suffix(5).reversed().map(MenuBarPanelState.RecentTask.init),
             lastSessionSaveFailed: model.review?.saveError != nil,
-            lastWalkthrough: model.lastWalkthrough.map { Self.summary($0, waiting: model.basket.items.contains { item in item.id == $0.walkthrough.id }, sent: model.basketSent[$0.walkthrough.id]) },
+            lastWalkthrough: model.lastWalkthrough.map { finished in Self.summary(finished, waiting: model.basket.items.contains { $0.id == finished.walkthrough.id }, sent: model.basketSent[finished.walkthrough.id]) },
             walkthroughProblem: model.walkthroughProblem,
             unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason) },
             drops: model.drops.tally,
