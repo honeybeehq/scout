@@ -19,7 +19,7 @@ nonisolated struct NotePlace: Codable, Hashable, Sendable {
 
     var summary: String? {
         let location = url.flatMap(WalkthroughText.shortLocation) ?? windowTitle
-        let parts = [app, location].compactMap { $0?.isEmpty == false ? $0 : nil }
+        let parts = [app, location == app ? nil : location].compactMap { $0?.isEmpty == false ? $0 : nil }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
