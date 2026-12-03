@@ -227,6 +227,7 @@ final class WrittenFeedback {
     func openCard() {
         rememberFocus()
         restoreDraft()
+        problem = hotkeyProblem
         showCard(anchor: lastAnchor ?? draft.map(anchor(for:)) ?? .pointer(NSEvent.mouseLocation))
     }
 
@@ -468,6 +469,7 @@ final class WrittenFeedback {
                 self.draft = nil
                 thumbnails = [:]
                 problem = nil
+                lastAnchor = nil
                 card.hide()
                 aim.end()
                 lastTimings = ["hotkeyToSend": (started - pressedAt).seconds * 1000, "bundleWrite": (ContinuousClock.now - started).seconds * 1000]
@@ -519,6 +521,7 @@ final class WrittenFeedback {
             NoteStore.remove(draft.id)
             self.draft = nil
             thumbnails = [:]
+            lastAnchor = nil
         } else {
             persist()
         }

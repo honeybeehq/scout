@@ -15,6 +15,8 @@ This is how Scout looks and behaves from the user's side. Visual rules are in [d
 | Review window | Full editor for a finished session: video, timeline, tasks, hand-off | After stopping (by default when a task is waiting), from the menu bar, or for any earlier session |
 | Aim overlay | Transparent full-screen layer that highlights the element under the pointer | While the aim key is held during scouting |
 | Settings guide | Small floating card beside System Settings | While the user is granting a permission |
+| Note aim | Full-screen layer with a mode strip at the top: Element, Area, Window | After the note shortcut, until a capture or `esc` |
+| Note card | 460 pt floating card with the captures, one text field and Send | After a capture, or `Space` in the aim |
 
 Scout is a menu bar app (`LSUIElement`). It becomes a regular app with a Dock icon only while the onboarding window is open, so the window can be found with `⌘Tab` during setup.
 
@@ -83,6 +85,18 @@ The bar hangs from the very top edge of the display being captured, centred and 
 ## New ask in a walkthrough
 
 A hotkey recording ends as one walkthrough, and Scout splits what you said into asks by itself: requests, problems and pauses start a new one. Press **⌃⌥B** to start a new ask yourself. The bar shows "New ask", the walkthrough records a `break` event at that moment, and the asks list cuts there: the sentence you were finishing stays in the ask before, and what you say next begins the new ask, kept even when it has no request words in it. Everywhere you didn't press ⌃⌥B, Scout splits as before. Saying "new task" doesn't cut asks.
+
+## Written notes
+
+The note shortcut (⌥⌘X, remappable in Settings → General → Notes) works over every app, full-screen spaces and Apiary included. Scout never becomes the active app: the aim and the card are non-activating panels, so `esc` leaves the same app and window in front with the keyboard where it was.
+
+1. **Aim.** The pointer becomes a crosshair and the mode strip names the mode. *Element* (`E`) rings the element under the pointer; `↑`/`↓` or scrolling walks out to the containing element and back. *Area* (`R`) is a drag of at least 6 pt, with the rest dimmed and the size shown. *Window* (`W`) frames the window under the pointer. `⇥`/`⇧⇥` cycles the modes and the last one is remembered. A click or `↩` captures. `Space` skips the capture and goes straight to the card; `esc` or the shortcut again cancels.
+2. **Card.** It opens below the mark (above it when there is no room, or centred near the bottom of the window for a window capture) and never leaves the screen. Thumbnails show each capture, numbered, with the app and page or window title, and the proof and Project when the capture is inside an Apiary proof. The field takes the focus. `⌘V` pastes images; the shortcut again or *+* adds another capture; `⌘⌫` in an empty field removes the last one.
+3. **Send.** `↩` opens the destination sheet for the note, with the suggestion and the undo window as for a spoken walkthrough; `↩↩` sends at once and `esc` returns to the card with everything kept. `⌘↩` marks the note *fix now*. When Basket mode is on, the note goes to the basket instead of the sheet.
+
+Nothing typed is lost. The draft is saved on every keystroke and capture under `Notes/` in the data folder. `esc`, a crash or a quit keep it; the shortcut (or *Continue note* in the menu) brings it back. It is removed only once delivery succeeds, or once a failed delivery is listed under not delivered.
+
+If another app already holds the shortcut, Scout says so in the menu (*⌥⌘X is taken by another app · Change…*), in Settings and on the card, keeps *Write a note* working from the menu, and claims the shortcut by itself within 20 s of it being freed.
 
 ## Automatic and manual tasks
 
