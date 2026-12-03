@@ -30,7 +30,7 @@ struct MenuBarPanelState {
     var isScouting = false
     var shortcut = "⌃⌥S"
     var breakShortcut = "⌃⌥B"
-    var noteShortcut = "⌥⌘X"
+    var noteShortcut = KeyShortcut.writtenMode.label
     var noteShortcutTaken = false
     var noteDraft: String?
     var recent: [RecentTask] = []

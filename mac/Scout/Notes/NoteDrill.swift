@@ -49,7 +49,7 @@ enum NoteDrill {
     static func run(model: AppModel, output: URL) async {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try? await Task.sleep(for: .seconds(1.5))
-        var report: [String: Any] = ["scenario": scenario, "hotkey": model.notes.shortcut.label, "hotkeyState": String(describing: model.notes.hotkeyState), "screenRecording": NoteShooter.canCapture, "focusAtStart": focus()]
+        var report: [String: Any] = ["scenario": scenario, "hotkey": model.notes.shortcut.label, "stored": UserDefaults.standard.data(forKey: "shortcut.writtenNote").flatMap { String(data: $0, encoding: .utf8) } ?? "", "hotkeyState": String(describing: model.notes.hotkeyState), "screenRecording": NoteShooter.canCapture, "focusAtStart": focus()]
         let drill = Drill(model: model, output: output)
         switch scenario {
         case "flow":
@@ -78,6 +78,8 @@ enum NoteDrill {
             report["relaunch"] = await drill.relaunch()
         case "conflict":
             report["conflict"] = await drill.conflict()
+        case "keys":
+            report["keys"] = await drill.keys()
         default:
             report["error"] = "unknown scenario"
         }
@@ -100,6 +102,44 @@ enum NoteDrill {
             row["focusedWindow"] = window.title ?? ""
         }
         return row
+    }
+
+    static func post(_ shortcut: KeyShortcut) {
+        let all: [(NSEvent.ModifierFlags, CGEventFlags, CGKeyCode)] = [(.control, .maskControl, 59), (.option, .maskAlternate, 58), (.shift, .maskShift, 56), (.command, .maskCommand, 55)]
+        let held = all.filter { shortcut.modifierFlags.contains($0.0) }
+        let source = CGEventSource(stateID: .hidSystemState)
+        var flags: CGEventFlags = []
+        for modifier in held {
+            flags.insert(modifier.1)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: modifier.2, keyDown: true)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(shortcut.keyCode), keyDown: down)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+        for modifier in held.reversed() {
+            flags.remove(modifier.1)
+            let event = CGEvent(keyboardEventSource: source, virtualKey: modifier.2, keyDown: false)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    static func releaseModifiers() {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for code: CGKeyCode in [55, 56, 58, 59, 54, 60, 61, 62] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
+            event?.flags = []
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    static var heldModifiers: [String] {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        return [(CGEventFlags.maskCommand, "⌘"), (.maskControl, "⌃"), (.maskAlternate, "⌥"), (.maskShift, "⇧")].filter { flags.contains($0.0) }.map(\.1)
     }
 
     static func window(of app: String) -> NoteWindow? {
@@ -474,6 +514,47 @@ enum NoteDrill {
             shotCard("relaunch-reopened")
             await key(53)
             return row
+        }
+
+        func keys() async -> [String: Any] {
+            var runs: [[String: Any]] = []
+            for scheme in NoteDrill.schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                let colors: ColorScheme = scheme == "light" ? .light : .dark
+                var row: [String: Any] = ["scheme": scheme, "focusBefore": NoteDrill.focus()]
+                let before = GlobalHotkey.lastPressTime
+                NoteDrill.post(.retiredWrittenMode)
+                try? await Task.sleep(for: .milliseconds(1500))
+                row["retiredFiredHotkey"] = GlobalHotkey.lastPressTime != before
+                row["retiredOpenedNote"] = notes.aim.isActive || notes.card.isOpen
+                NoteDrill.post(notes.shortcut)
+                let opened = await NoteDrill.waitFor(3) { notes.aim.isActive || notes.card.isOpen }
+                row["pressed"] = notes.shortcut.label
+                row["firedHotkey"] = GlobalHotkey.lastPressTime != before
+                row["opened"] = opened
+                guard opened else {
+                    runs.append(row)
+                    continue
+                }
+                if notes.aim.isActive {
+                    await shotDisplay("keys-\(scheme)-aim")
+                    await key(49)
+                }
+                _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+                await type("Sent with \(notes.shortcut.label) in \(scheme)")
+                try? await Task.sleep(for: .milliseconds(200))
+                row["text"] = notes.text
+                shotCard("keys-\(scheme)")
+                renderMenu("keys-\(scheme)", scheme: colors)
+                renderSettings("keys-\(scheme)", scheme: colors)
+                await key(36)
+                row["send"] = await sendThroughPicker("keys-\(scheme)")
+                row["focusAfter"] = NoteDrill.focus()
+                runs.append(row)
+            }
+            NoteDrill.releaseModifiers()
+            try? await Task.sleep(for: .milliseconds(200))
+            return ["runs": runs, "heldModifiersAfter": NoteDrill.heldModifiers]
         }
 
         func conflict() async -> [String: Any] {

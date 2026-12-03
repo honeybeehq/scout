@@ -88,7 +88,7 @@ A hotkey recording ends as one walkthrough, and Scout splits what you said into 
 
 ## Written notes
 
-The note shortcut (⌥⌘X, remappable in Settings → General → Notes) works over every app, full-screen spaces and Apiary included. Scout never becomes the active app: the aim and the card are non-activating panels, so `esc` leaves the same app and window in front with the keyboard where it was.
+The note shortcut (⌃⌥N, remappable in Settings → General → Notes) works over every app, full-screen spaces and Apiary included. Scout never becomes the active app: the aim and the card are non-activating panels, so `esc` leaves the same app and window in front with the keyboard where it was.
 
 1. **Aim.** The pointer becomes a crosshair and the mode strip names the mode. *Element* (`E`) rings the element under the pointer; `↑`/`↓` or scrolling walks out to the containing element and back. *Area* (`R`) is a drag of at least 6 pt, with the rest dimmed and the size shown. *Window* (`W`) frames the window under the pointer. `⇥`/`⇧⇥` cycles the modes and the last one is remembered. A click or `↩` captures. `Space` skips the capture and goes straight to the card; `esc` or the shortcut again cancels.
 2. **Card.** It opens below the mark (above it when there is no room, or centred near the bottom of the window for a window capture) and never leaves the screen. Thumbnails show each capture, numbered, with the app and page or window title, and the proof and Project when the capture is inside an Apiary proof. The field takes the focus. `⌘V` pastes images; the shortcut again or *+* adds another capture; `⌘⌫` in an empty field removes the last one.
@@ -96,7 +96,7 @@ The note shortcut (⌥⌘X, remappable in Settings → General → Notes) works 
 
 Nothing typed is lost. The draft is saved on every keystroke and capture under `Notes/` in the data folder. `esc`, a crash or a quit keep it; the shortcut (or *Continue note* in the menu) brings it back. It is removed only once delivery succeeds, or once a failed delivery is listed under not delivered.
 
-If another app already holds the shortcut, Scout says so in the menu (*⌥⌘X is taken by another app · Change…*), in Settings and on the card, keeps *Write a note* working from the menu, and claims the shortcut by itself within 20 s of it being freed.
+If another app already holds the shortcut, Scout says so in the menu (*⌃⌥N is taken by another app · Change…*), in Settings and on the card, keeps *Write a note* working from the menu, and claims the shortcut by itself within 20 s of it being freed.
 
 ## Automatic and manual tasks
 

@@ -50,8 +50,9 @@ final class WrittenFeedback {
         case off
     }
 
-    static let defaultShortcut = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | optionKey), key: "X")
+    static let defaultShortcut = KeyShortcut.writtenMode
     private static let shortcutKey = "shortcut.writtenNote"
+    private static let movedKey = "shortcut.writtenNote.movedOffOptionCommandX"
 
     let aim = NoteAim()
     @ObservationIgnored let card = NoteCardController()
@@ -86,11 +87,31 @@ final class WrittenFeedback {
     private static let interrupted = "Scout quit while this note was being sent, so it may have arrived already. Check before you send it again."
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: Self.shortcutKey), let saved = try? JSONDecoder().decode(KeyShortcut.self, from: data) {
-            shortcut = saved
-        } else {
-            shortcut = Self.defaultShortcut
+        let defaults = UserDefaults.standard
+        func load(_ key: String) -> KeyShortcut? {
+            defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) }
         }
+        func same(_ a: KeyShortcut?, _ b: KeyShortcut) -> Bool {
+            a?.keyCode == b.keyCode && a?.carbonModifiers == b.carbonModifiers
+        }
+        var saved = load(Self.shortcutKey)
+        if !defaults.bool(forKey: Self.movedKey) {
+            let retired = KeyShortcut.retiredWrittenMode
+            if saved == nil || same(saved, retired) {
+                let others = (["shortcut.startScouting"] + CanvasHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
+                if others.contains(where: { same($0, Self.defaultShortcut) }) {
+                    if let data = try? JSONEncoder().encode(retired) { defaults.set(data, forKey: Self.shortcutKey) }
+                    saved = retired
+                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", retired.label, Self.defaultShortcut.label)
+                } else if saved != nil {
+                    defaults.removeObject(forKey: Self.shortcutKey)
+                    saved = nil
+                    NSLog("[scout-note] moved written notes from %@ to %@", retired.label, Self.defaultShortcut.label)
+                }
+            }
+            defaults.set(true, forKey: Self.movedKey)
+        }
+        shortcut = saved ?? Self.defaultShortcut
     }
 
     var text: String {

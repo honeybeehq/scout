@@ -1230,7 +1230,7 @@ final class AppModel {
         )
         hotkeys.reserved = { [weak self] in
             guard let self else { return [] }
-            return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, .writtenMode]
+            return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, notes.shortcut]
         }
         canvasHotkeys = hotkeys
         hotkeys.onUpdate = { [weak self, weak hotkeys] in
