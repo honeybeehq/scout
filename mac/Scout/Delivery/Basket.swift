@@ -111,11 +111,17 @@ final class Basket {
             items.append(item)
             added.append(item)
         }
+        let previous = lastAddedAt
         lastAddedAt = now
-        let saved = save()
-        NSLog("[scout-basket] added %d (%@), %d in the basket%@", added.count, context.source.rawValue, items.count, saved ? "" : ", NOT SAVED")
+        guard save() else {
+            items.removeAll { item in added.contains { $0.id == item.id } }
+            lastAddedAt = previous
+            NSLog("[scout-basket] couldn't add %d (%@): the basket couldn't be saved", added.count, context.source.rawValue)
+            return false
+        }
+        NSLog("[scout-basket] added %d (%@), %d in the basket", added.count, context.source.rawValue, items.count)
         if let last = added.last { onAdd?(last) }
-        return saved
+        return true
     }
 
     func remove(_ ids: Set<String>) {
@@ -140,11 +146,19 @@ final class Basket {
         return save()
     }
 
-    func batch(for group: BasketGroup, fresh: String) -> String {
-        let ids = Set(group.items.map(\.id))
-        guard let first = group.items.first?.batchId, group.items.allSatisfy({ $0.batchId == first && $0.batchKey == group.target.key }) else { return fresh }
-        let marked = Set(items.filter { $0.batchId == first && $0.batchKey == group.target.key }.map(\.id))
-        return marked == ids ? first : fresh
+    func submissions(for group: BasketGroup, fresh: String) -> [BasketSubmission] {
+        let key = group.target.key
+        var rest = group.items
+        var result: [BasketSubmission] = []
+        for batch in Set(group.items.compactMap { $0.batchKey == key ? $0.batchId : nil }).sorted() {
+            let marked = Set(items.filter { $0.batchId == batch && $0.batchKey == key }.map(\.id))
+            let here = rest.filter { marked.contains($0.id) }
+            guard Set(here.map(\.id)) == marked else { continue }
+            result.append(BasketSubmission(target: group.target, batch: batch, items: here, reason: group.reason))
+            rest.removeAll { marked.contains($0.id) }
+        }
+        if !rest.isEmpty { result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason)) }
+        return result
     }
 
     nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
@@ -179,6 +193,13 @@ final class Basket {
             return false
         }
     }
+}
+
+nonisolated struct BasketSubmission: Hashable {
+    var target: ApiaryTarget
+    var batch: String
+    var items: [BasketItem]
+    var reason: ScoutEnvelope.RouteReason
 }
 
 nonisolated struct BasketGroup: Identifiable, Hashable {
@@ -265,8 +286,8 @@ enum BasketRouter {
         return order.compactMap { buckets[$0] }
     }
 
-    static func folder(batch: String, index: Int, envelope: ScoutEnvelope) throws -> URL {
-        let folder = ScoutPaths.support.appendingPathComponent("Basket/\(batch)/\(index + 1)", isDirectory: true)
+    static func folder(batch: String, target: ApiaryTarget, envelope: ScoutEnvelope) throws -> URL {
+        let folder = ScoutPaths.support.appendingPathComponent("Basket/\(batch)/\(target.kind)-\(Dispatcher.fingerprint(target.key))", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try envelope.markdown().write(to: folder.appendingPathComponent(WalkthroughBundle.textName), atomically: true, encoding: .utf8)
         let encoder = JSONEncoder()
