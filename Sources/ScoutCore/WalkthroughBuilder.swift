@@ -1,14 +1,14 @@
 import Foundation
 
-public struct WalkthroughBuilder: Sendable {
-    public struct FrameRequest: Hashable, Sendable {
+public struct WalkthroughBuilder: Codable, Sendable {
+    public struct FrameRequest: Codable, Hashable, Sendable {
         public var time: SessionTime
         public var reason: Walkthrough.FrameReason
         public var file: String
         public var thumb: String
     }
 
-    public struct StrokeSample: Hashable, Sendable {
+    public struct StrokeSample: Codable, Hashable, Sendable {
         public var point: Point
         public var at: SessionTime
 
@@ -18,7 +18,7 @@ public struct WalkthroughBuilder: Sendable {
         }
     }
 
-    public struct Stroke: Hashable, Sendable {
+    public struct Stroke: Codable, Hashable, Sendable {
         public var range: TimeRange
         public var samples: [StrokeSample]
         public var color: String?
@@ -42,7 +42,7 @@ public struct WalkthroughBuilder: Sendable {
         }
     }
 
-    public struct ScopeChange: Hashable, Sendable {
+    public struct ScopeChange: Codable, Hashable, Sendable {
         public var at: SessionTime
         public var scope: Walkthrough.Scope
         public var bounds: Rect
@@ -102,7 +102,7 @@ public struct WalkthroughBuilder: Sendable {
         }
     }
 
-    private struct CapturedFrame: Sendable {
+    private struct CapturedFrame: Codable, Sendable {
         var bbox: Rect
         var scale: Double?
         var display: String?
@@ -135,6 +135,8 @@ public struct WalkthroughBuilder: Sendable {
     }
 
     public var requestedFrames: [FrameRequest] { requests }
+
+    public var uncapturedFrames: [FrameRequest] { requests.filter { captured[$0.file] == nil } }
 
     public mutating func start() -> FrameRequest? {
         request(at: 0, reason: .start)

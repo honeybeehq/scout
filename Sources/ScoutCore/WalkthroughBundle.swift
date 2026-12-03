@@ -101,11 +101,15 @@ public struct WalkthroughBundle: Sendable {
         guard fsync(descriptor) == 0 else { throw WriteError.sync(path, errno) }
     }
 
-    public static func sweepPartials(in root: URL = defaultRoot(), olderThan age: TimeInterval = 86_400, now: Date = Date(), log: (String) -> Void = { _ in }) {
+    public static func sweepPartials(in root: URL = defaultRoot(), olderThan age: TimeInterval = 86_400, now: Date = Date(), keeping kept: Set<String> = [], log: (String) -> Void = { _ in }) {
         let manager = FileManager.default
         let names = (try? manager.contentsOfDirectory(atPath: root.path)) ?? []
         for name in names where name.hasPrefix("wt_") && name.hasSuffix(partialSuffix) {
             let folder = root.appendingPathComponent(name, isDirectory: true)
+            if kept.contains(String(name.dropLast(partialSuffix.count))) {
+                log("kept \(folder.path): Scout can still finish or resend it")
+                continue
+            }
             let modified = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
             guard now.timeIntervalSince(modified) > age else { continue }
             #if os(macOS)

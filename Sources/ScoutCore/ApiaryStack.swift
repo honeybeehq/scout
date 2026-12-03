@@ -1,6 +1,6 @@
 import Foundation
 
-public struct ApiaryStack: Hashable, Sendable {
+public struct ApiaryStack: Codable, Hashable, Sendable {
     public var levels: [JSONValue]
 
     public init(levels: [JSONValue]) {
@@ -86,7 +86,7 @@ public struct ApiaryStack: Hashable, Sendable {
     }
 }
 
-public struct SemanticHit: Hashable, Sendable {
+public struct SemanticHit: Codable, Hashable, Sendable {
     public var at: SessionTime
     public var via: Walkthrough.Via
     public var point: Point

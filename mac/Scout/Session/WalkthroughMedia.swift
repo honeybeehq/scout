@@ -15,6 +15,57 @@ nonisolated protocol WalkthroughMedia: Sendable {
     func view(at time: SessionTime) -> MediaView?
     func frame(at time: SessionTime) async -> CGImage?
     func exportClip(through end: SessionTime, to destination: URL) async -> Walkthrough.Clip?
+    var snapshot: MediaSnapshot? { get }
+}
+
+nonisolated enum MediaSnapshot: Codable, Sendable {
+    case segments(initSegment: URL, segments: [MediaSegment], displays: CaptureDisplays?)
+    case fixture(video: URL, screen: Rect, offset: SessionTime, hops: CaptureDisplays?)
+
+    var media: any WalkthroughMedia {
+        switch self {
+        case .segments(let initSegment, let segments, let displays):
+            StoredWalkthroughMedia(initSegment: initSegment, segments: segments, captureDisplays: displays)
+        case .fixture(let video, let screen, let offset, let hops):
+            FixtureWalkthroughMedia(video: video, screen: screen, offset: offset, hops: hops)
+        }
+    }
+}
+
+nonisolated struct StoredWalkthroughMedia: WalkthroughMedia {
+    let initSegment: URL
+    let segments: [MediaSegment]
+    let captureDisplays: CaptureDisplays?
+
+    var displays: [Walkthrough.Display] {
+        captureDisplays?.walkthroughDisplays ?? []
+    }
+
+    var snapshot: MediaSnapshot? {
+        .segments(initSegment: initSegment, segments: segments, displays: captureDisplays)
+    }
+
+    func view(at time: SessionTime) -> MediaView? {
+        captureDisplays?.view(at: time)
+    }
+
+    func frame(at time: SessionTime) async -> CGImage? {
+        guard let segment = segments.first(where: { $0.range.start <= time && time < $0.range.end }) ?? segments.last(where: { $0.range.start <= time }),
+              let image = try? await ClipCutter.frame(at: min(time, segment.range.end - 0.001), initSegment: initSegment, segments: [segment])
+        else { return nil }
+        return captureDisplays?.display(at: time).cropped(image) ?? image
+    }
+
+    func exportClip(through end: SessionTime, to destination: URL) async -> Walkthrough.Clip? {
+        let wanted = TimeRange(start: 0, end: end)
+        let overlapping = segments.filter { $0.overlaps(wanted) }
+        guard let first = overlapping.first, let last = overlapping.last else { return nil }
+        let covered = TimeRange(start: max(wanted.start, first.range.start), end: min(wanted.end, last.range.end))
+        try? FileManager.default.removeItem(at: destination)
+        guard (try? await ClipCutter.export(covered, initSegment: initSegment, segments: overlapping, to: destination)) != nil else { return nil }
+        let made = await WalkthroughImages.clip(at: destination, bbox: nil)
+        return captureDisplays?.clipped(made, startingAt: covered.start) ?? made
+    }
 }
 
 nonisolated extension CaptureDisplays {
@@ -43,6 +94,10 @@ nonisolated extension CaptureDisplays {
 nonisolated struct LiveWalkthroughMedia: WalkthroughMedia {
     let recorder: SegmentedScreenRecorder
 
+    var snapshot: MediaSnapshot? {
+        recorder.initSegment.map { .segments(initSegment: $0, segments: recorder.segments, displays: recorder.displays) }
+    }
+
     var displays: [Walkthrough.Display] {
         recorder.displays?.walkthroughDisplays ?? []
     }
@@ -70,6 +125,10 @@ nonisolated struct FixtureWalkthroughMedia: WalkthroughMedia {
     let screen: Rect
     let offset: SessionTime
     var hops: CaptureDisplays?
+
+    var snapshot: MediaSnapshot? {
+        .fixture(video: video, screen: screen, offset: offset, hops: hops)
+    }
 
     var displays: [Walkthrough.Display] {
         hops?.walkthroughDisplays ?? [Walkthrough.Display(id: "fixture", bounds: Walkthrough.Box(screen), scale: 1)]

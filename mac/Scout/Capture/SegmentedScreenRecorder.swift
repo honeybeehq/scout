@@ -93,6 +93,7 @@ nonisolated final class SegmentedScreenRecorder: NSObject, @unchecked Sendable {
         lock.withLock { captureDisplay.map { CaptureDisplays(start: $0, hops: displayHops.map { CaptureDisplays.Hop(at: $0.at, display: $0.display) }) } }
     }
     var segments: [MediaSegment] { lock.withLock { segmentList } }
+    var initSegment: URL? { lock.withLock { initSegmentURL } }
     var statistics: CaptureStatistics { lock.withLock { counters } }
 
     var sessionTimeNow: SessionTime {

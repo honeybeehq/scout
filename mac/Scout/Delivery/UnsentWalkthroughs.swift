@@ -8,6 +8,7 @@ struct UnsentWalkthrough: Codable, Identifiable, Equatable {
     var target: String
     var reason: String
     var at: Date
+    var needsFinalize: Bool? = nil
 }
 
 enum UnsentWalkthroughs {
@@ -15,7 +16,10 @@ enum UnsentWalkthroughs {
 
     static func load() -> [UnsentWalkthrough] {
         guard let data = try? Data(contentsOf: file), let items = try? JSONDecoder().decode([UnsentWalkthrough].self, from: data) else { return [] }
-        return items.filter { FileManager.default.fileExists(atPath: $0.directory.appendingPathComponent(WalkthroughBundle.entryName).path) }
+        return items.filter { item in
+            let entry = item.directory.appendingPathComponent(WalkthroughBundle.entryName).path
+            return FileManager.default.fileExists(atPath: item.needsFinalize == true ? item.directory.path : entry)
+        }
     }
 
     @discardableResult

@@ -55,7 +55,7 @@ nonisolated enum ScoutPaths {
         NSLog("[scout-prune] %@ %@ (segments already joined into %@) size %lld", removed ? "removed" : "failed to remove", media.path, video.file, size)
     }
 
-    static func prune(now: Date = Date(), mediaAge: TimeInterval = 86_400, videoAge: TimeInterval = 7 * 86_400, sessionAge: TimeInterval = 14 * 86_400) {
+    static func prune(now: Date = Date(), mediaAge: TimeInterval = 86_400, videoAge: TimeInterval = 7 * 86_400, sessionAge: TimeInterval = 14 * 86_400, keeping finalizing: [String] = []) {
         let resolution = ScoutDataRoot.current
         guard resolution.allowsPruning else {
             NSLog("[scout-prune] skipped: %@ (data root %@)", resolution.reason, resolution.root.path)
@@ -75,6 +75,10 @@ nonisolated enum ScoutPaths {
             for folder in folders {
                 if kept.contains(where: { $0 == folder.path || $0.hasPrefix(folder.path + "/") }) {
                     NSLog("[scout-prune] kept %@: the basket still holds a capture from it", folder.path)
+                    continue
+                }
+                if finalizing.contains(where: { $0 == folder.path || URL(fileURLWithPath: $0).standardizedFileURL == folder.standardizedFileURL }) {
+                    NSLog("[scout-prune] kept %@: a walkthrough from it still has to finish saving", folder.path)
                     continue
                 }
                 let modified = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now

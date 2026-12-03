@@ -21,6 +21,7 @@ struct MenuBarPanelState {
         let title: String
         let target: String
         let reason: String
+        var needsFinalize = false
     }
 
     var collecting = false
@@ -68,6 +69,7 @@ struct MenuBarPanelActions {
     var copyWalkthrough: () -> Void = {}
     var revealWalkthrough: () -> Void = {}
     var resendUnsent: (String) -> Void = { _ in }
+    var retryFinalize: (String) -> Void = { _ in }
     var revealUnsent: (String) -> Void = { _ in }
     var dismissUnsent: (String) -> Void = { _ in }
     var revealDebugData: () -> Void = {}
@@ -115,7 +117,7 @@ struct MenuBarPanel: View {
             lastSessionSaveFailed: model.review?.saveError != nil,
             lastWalkthrough: model.lastWalkthrough.map { finished in Self.summary(finished, waiting: model.basket.items.contains { $0.id == finished.walkthrough.id }, sent: model.basketSent[finished.walkthrough.id]) },
             walkthroughProblem: model.walkthroughProblem,
-            unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason) },
+            unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason, needsFinalize: $0.needsFinalize == true) },
             drops: model.drops.tally,
             dropsExpanded: dropsExpanded,
             hive: model.integrations.hive,
@@ -146,6 +148,7 @@ struct MenuBarPanel: View {
             copyWalkthrough: { model.copyLastWalkthrough() },
             revealWalkthrough: { model.revealLastWalkthrough() },
             resendUnsent: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.resend(item) } },
+            retryFinalize: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.retryFinalize(item) } },
             revealUnsent: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.revealUnsent(item) } },
             dismissUnsent: { id in if let item = model.unsent.first(where: { $0.id == id }) { model.dismissUnsent(item) } },
             revealDebugData: { model.revealDebugData() },
@@ -771,9 +774,15 @@ private struct UnsentRow: View {
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
-                    Button("Send again…") { actions.resendUnsent(item.id) }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(isScouting)
+                    if item.needsFinalize {
+                        Button("Retry finalize") { actions.retryFinalize(item.id) }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(isScouting)
+                    } else {
+                        Button("Send again…") { actions.resendUnsent(item.id) }
+                            .buttonStyle(SecondaryButtonStyle())
+                            .disabled(isScouting)
+                    }
                     Button("Show in Finder") { actions.revealUnsent(item.id) }
                         .buttonStyle(QuietButtonStyle())
                     Button("Dismiss") { actions.dismissUnsent(item.id) }

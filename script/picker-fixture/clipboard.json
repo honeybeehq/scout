@@ -60,6 +60,7 @@
     }
   ],
   "failDeliver": [
-    "champion:pollinate"
+    "champion:pollinate",
+    "proof:proof-fail"
   ]
 }

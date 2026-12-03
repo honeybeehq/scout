@@ -76,7 +76,7 @@ nonisolated struct ApiaryPoint: Sendable {
     var staleWindows: Bool
 }
 
-nonisolated struct ApiaryLook: Hashable, Sendable {
+nonisolated struct ApiaryLook: Codable, Hashable, Sendable {
     var key: String
     var image: String?
     var tint: String?
@@ -103,7 +103,7 @@ nonisolated struct ApiaryLook: Hashable, Sendable {
     }
 }
 
-nonisolated struct ApiaryTarget: Hashable, Sendable {
+nonisolated struct ApiaryTarget: Codable, Hashable, Sendable {
     var kind: String
     var id: String
     var sessionID: String?

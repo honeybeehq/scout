@@ -143,15 +143,19 @@ final class AppModel {
         if !Self.rendersOnly {
             unsent = UnsentWalkthroughs.load()
             if !unsent.isEmpty { NSLog("[scout-safe-send] %d recordings were not delivered, listed in the menu", unsent.count) }
+            pending = Dictionary(PendingWalkthroughs.load().map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             connectNotes()
+            let keptPartials = Set(pending.keys).union(FinalizeJournal.ids()).union(unsent.map(\.id))
+            let keptSessions = FinalizeJournal.protectedSessions()
             Task.detached(priority: .background) {
                 let resolution = ScoutDataRoot.current
                 NSLog("[scout-data] root %@ (%@), pruning %@", resolution.root.path, resolution.reason, resolution.allowsPruning ? "on" : "off")
-                ScoutPaths.prune()
+                ScoutPaths.prune(keeping: keptSessions)
                 if resolution.allowsPruning {
-                    WalkthroughBundle.sweepPartials { NSLog("[scout-prune] %@", $0) }
+                    WalkthroughBundle.sweepPartials(keeping: keptPartials) { NSLog("[scout-prune] %@", $0) }
                 }
             }
+            recoverPending()
         }
         if let pane = SettingsView.requestedPane, let directory = SnapshotMode.directory {
             Task { await SnapshotMode.captureSettings(model: self, into: directory, pane: pane) }
@@ -196,6 +200,8 @@ final class AppModel {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = ClipboardDrill.fixture {
             Task { await ClipboardDrill.run(model: self, fixtureURL: fixture) }
+        } else if let fixture = FinalizeDrill.fixture {
+            Task { await FinalizeDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = BasketDrill.fixture {
             Task { await BasketDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = SimulationMode.walkthroughFixture {
@@ -467,6 +473,8 @@ final class AppModel {
                 let spoken = session.ledger.utterances.map(\.text).joined(separator: " ")
                 openPicker(for: nil, expecting: walkthrough.bundle.id, pressedAt: pressed, feedback: TargetSuggestions.feedback(transcript: spoken, context: session.ledger.contexts.last?.context ?? session.context), debug: session.debug?.directory)
             }
+            walkthrough.sessionDirectory = session.directory
+            track(walkthrough.bundle.id, directory: walkthrough.bundle.partialDirectory)
             Task { await finishWalkthrough(walkthrough, of: session, pressedAt: pressed, handedOff: handedOff) }
             return
         }
@@ -520,21 +528,25 @@ final class AppModel {
             handedOff?()
             walkthroughReady(finished)
         } catch {
-            walkthrough.discard()
-            basketing.remove(walkthrough.bundle.id)
-            if queuedSends.removeValue(forKey: walkthrough.bundle.id) != nil {
-                NSLog("[scout-safe-send] queued send for %@ dropped: the walkthrough couldn't be saved", walkthrough.bundle.id)
-            }
+            let id = walkthrough.bundle.id
+            track(id, directory: walkthrough.bundle.partialDirectory)
+            basketing.remove(id)
+            queuedSends.removeValue(forKey: id)
+            dismissedWhileFinishing.remove(id)
             lastWalkthrough = nil
             walkthroughProblem = "The walkthrough couldn't be saved: \(error)"
-            if pickerWalkthroughID == walkthrough.bundle.id {
-                picker.model.failed("The walkthrough couldn't be saved.")
+            finishDebug(of: session)
+            finalizeFailed(id, error: error)
+            if pickerWalkthroughID == id {
+                picker.model.failed("The walkthrough couldn't be saved. It's in the menu to try again.")
                 if picker.model.isBound {
-                    lastDeliveryLine = "The walkthrough couldn't be saved, so nothing was added to the review."
+                    lastDeliveryLine = "The walkthrough couldn't be saved, so nothing was added to the review. It's in the menu to try again."
                     picker.model.confirm(lastDeliveryLine ?? "", caution: true)
                     picker.close(after: .seconds(4))
                 }
             }
+            stackChanged()
+            return
         }
         stackChanged()
         finishDebug(of: session, walkthrough: lastWalkthrough?.walkthrough.id == walkthrough.bundle.id ? lastWalkthrough : nil)
@@ -594,6 +606,8 @@ final class AppModel {
     @ObservationIgnored private var inFlight: [Int: UnsentWalkthrough] = [:]
     @ObservationIgnored private var queuedSends: [String: QueuedSend] = [:]
     @ObservationIgnored private var dismissedWhileFinishing: Set<String> = []
+    @ObservationIgnored private var pending: [String: PendingWalkthrough] = [:]
+    @ObservationIgnored private(set) var refinalizing: Set<String> = []
     @ObservationIgnored private var deliveryCount = 0
     @ObservationIgnored private var quitWaiting = false
     @ObservationIgnored private var quitForced = false
@@ -927,6 +941,7 @@ final class AppModel {
         guard let finished = picker.model.walkthrough else {
             guard let id = pickerWalkthroughID else { return }
             queuedSends[id] = QueuedSend(target: target, mode: mode, viaApiary: viaApiary, bound: false, intent: intent, reason: reason)
+            track(id)
             NSLog("[scout-safe-send] queued %@ for %@:%@ as %@ until the recording finishes", id, target.kind, target.id, intent.rawValue)
             return
         }
@@ -936,7 +951,9 @@ final class AppModel {
     func walkthroughReady(_ finished: FinishedWalkthrough) {
         let id = finished.walkthrough.id
         if basketing.remove(id) != nil {
-            if !basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
+            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
+                untrack(id)
+            } else {
                 notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: finished.walkthrough.title ?? "Walkthrough", target: "the basket", reason: basket.saveProblem ?? "The basket couldn't be saved", at: Date()))
             }
             return
@@ -1124,6 +1141,7 @@ final class AppModel {
     }
 
     private func delivered(_ id: String) {
+        untrack(id)
         notes.settled(id, delivered: true)
         canvas.delivered(id)
         guard unsent.contains(where: { $0.id == id }) else { return }
@@ -1154,6 +1172,7 @@ final class AppModel {
     }
 
     private func notDelivered(_ record: UnsentWalkthrough) {
+        if record.needsFinalize != true { untrack(record.id) }
         unsent.removeAll { $0.id == record.id }
         unsent.insert(record, at: 0)
         if UnsentWalkthroughs.save(unsent) { notes.settled(record.id, delivered: false) }
@@ -1174,6 +1193,12 @@ final class AppModel {
     func dismissUnsent(_ record: UnsentWalkthrough) {
         unsent.removeAll { $0.id == record.id }
         UnsentWalkthroughs.save(unsent)
+        guard record.needsFinalize == true else { return }
+        untrack(record.id)
+        if let session = FinalizeJournal.load(record.id)?.sessionDirectory {
+            try? FileManager.default.removeItem(at: session.appendingPathComponent("media", isDirectory: true))
+        }
+        FinalizeJournal.remove(record.id)
     }
 
     func revealUnsent(_ record: UnsentWalkthrough) {
@@ -1260,10 +1285,139 @@ final class AppModel {
             keepUnsent(finished)
         } else if let id = pickerWalkthroughID {
             dismissedWhileFinishing.insert(id)
+            track(id)
         }
         picker.model.confirm("Not sent. It's in the menu to send or copy", caution: true)
         picker.compact()
         picker.close(after: .milliseconds(1400))
+    }
+
+    private func track(_ id: String, directory: URL? = nil) {
+        var entry = pending[id] ?? PendingWalkthrough(id: id, directory: directory ?? WalkthroughBundle(id: id, root: WalkthroughBundle.defaultRoot()).partialDirectory, at: Date())
+        if let directory { entry.directory = directory }
+        if let send = queuedSends[id] {
+            entry.record(send)
+        } else if basketing.contains(id) {
+            entry.choice = .basket
+        } else if dismissedWhileFinishing.contains(id) {
+            entry.choice = .dismissed
+        }
+        guard pending[id] != entry else { return }
+        pending[id] = entry
+        PendingWalkthroughs.save(Array(pending.values))
+    }
+
+    private func untrack(_ id: String) {
+        guard pending.removeValue(forKey: id) != nil else { return }
+        PendingWalkthroughs.save(Array(pending.values))
+    }
+
+    private func finalizeFailed(_ id: String, error: Error) {
+        let entry = pending[id]
+        let directory = entry?.directory ?? WalkthroughBundle(id: id, root: WalkthroughBundle.defaultRoot()).partialDirectory
+        let target = switch entry?.choice ?? PendingWalkthrough.Choice.none {
+        case .send: entry?.target?.title ?? ""
+        case .clipboard: "the clipboard"
+        case .basket: "the basket"
+        default: ""
+        }
+        let canRetry = FinalizeJournal.load(id) != nil
+        let reason = canRetry ? "Couldn't finish saving it: \(error)" : "Couldn't finish saving it, and there's nothing left to rebuild it from: \(error)"
+        NSLog("[scout-finalize] %@ failed to finalize (%@): %@", id, canRetry ? "kept for Retry" : "no state", String(describing: error))
+        notDelivered(UnsentWalkthrough(id: id, directory: directory, title: entry?.title ?? "Walkthrough", target: target, reason: reason, at: Date(), needsFinalize: canRetry ? true : nil))
+    }
+
+    private func recoverPending() {
+        let failed = Set(unsent.filter { $0.needsFinalize == true }.map(\.id))
+        let ids = Set(pending.keys).union(FinalizeJournal.ids()).subtracting(failed)
+        guard !ids.isEmpty else { return }
+        NSLog("[scout-finalize] %d recordings were interrupted while finishing or before they were sent; recovering", ids.count)
+        for id in ids.sorted() {
+            let finalDirectory = WalkthroughBundle(id: id, root: FinalizeJournal.load(id)?.root ?? WalkthroughBundle.defaultRoot()).directory
+            if let finished = UnsentWalkthroughs.finished(UnsentWalkthrough(id: id, directory: finalDirectory, title: "", target: "", reason: "", at: Date())) {
+                FinalizeJournal.remove(id)
+                resume(id, finished: finished, interactive: false)
+            } else if FinalizeJournal.load(id) != nil {
+                Task { await refinalize(id, interactive: false) }
+            } else {
+                let entry = pending[id]
+                notDelivered(UnsentWalkthrough(id: id, directory: entry?.directory ?? finalDirectory, title: entry?.title ?? "Walkthrough", target: "", reason: "Scout quit before it started saving it; only the partial folder is left", at: Date()))
+            }
+        }
+    }
+
+    private func refinalize(_ id: String, interactive: Bool) async {
+        guard !refinalizing.contains(id), let state = FinalizeJournal.load(id) else { return }
+        refinalizing.insert(id)
+        defer { refinalizing.remove(id) }
+        if pending[id] == nil {
+            pending[id] = PendingWalkthrough(id: id, directory: WalkthroughBundle(id: id, root: state.root).partialDirectory, at: Date())
+            PendingWalkthroughs.save(Array(pending.values))
+        }
+        NSLog("[scout-finalize] %@ finishing again from its saved state (%@)", id, interactive ? "Retry" : "relaunch")
+        let recorder = WalkthroughRecorder(restoring: state)
+        do {
+            let outcome = try await recorder.finish(at: state.end, sources: state.sources)
+            let finished = FinishedWalkthrough(directory: outcome.directory, walkthrough: outcome.walkthrough, timings: outcome.timings)
+            if let session = state.sessionDirectory {
+                let media = session.appendingPathComponent("media", isDirectory: true)
+                Task.detached(priority: .background) { try? FileManager.default.removeItem(at: media) }
+            }
+            if lastWalkthrough == nil || interactive { lastWalkthrough = finished }
+            unsent.removeAll { $0.id == id }
+            UnsentWalkthroughs.save(unsent)
+            NSLog("[scout-finalize] %@ finished after %@", id, interactive ? "Retry" : "relaunch")
+            resume(id, finished: finished, interactive: interactive)
+        } catch {
+            finalizeFailed(id, error: error)
+        }
+    }
+
+    private func resume(_ id: String, finished: FinishedWalkthrough, interactive: Bool) {
+        let entry = pending[id] ?? PendingWalkthrough(id: id, directory: finished.directory, at: Date())
+        let title = finished.walkthrough.title ?? "Walkthrough"
+        func keep(_ target: String, _ reason: String) {
+            notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: title, target: target, reason: reason, at: Date()))
+        }
+        NSLog("[scout-finalize] %@ resuming its choice: %@", id, entry.choice.rawValue)
+        switch entry.choice {
+        case .send:
+            guard let send = entry.queued else {
+                keep("", "Scout quit before it was sent")
+                return
+            }
+            deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound, intent: send.intent, reason: send.reason)
+        case .clipboard:
+            if interactive, WalkthroughPasteboard.put(finished.directory, walkthrough: finished.walkthrough, intent: entry.intent ?? .polish) {
+                delivered(id)
+            } else {
+                keep("the clipboard", "Scout quit before it went on the clipboard")
+            }
+        case .basket:
+            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
+                untrack(id)
+            } else {
+                keep("the basket", basket.saveProblem ?? "The basket couldn't be saved")
+            }
+        case .dismissed:
+            keep("", "Closed without choosing a destination")
+        case .none:
+            if interactive {
+                untrack(id)
+                openPicker(for: finished, expecting: id, pressedAt: .now)
+            } else {
+                keep("", "Scout quit before you chose a destination")
+            }
+        }
+    }
+
+    func retryFinalize(_ record: UnsentWalkthrough) {
+        guard !isScouting else { return }
+        guard FinalizeJournal.load(record.id) != nil else {
+            NSSound.beep()
+            return
+        }
+        Task { await refinalize(record.id, interactive: true) }
     }
 
     private func keepUnsent(_ finished: FinishedWalkthrough) {
@@ -1283,6 +1437,7 @@ final class AppModel {
             picker.model.confirm("On the clipboard")
         } else if let id = pickerWalkthroughID {
             queuedSends[id] = QueuedSend(target: TargetPickerModel.clipboard, mode: .send, viaApiary: false, bound: false, intent: intent, reason: .user)
+            track(id)
             picker.model.confirm("Goes on the clipboard when the recording is ready")
         }
         picker.compact()

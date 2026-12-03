@@ -161,7 +161,7 @@ enum SimulationMode {
     }
 
     static var isRunning: Bool {
-        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || ClipboardDrill.fixture != nil || BasketDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
+        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || ClipboardDrill.fixture != nil || FinalizeDrill.fixture != nil || BasketDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
     }
 
     static var panelSharing: NSWindow.SharingType {
@@ -762,6 +762,13 @@ enum SimulationMode {
         }
         NSApp.terminate(nil)
     }
+
+    static var finalizeHold: Double? {
+        guard !ScoutDataRoot.current.isRelease, let value = argument("finalize-hold-seconds").flatMap(Double.init), value > 0 else { return nil }
+        return value
+    }
+
+    static var failsFinalize = !ScoutDataRoot.current.isRelease && ProcessInfo.processInfo.arguments.contains("--fail-finalize")
 
     static var walkthroughFinishDelay: Duration? {
         guard !ScoutDataRoot.current.isRelease, let value = argument("walkthrough-finish-delay-ms").flatMap(Int.init), value > 0 else { return nil }

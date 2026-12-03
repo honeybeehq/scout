@@ -16,6 +16,7 @@ enum ClipboardDrill {
     private static var phase: String { argument("clipboard-phase") ?? "bridge" }
     private static var target: String { argument("clipboard-target") ?? "scout" }
     private static var failing: String { argument("clipboard-failing") ?? "pollinate" }
+    private static var failingProof: String { argument("clipboard-failing-proof") ?? "proof-fail" }
     private static var payloads: URL? { argument("clipboard-payloads").map { URL(fileURLWithPath: $0) } }
 
     private static var events: [[String: Any]] = []
@@ -152,6 +153,15 @@ enum ClipboardDrill {
                 row["ok"] = row["finishing"] as? Bool == true && (row["confirmation"] as? String ?? "").contains("clipboard")
                 return row
             })
+            cases.append(await drill.check("⌘↩ on Clipboard only", expect: .drop) {
+                guard await drill.record() else { return ["error": "no recording"] }
+                model.picker.post(.shortcut(model.preferences.immediateShortcut))
+                await waitFor(3) { model.picker.model.confirmation != nil }
+                var row: [String: Any] = ["confirmation": model.picker.model.confirmation ?? ""]
+                try? await Task.sleep(for: .milliseconds(900))
+                row["ok"] = row["confirmation"] as? String == "On the clipboard" && (NSPasteboard.general.string(forType: .string) ?? "").hasPrefix("Scout · immediate")
+                return row
+            })
         case "basket":
             cases.append(await drill.check("basket batch", expect: .unchanged) {
                 var row = await drill.basketBatch()
@@ -209,6 +219,45 @@ enum ClipboardDrill {
                 var row = await drill.writtenNote()
                 row["ok"] = row["route"] as? String == "apiary" && (row["problem"] as? String ?? "").isEmpty
                 row["wantsSend"] = true
+                return row
+            })
+            cases.append(await drill.check("⌘⌥X note to Clipboard only", expect: .drop) {
+                var row = await drill.writtenNote(toClipboard: true)
+                row["ok"] = row["confirmation"] as? String == "On the clipboard"
+                return row
+            })
+            cases.append(await drill.check("esc while the recording is finishing", expect: .unchanged) {
+                let before = model.lastWalkthrough?.walkthrough.id
+                guard await drill.stop() else { return ["error": "no recording"] }
+                let id = model.pickerWalkthroughID
+                await waitFor(5) { model.picker.model.source != .loading }
+                var row: [String: Any] = ["finishing": model.picker.model.phase == .finishing]
+                model.picker.post(.escape)
+                await waitFor(2) { model.picker.model.confirmation != nil }
+                row["confirmation"] = model.picker.model.confirmation ?? ""
+                await waitFor(90) { model.lastWalkthrough != nil && model.lastWalkthrough?.walkthrough.id != before }
+                await waitFor(3) { model.unsent.contains { $0.id == id } }
+                row["unsent"] = model.unsent.map { ["title": $0.title, "target": $0.target, "reason": $0.reason] }
+                row["ok"] = row["finishing"] as? Bool == true && model.unsent.contains { $0.id == id && $0.target.isEmpty }
+                drill.menu("esc-while-finishing")
+                return row
+            })
+            cases.append(await drill.check("proof review that fails", expect: .unchanged) {
+                var finished = false
+                let proof = ApiaryTarget(kind: "proof", id: ClipboardDrill.failingProof, sessionID: nil, title: "the proof")
+                model.startScouting(inputFile: drill.audio, result: .walkthrough, target: proof) { finished = true }
+                guard model.session != nil else { return ["error": "no recording"] }
+                await waitFor(120) { finished }
+                try? await Task.sleep(for: .milliseconds(800))
+                model.stopScouting()
+                let id = model.pickerWalkthroughID
+                await waitFor(90) { model.lastDeliveryLine != nil }
+                var row: [String: Any] = ["line": model.lastDeliveryLine ?? "", "confirmation": model.picker.model.confirmation ?? ""]
+                drill.shot("proof-failed")
+                await waitFor(3) { model.unsent.contains { $0.id == id } }
+                row["unsent"] = model.unsent.map { ["title": $0.title, "target": $0.target, "reason": $0.reason] }
+                row["ok"] = (row["line"] as? String ?? "").hasPrefix("Not added") && model.unsent.contains { $0.id == id && $0.target == "the proof" }
+                try? await Task.sleep(for: .seconds(4))
                 return row
             })
         }
@@ -339,7 +388,7 @@ enum ClipboardDrill {
             return row
         }
 
-        func writtenNote() async -> [String: Any] {
+        func writtenNote(toClipboard: Bool = false) async -> [String: Any] {
             let notes = model.notes
             notes.simulateHotkey()
             await ClipboardDrill.waitFor(2) { notes.aim.isActive || notes.card.isOpen }
@@ -350,8 +399,19 @@ enum ClipboardDrill {
             try? notes.card.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("note-card.png"))
             notes.send(immediate: false)
             await ClipboardDrill.waitFor(5) { picker.isOpen }
-            var row = await send(ClipboardDrill.target, from: .apiary)
-            row["note"] = "typed note sent through the picker"
+            guard toClipboard else {
+                var row = await send(ClipboardDrill.target, from: .apiary)
+                row["note"] = "typed note sent through the picker"
+                return row
+            }
+            await ClipboardDrill.waitFor(5) { picker.model.source != .loading }
+            guard let index = picker.model.filtered.firstIndex(where: { $0.kind == TargetPickerModel.clipboardKind }) else { return ["error": "no Clipboard only row"] }
+            picker.model.select(index)
+            try? await Task.sleep(for: .milliseconds(150))
+            picker.post(.enter)
+            await ClipboardDrill.waitFor(3) { picker.model.confirmation != nil || picker.model.problem != nil }
+            let row: [String: Any] = ["note": "typed note to Clipboard only", "confirmation": picker.model.confirmation ?? "", "problem": picker.model.problem ?? "", "draftAfter": notes.text]
+            try? await Task.sleep(for: .milliseconds(900))
             return row
         }
 

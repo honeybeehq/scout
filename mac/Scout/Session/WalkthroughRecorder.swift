@@ -8,7 +8,7 @@ final class WalkthroughRecorder {
         let timings: [String: Double]
     }
 
-    struct Sources {
+    struct Sources: Codable {
         var screen: Walkthrough.Grant?
         var microphone: Walkthrough.Grant
         var accessibility: Walkthrough.Grant
@@ -34,6 +34,8 @@ final class WalkthroughRecorder {
     private var finishing = false
     private(set) var failedFrames = 0
     private var transcriptEngine: String?
+    var sessionDirectory: URL?
+    private var restored = false
 
     init(startedAt: Date, root: URL = WalkthroughBundle.defaultRoot()) {
         let id = WalkthroughBundle.newID(at: startedAt)
@@ -41,6 +43,16 @@ final class WalkthroughRecorder {
         builder = WalkthroughBuilder(id: id, startedAt: startedAt)
         prepared = (try? bundle.prepare()) != nil
         enqueue(builder.start())
+    }
+
+    init(restoring state: FinalizeState) {
+        bundle = WalkthroughBundle(id: state.id, root: state.root)
+        builder = state.builder
+        media = state.media?.media
+        transcriptEngine = state.transcriptEngine
+        sessionDirectory = state.sessionDirectory
+        prepared = (try? bundle.prepare()) != nil
+        restored = true
     }
 
     var hasMedia: Bool { media != nil }
@@ -107,7 +119,14 @@ final class WalkthroughRecorder {
         var timings: [String: Double] = [:]
         let started = ContinuousClock.now
         func mark(_ name: String) { timings[name] = (ContinuousClock.now - started).seconds }
-        let planned = builder.finish(at: end)
+        let journaled = FinalizeJournal.save(FinalizeState(id: bundle.id, root: bundle.root, sessionDirectory: sessionDirectory, builder: builder, end: end, sources: sources, transcriptEngine: transcriptEngine, media: media?.snapshot, startedAt: Date()))
+        NSLog("[scout-finalize] %@ finalizing%@", bundle.id, journaled ? ", state saved" : ", state NOT saved")
+        if let hold = SimulationMode.finalizeHold {
+            NSLog("[scout-finalize] drill: holding %@ for %.1f s", bundle.id, hold)
+            try? await Task.sleep(for: .seconds(hold))
+        }
+        let missing = restored ? builder.uncapturedFrames : []
+        let planned = missing + builder.finish(at: end)
         finishing = true
         if media != nil {
             for lane in 0..<Self.finishLanes {
@@ -150,7 +169,11 @@ final class WalkthroughRecorder {
             microphone: sources.microphoneSummary
         ))
         mark("build")
+        if SimulationMode.failsFinalize {
+            throw WalkthroughBundle.WriteError.sync("drill: injected finalize error", 5)
+        }
         let directory = try bundle.finish(walkthrough)
+        FinalizeJournal.remove(bundle.id)
         let game = directory.appendingPathComponent("game-latest.json")
         if let attachments = try? TaskComposer.attachGameState(from: game, into: directory),
            let block = try? TaskComposer.gameStateBlock(in: directory) {
