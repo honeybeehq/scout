@@ -62,6 +62,10 @@ final class NoteCardController {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.panel?.isKeyWindow == true else { return }
             self.notes?.focusToken += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(30)) { [weak self] in
+                guard let editor = self?.panel?.firstResponder as? NSTextView else { return }
+                editor.setSelectedRange(NSRange(location: (editor.string as NSString).length, length: 0))
+            }
         }
     }
 
@@ -293,7 +297,7 @@ struct NoteCardView: View {
             Spacer(minLength: 6)
             Button { notes.send(immediate: false) } label: {
                 HStack(spacing: 6) {
-                    Text("Send")
+                    Text("Send…")
                     KeyHint("↩", emphasized: true)
                 }
             }

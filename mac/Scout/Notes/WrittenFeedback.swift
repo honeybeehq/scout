@@ -266,6 +266,7 @@ final class WrittenFeedback {
             self?.content = fetched
         }
         aim.onFinish = { [weak self] result in self?.aimFinished(result) }
+        if card.isOpen { card.hide() }
         aim.begin(adding: adding)
     }
 
