@@ -161,7 +161,7 @@ enum SimulationMode {
     }
 
     static var isRunning: Bool {
-        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
+        audioFile != nil || reopensLatest || deliveryCheck != nil || walkthroughFixture != nil || QueuedSendDrill.fixture != nil || BasketDrill.fixture != nil || CaptureUXDemo.outputDirectory != nil || ExpandKeyCheck.outputDirectory != nil || HeroDemo.outputDirectory != nil
     }
 
     static var panelSharing: NSWindow.SharingType {

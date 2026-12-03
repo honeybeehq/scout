@@ -146,6 +146,12 @@ final class Preferences {
         didSet { defaults.set(try? JSONEncoder().encode(immediateShortcut), forKey: "delivery.immediateShortcut") }
     }
 
+    var basketQuietMinutes: Int {
+        didSet { defaults.set(basketQuietMinutes, forKey: "basket.quietMinutes") }
+    }
+
+    static let basketQuietChoices = [0, 5, 10, 15, 30, 60]
+
     var includeClips: Bool {
         didSet { defaults.set(includeClips, forKey: "capture.includeClips") }
     }
@@ -205,6 +211,7 @@ final class Preferences {
             "delivery.autoSendDelay": 5.0,
             "delivery.defaultAgent": "claude",
             "capture.includeClips": true,
+            "basket.quietMinutes": 0,
             "scouting.segmentation": Segmentation.automatic.rawValue,
             "review.opening": ReviewOpening.whenNeeded.rawValue,
             "appearance.uiSize": UISize.standard.rawValue,
@@ -220,6 +227,7 @@ final class Preferences {
         defaultAgent = defaults.string(forKey: "delivery.defaultAgent") ?? "claude"
         immediateShortcut = defaults.data(forKey: "delivery.immediateShortcut").flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) } ?? .immediateSend
         includeClips = defaults.bool(forKey: "capture.includeClips")
+        basketQuietMinutes = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--basket-quiet-minutes=") }.flatMap { Int($0.dropFirst("--basket-quiet-minutes=".count)) } ?? defaults.integer(forKey: "basket.quietMinutes")
         segmentation = Segmentation(rawValue: defaults.string(forKey: "scouting.segmentation") ?? "") ?? .automatic
         reviewOpening = ReviewOpening(rawValue: defaults.string(forKey: "review.opening") ?? "") ?? .whenNeeded
         keepsDebugData = defaults.bool(forKey: "debug.keepData")

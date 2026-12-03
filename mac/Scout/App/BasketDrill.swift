@@ -1,0 +1,272 @@
+import AppKit
+import ScoutCore
+import SwiftUI
+
+enum BasketDrill {
+    static var fixture: URL? {
+        guard !ScoutDataRoot.current.isRelease else { return nil }
+        return argument("basket-drill").map { URL(fileURLWithPath: $0) }
+    }
+
+    private static func argument(_ name: String) -> String? {
+        let prefix = "--\(name)="
+        return ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
+    private static var scenario: String { argument("basket-scenario") ?? "dogfood" }
+    private static var voiceExpect: String? { argument("basket-voice-expect") }
+    private static var deliveryLog: URL? { argument("basket-log").map { URL(fileURLWithPath: $0) } }
+    private static var paceMs: Int { Int(argument("basket-pace-ms") ?? "") ?? 120 }
+
+    private static var events: [[String: Any]] = []
+    private static let began = Date()
+
+    private static func note(_ text: String, _ extra: [String: Any] = [:]) {
+        var row = extra
+        row["t"] = Int(Date().timeIntervalSince(began) * 1000)
+        row["event"] = text
+        events.append(row)
+        NSLog("[scout-drill] %@", text)
+    }
+
+    private static func waitFor(_ seconds: Double, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+    }
+
+    private static func delivered() -> [String] {
+        guard let deliveryLog, let text = try? String(contentsOf: deliveryLog, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    struct Note {
+        var id: String
+        var text: String
+        var app: String
+        var url: String?
+        var expect: String
+    }
+
+    static let notes: [Note] = [
+        Note(id: "note-apiary-unread", text: "Apiary inbox: the unread dot is hard to see in dark mode, make it brighter.", app: "Apiary", url: nil, expect: "apiary"),
+        Note(id: "note-polytext-toggle", text: "Polytext pricing page: the annual toggle jumps a few pixels when you click it.", app: "Safari", url: "https://polytext.app/pricing", expect: "polytext"),
+        Note(id: "note-apiary-accept", text: "On the Apiary proof card the Accept button should be the primary action, not Comment.", app: "Apiary", url: nil, expect: "apiary"),
+        Note(id: "note-polytext-total", text: "Polytext billing: the invoice table needs a total row at the bottom.", app: "Safari", url: "https://polytext.app/billing", expect: "polytext"),
+        Note(id: "note-inbox-spacing", text: "Inbox rows feel cramped compared to the Polytext list. Loosen the row spacing.", app: "Apiary", url: nil, expect: "apiary"),
+    ]
+
+    static func run(model: AppModel, fixtureURL: URL) async {
+        let output = SimulationMode.outputDirectory
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let shape = model.basketPanel.model.shape.rawValue
+        var report: [String: Any] = ["scenario": scenario, "shape": shape, "undoSeconds": TargetPickerModel.undoSeconds, "deliveriesAtStart": delivered(), "basketAtLaunch": model.basket.items.map(\.id), "collecting": model.basket.isOn, "quietMinutes": model.preferences.basketQuietMinutes]
+        func write() {
+            report["events"] = events
+            report["deliveries"] = delivered()
+            report["basketNow"] = model.basket.items.map { ["id": $0.id, "destination": $0.assignment?.destination.title ?? "", "reason": $0.assignment?.reason.rawValue ?? "", "batch": $0.batchId ?? "", "problem": $0.problem ?? ""] }
+            report["timings"] = model.basketTimings
+            if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: output.appendingPathComponent("basket-\(scenario)-\(shape).json"))
+            }
+        }
+        let drill = Drill(model: model, output: output)
+        try? await Task.sleep(for: .seconds(1))
+        model.basket.isOn = true
+        drill.menu("0-launch")
+        switch scenario {
+        case "fill":
+            await drill.fill(fixtureURL: fixtureURL)
+            drill.menu("1-filled", both: true)
+            report["filled"] = model.basket.items.map(\.id)
+            note("basket filled, waiting to be killed", ["count": model.basket.count])
+            write()
+            try? await Task.sleep(for: .seconds(600))
+        case "quiet", "quiet-off":
+            for item in notes.prefix(3) { drill.addNote(item) }
+            note("added 3 notes", ["quietMinutes": model.preferences.basketQuietMinutes])
+            let before = delivered().count
+            let deadline = Date().addingTimeInterval(Double(argument("basket-quiet-wait") ?? "") ?? 40)
+            var noticed = false
+            while Date() < deadline {
+                if !noticed, model.basketPanel.model.pending?.automatic == true {
+                    noticed = true
+                    note("quiet notice shown")
+                    try? await Task.sleep(for: .milliseconds(500))
+                    drill.shot("quiet-notice", both: true)
+                }
+                if model.basket.count == 0 { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .seconds(2))
+            report["noticeShown"] = noticed
+            report["newDeliveries"] = Array(delivered().dropFirst(before))
+            report["basketEmptied"] = model.basket.count == 0
+            drill.menu("quiet-after", both: true)
+        default:
+            if scenario != "after-kill" {
+                await drill.fill(fixtureURL: fixtureURL)
+            } else {
+                note("relaunched after SIGKILL", ["count": model.basket.count, "ids": model.basket.items.map(\.id)])
+            }
+            drill.menu("1-filled", both: true)
+            let before = delivered().count
+            report["send"] = await drill.sendBatch(immediate: scenario == "immediate")
+            report["newDeliveries"] = Array(delivered().dropFirst(before))
+            report["basketAfterSend"] = model.basket.count
+            drill.menu("5-sent", both: true)
+            write()
+            await model.refreshDrops()
+            report["tallyAfterSend"] = drill.tally()
+            note("waiting for handled", ["dropIds": model.drops.records.map(\.dropId)])
+            try? model.drops.records.map(\.dropId).joined(separator: "\n").write(to: output.appendingPathComponent("drop-ids.txt"), atomically: true, encoding: .utf8)
+            let deadline = Date().addingTimeInterval(Double(argument("basket-handled-wait") ?? "") ?? 60)
+            while Date() < deadline {
+                await model.refreshDrops()
+                let tally = model.drops.tally
+                if tally.dropped > 0, tally.closed == tally.dropped { break }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            report["tallyAfterHandled"] = drill.tally()
+            drill.menu("6-handled", both: true)
+        }
+        write()
+        NSApp.terminate(nil)
+    }
+
+    private struct Drill {
+        var model: AppModel
+        var output: URL
+
+        var panel: BasketPanelController { model.basketPanel }
+        var send: BasketSendModel { model.basketPanel.model }
+
+        func tally() -> [String: Any] {
+            let value = model.drops.tally
+            return ["dropped": value.dropped, "handled": value.handled, "dismissed": value.dismissed, "summary": value.summary]
+        }
+
+        func fill(fixtureURL: URL) async {
+            if let fixture = try? WalkthroughFixture.load(fixtureURL) {
+                let before = model.basket.count
+                var finished = false
+                model.startScouting(inputFile: fixture.audio, result: .walkthrough) { finished = true }
+                await BasketDrill.waitFor(120) { finished }
+                try? await Task.sleep(for: .milliseconds(800))
+                model.stopScouting()
+                let pickerOpened = model.picker.isOpen
+                await BasketDrill.waitFor(90) { model.basket.count > before }
+                try? await Task.sleep(for: .milliseconds(200))
+                shot("0-added-toast")
+                note("voice capture went to the basket", ["count": model.basket.count, "pickerOpened": pickerOpened || model.picker.isOpen, "transcript": model.basket.items.last?.excerpt ?? ""])
+            } else {
+                note("fixture missing, no voice capture")
+            }
+            for item in notes {
+                addNote(item)
+                try? await Task.sleep(for: .milliseconds(150))
+            }
+            note("filled", ["count": model.basket.count])
+        }
+
+        func addNote(_ item: Note) {
+            let formatter = ISO8601DateFormatter()
+            formatter.timeZone = .current
+            let capture = ScoutEnvelope.Capture.written(id: item.id, capturedAt: formatter.string(from: Date()), typed: item.text, images: [], context: ScoutEnvelope.Context(app: item.app, bundleId: item.app == "Safari" ? "com.apple.Safari" : "com.honeybee.apiary", url: item.url, windowTitle: item.app == "Safari" ? "Polytext" : "Apiary"))
+            model.basket.add(captures: [capture], context: BasketContext(source: .written))
+        }
+
+        func expected(_ item: BasketItem) -> String? {
+            if let note = BasketDrill.notes.first(where: { $0.id == item.id }) { return note.expect }
+            return BasketDrill.voiceExpect
+        }
+
+        func groupKey(of id: String) -> String? {
+            send.groups.first { $0.items.contains { $0.id == id } }?.target.title.lowercased()
+        }
+
+        func post(_ key: PickerKey) async {
+            panel.post(key)
+            try? await Task.sleep(for: .milliseconds(BasketDrill.paceMs))
+        }
+
+        func sendBatch(immediate: Bool) async -> [String: Any] {
+            var result: [String: Any] = [:]
+            let opened = Date()
+            model.openBasket()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            let readyMs = Int(Date().timeIntervalSince(opened) * 1000)
+            try? await Task.sleep(for: .milliseconds(300))
+            shot("2-resolved", both: true)
+            let initial = send.groups.map { group in ["destination": group.target.title, "reason": group.reason.rawValue, "items": group.items.map(\.id)] as [String: Any] }
+            result["initialGroups"] = initial
+            result["openToReadyMs"] = readyMs
+            var wrong: [String] = []
+            for item in send.items {
+                if let want = expected(item), groupKey(of: item.id)?.contains(want) != true { wrong.append(item.id) }
+            }
+            result["misgrouped"] = wrong
+            note("resolved", ["groups": initial.count, "misgrouped": wrong])
+            send.keystrokes = 0
+            let fixStarted = Date()
+            for id in wrong {
+                guard let want = send.items.first(where: { $0.id == id }).flatMap(expected) else { continue }
+                var guardRail = 0
+                while send.selection != id, guardRail < 20 {
+                    await post(.down)
+                    guardRail += 1
+                }
+                guardRail = 0
+                while groupKey(of: id)?.contains(want) != true, guardRail < 12 {
+                    await post(send.shape == .sheet ? .tab : PickerKey(code: 124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!)))
+                    guardRail += 1
+                }
+                note("fixed \(id)", ["now": groupKey(of: id) ?? ""])
+            }
+            result["fixKeystrokes"] = send.keystrokes
+            result["fixMs"] = Int(Date().timeIntervalSince(fixStarted) * 1000)
+            try? await Task.sleep(for: .milliseconds(300))
+            shot("3-fixed", both: true)
+            result["finalGroups"] = send.groups.map { group in ["destination": group.target.title, "reason": group.reason.rawValue, "items": group.items.map(\.id)] as [String: Any] }
+            await post(immediate ? .shortcut(model.preferences.immediateShortcut) : .enter)
+            await BasketDrill.waitFor(2) { send.pending != nil }
+            try? await Task.sleep(for: .milliseconds(400))
+            shot("4-undo-window", both: true)
+            result["pendingIntent"] = send.pending?.intent.rawValue ?? ""
+            result["totalKeystrokes"] = send.keystrokes
+            result["clicks"] = 2
+            await BasketDrill.waitFor(TargetPickerModel.undoSeconds + 15) {
+                if case .done = send.phase { return true }
+                return false
+            }
+            if case .done(let text, let caution) = send.phase {
+                result["done"] = text
+                result["caution"] = caution
+            }
+            shot("5-done")
+            result["openToDeliveredMs"] = Int(Date().timeIntervalSince(opened) * 1000)
+            return result
+        }
+
+        func shot(_ name: String, both: Bool = false) {
+            let schemes: [NSAppearance.Name] = both ? [.darkAqua, .aqua] : [NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) ?? .darkAqua]
+            let previous = NSApp.appearance
+            for scheme in schemes {
+                if both { NSApp.appearance = NSAppearance(named: scheme) }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+                let suffix = scheme == .darkAqua ? "dark" : "light"
+                try? panel.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("basket-\(send.shape.rawValue)-\(name)-\(suffix).png"))
+            }
+            if both { NSApp.appearance = previous }
+        }
+
+        func menu(_ name: String, both: Bool = false) {
+            for scheme in both ? [ColorScheme.dark, .light] : [.dark] {
+                PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(send.shape.rawValue)-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+            }
+            let image = MenuBarIcon.image(scouting: false, basket: model.basket.count)
+            if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: output.appendingPathComponent("menubar-\(name).png"))
+            }
+        }
+    }
+}

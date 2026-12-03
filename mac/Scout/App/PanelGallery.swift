@@ -74,8 +74,8 @@ enum PanelGallery {
                 }
             }
         }
-        for (name, scouting, updateReady) in [("idle", false, false), ("idle-update", false, true), ("scouting", true, false), ("scouting-update", true, true)] {
-            let image = MenuBarIcon.image(scouting: scouting, updateReady: updateReady)
+        for (name, scouting, updateReady, basket) in [("idle", false, false, 0), ("idle-update", false, true, 0), ("scouting", true, false, 0), ("scouting-update", true, true, 0), ("idle-basket", false, false, 6), ("scouting-basket", true, false, 12)] {
+            let image = MenuBarIcon.image(scouting: scouting, updateReady: updateReady, basket: basket)
             if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: directory.appendingPathComponent("menubar-\(name).png"))
             }

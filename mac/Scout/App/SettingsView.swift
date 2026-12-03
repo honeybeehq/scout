@@ -196,6 +196,7 @@ private struct GeneralSettings: View {
                 }
                 ImmediateShortcutRow()
             }
+            BasketSection()
             SplittingSection()
             SettingsSection(title: "App") {
                 SettingRow(title: "Open Scout at login", detail: nil, divider: false) {
@@ -237,6 +238,26 @@ private struct UpdatesSection: View {
                 Button("Check for Updates…") { updates.check() }
                     .buttonStyle(SecondaryButtonStyle())
                     .disabled(!updates.canCheckNow)
+            }
+        }
+    }
+}
+
+private struct BasketSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var basket = model.basket
+        @Bindable var preferences = model.preferences
+        SettingsSection(title: "Basket") {
+            SettingRow(title: "Dogfood mode", detail: "Every capture goes straight into the basket, with no destination sheet. Send them together from the menu bar.", divider: false) {
+                Toggle("", isOn: $basket.isOn)
+                    .toggleStyle(SignalToggleStyle())
+                    .labelsHidden()
+            }
+            SettingRow(title: "Send the basket after quiet", detail: preferences.basketQuietMinutes == 0 ? "Off. The basket waits until you send it." : "After \(preferences.basketQuietMinutes) minutes with nothing new, Scout sends it to the sorted destinations. You get a few seconds to undo.") {
+                ChoiceMenu(options: Preferences.basketQuietChoices, selection: $preferences.basketQuietMinutes) { $0 == 0 ? "Off" : "\($0) min" }
+                    .onChange(of: preferences.basketQuietMinutes) { model.scheduleQuietSend() }
             }
         }
     }
