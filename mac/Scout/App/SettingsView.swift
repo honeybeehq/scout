@@ -175,6 +175,7 @@ private struct GeneralSettings: View {
         ScoutScroll {
             generalSections
         }
+        .onDisappear { model.immediateRecorder.stop() }
     }
 
     private var generalSections: some View {
@@ -487,7 +488,6 @@ private struct ImmediateShortcutField: View {
             Button(recorder.recording ? "Cancel" : "Change") { recorder.recording ? recorder.stop() : model.recordImmediateShortcut() }
                 .buttonStyle(SecondaryButtonStyle())
         }
-        .onDisappear { recorder.stop() }
         .help(recorder.recording ? "Press the new shortcut with ⌘, ⌃ or ⌥. Esc cancels." : "Change the shortcut that sends as immediate")
     }
 }
