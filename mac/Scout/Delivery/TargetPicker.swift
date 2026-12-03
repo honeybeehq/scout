@@ -138,10 +138,12 @@ final class TargetPickerModel {
     static func search(_ targets: [ApiaryTarget], query: String) -> [ApiaryTarget] {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return targets }
-        return targets.enumerated()
-            .compactMap { index, target in score(target, text: target.searchText, words: words).map { ($0, index, target) } }
-            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
-            .map(\.2)
+        var scored: [(score: Int, index: Int, target: ApiaryTarget)] = []
+        for (index, target) in targets.enumerated() {
+            if let value = score(target, text: target.searchText, words: words) { scored.append((value, index, target)) }
+        }
+        scored.sort { lhs, rhs in lhs.score == rhs.score ? lhs.index < rhs.index : lhs.score < rhs.score }
+        return scored.map { $0.target }
     }
 
     static func score(_ target: ApiaryTarget, text: String, words: [Substring]) -> Int? {
