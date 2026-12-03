@@ -1018,7 +1018,7 @@ enum CanvasDrill {
             check("the pinned bar refits when the size changes to \(size.rawValue)", fits && canvas.mode == .pinned, ["frame": bar.map { NSStringFromRect($0.frame) } ?? "nil", "need": NSStringFromSize(need)])
             let side = CanvasClearChip.size * size.scale
             let chips = NSApp.windows.filter { $0 is CanvasPanel && !($0.contentView is CanvasSurface) && !($0.contentView is CanvasToolbarHost) && $0.frame.width < 60 }
-            check("the hover × refits when the size changes to \(size.rawValue)", chips.contains { abs($0.frame.width - side) <= 0.5 }, ["chips": chips.map { NSStringFromRect($0.frame) }, "side": side])
+            check("the hover × refits when the size changes to \(size.rawValue)", chips.count == 1 && chips.allSatisfy { abs($0.frame.width - side) <= 0.5 }, ["chips": chips.map { NSStringFromRect($0.frame) }, "side": side])
         }
         canvas.chrome.onClear()
         await pause(200)
@@ -1050,7 +1050,7 @@ enum CanvasDrill {
             let scale = model.preferences.uiSize.scale
             let beside = host.convert(CGPoint(x: (toast.minX - 12) * scale, y: toast.midY * scale), to: container)
             let onToast = host.convert(CGPoint(x: toast.midX * scale, y: toast.midY * scale), to: container)
-            check("blank space beside a whiteboard toast draws on the whiteboard", container.hitTest(beside) is CanvasSurface && !(container.hitTest(onToast) is CanvasSurface), ["toast": NSStringFromRect(toast)])
+            check("blank space beside a whiteboard toast draws on the whiteboard", container.hitTest(beside) is CanvasSurface && container.hitTest(onToast).map { $0 === host || $0.isDescendant(of: host) } == true, ["toast": NSStringFromRect(toast)])
         } else {
             check("blank space beside a whiteboard toast draws on the whiteboard", false)
         }
