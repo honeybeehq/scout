@@ -34,17 +34,22 @@ final class CanvasChrome {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.dismissToast()
-            self?.onToastExpired()
         }
     }
 
     func runToastAction() {
         let run = toastRun
-        dismissToast()
+        hideToast()
         run?()
     }
 
     func dismissToast() {
+        let shown = toast != nil
+        hideToast()
+        if shown { onToastExpired() }
+    }
+
+    private func hideToast() {
         toastTask?.cancel()
         toastRun = nil
         withAnimation(.easeOut(duration: 0.2)) {

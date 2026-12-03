@@ -211,6 +211,7 @@ final class CanvasController {
         model.clearAll()
         let token = UUID()
         clearToken = token
+        clearedIDs = Set(cleared.items.map(\.id))
         if wasPinned {
             mode = .off
             hideChip()
@@ -226,6 +227,7 @@ final class CanvasController {
     }
 
     @ObservationIgnored private var clearToken: UUID?
+    @ObservationIgnored private var clearedIDs: Set<String> = []
 
     private func undoClear(_ items: [CanvasItem], repin: Bool, token: UUID) {
         guard clearToken == token else { return }
@@ -436,17 +438,36 @@ final class CanvasController {
         if let items = sentItems.removeValue(forKey: walkthroughID) {
             var sent = model.document
             sent.items = items
-            CanvasStore.archive(sent)
+            keepSent(sent, bundle: walkthroughID)
+            retireClear(touching: Set(items.map(\.id)))
             model.removeDelivered(items)
             return
         }
         let vectors = WalkthroughBundle.defaultRoot().appendingPathComponent(walkthroughID).appendingPathComponent(CanvasExport.documentName)
         guard let data = try? Data(contentsOf: vectors), let sent = try? CanvasStore.decode(data) else { return }
-        CanvasStore.archive(sent)
-        let target = sent.kind == .board ? board.model : model
-        let delivered = Set(sent.items)
-        let matching = target.items.filter { item in CanvasStore.roundTrip(item).map(delivered.contains) ?? false }
-        target.removeDelivered(matching)
+        keepSent(sent, bundle: walkthroughID)
+        if sent.kind == .board {
+            board.removeDelivered(sent.items)
+            return
+        }
+        retireClear(touching: Set(sent.items.map(\.id)))
+        model.removeDelivered(CanvasController.matching(sent.items, in: model.everything))
+    }
+
+    static func matching(_ delivered: [CanvasItem], in candidates: [CanvasItem]) -> [CanvasItem] {
+        let set = Set(delivered)
+        return candidates.filter { item in CanvasStore.roundTrip(item).map(set.contains) ?? false }
+    }
+
+    private func keepSent(_ document: CanvasDocument, bundle: String) {
+        guard !CanvasStore.archiveNow(document, into: CanvasStore.sentFolder) else { return }
+        NSLog("[scout-canvas] couldn't copy the sent drawing to Canvas/Sent; it stays in walkthrough %@", bundle)
+    }
+
+    private func retireClear(touching ids: Set<String>) {
+        guard clearToken != nil, !clearedIDs.isDisjoint(with: ids) else { return }
+        clearToken = nil
+        if chrome.toastAction == "Undo" { chrome.dismissToast() }
     }
 
     func copy() {
@@ -600,6 +621,12 @@ final class CanvasController {
 
     private func showChip() {
         guard mode == .pinned else { return }
+        chipBounds = nil
+        let side = CanvasClearChip.size * (app?.preferences.uiSize.scale ?? 1)
+        if let chip, abs(chip.frame.width - side) > 0.5 {
+            chip.orderOut(nil)
+            self.chip = nil
+        }
         if chip == nil { chip = makeChip() }
         chipTimer?.invalidate()
         chipTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -614,12 +641,17 @@ final class CanvasController {
         chip?.orderOut(nil)
     }
 
+    @ObservationIgnored private var chipBounds: (count: Int, rect: CGRect)?
+
     private func updateChip() {
         guard mode == .pinned, let chip else {
             hideChip()
             return
         }
-        let bounds = model.items.reduce(CGRect.null) { $0.union(model.bounds(of: $1)) }
+        if chipBounds?.count != model.items.count {
+            chipBounds = (model.items.count, model.items.reduce(CGRect.null) { $0.union(model.bounds(of: $1)) })
+        }
+        let bounds = chipBounds?.rect ?? .null
         guard !bounds.isNull else {
             chip.orderOut(nil)
             return

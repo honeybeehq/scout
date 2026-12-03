@@ -10,12 +10,14 @@ nonisolated enum CanvasStore {
         folder.appendingPathComponent("draft-\(kind.rawValue).json")
     }
 
+    nonisolated(unsafe) static var keepOverride: URL?
+
     static var sentFolder: URL {
-        folder.appendingPathComponent("Sent", isDirectory: true)
+        keepOverride ?? folder.appendingPathComponent("Sent", isDirectory: true)
     }
 
     static var clearedFolder: URL {
-        folder.appendingPathComponent("Cleared", isDirectory: true)
+        keepOverride ?? folder.appendingPathComponent("Cleared", isDirectory: true)
     }
 
     private static let queue = DispatchQueue(label: "scout.canvas.store", qos: .utility)

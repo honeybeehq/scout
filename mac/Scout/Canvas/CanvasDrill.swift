@@ -889,13 +889,18 @@ enum CanvasDrill {
         check("Esc dismisses the toast before anything else", canvas.chrome.toast == nil && canvas.mode == .drawing && canvas.model.items.count == drawn.count)
         canvas.model.deleteMark(near: CGPoint(x: -5000, y: -5000))
         check("⌫ over empty space removes nothing", canvas.model.items.count == drawn.count)
-        let blocker = CanvasStore.clearedFolder
-        try? FileManager.default.removeItem(at: blocker)
-        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        try? FileManager.default.createDirectory(at: CanvasStore.clearedFolder, withIntermediateDirectories: true)
+        let sentinel = CanvasStore.clearedFolder.appendingPathComponent("sentinel-earlier.json")
+        FileManager.default.createFile(atPath: sentinel.path, contents: Data("{}".utf8))
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("canvas-drill-\(UUID().uuidString)")
+        FileManager.default.createFile(atPath: scratch.path, contents: Data())
+        CanvasStore.keepOverride = scratch.appendingPathComponent("Cleared")
         canvas.chrome.onClear()
         await pause(200)
+        CanvasStore.keepOverride = nil
+        try? FileManager.default.removeItem(at: scratch)
         check("if the copy can't be kept, Clear leaves the drawing", canvas.model.items.count == drawn.count && canvas.chrome.toast?.contains("couldn't keep") == true, ["toast": canvas.chrome.toast ?? ""])
-        try? FileManager.default.removeItem(at: blocker)
+        check("the failure drill leaves earlier archives alone", FileManager.default.fileExists(atPath: sentinel.path))
         canvas.chrome.dismissToast()
         let before = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
         canvas.chrome.onClear()
@@ -909,7 +914,16 @@ enum CanvasDrill {
         canvas.chrome.runToastAction()
         check("a stale Undo can't touch newer work", canvas.model.items.map(\.id) == newer && canvas.chrome.toast == nil, ["items": canvas.model.items.count])
         canvas.model.clearAll()
-        canvas.model.restore((CanvasStore.load(.screen)?.items ?? []))
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        await pressHotkey(model, .screen)
+        canvas.chrome.onClear()
+        await pause(200)
+        canvas.chrome.dismissToast()
+        await pause(250)
+        let lingering = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.height > 60 }
+        check("dismissing the cleared toast closes its panel and gives back the keyboard", lingering.isEmpty && lingering.allSatisfy { !$0.acceptsKey }, ["visible": lingering.count])
+        await pressHotkey(model, .screen)
         await input.key(kVK_ANSI_R, "r")
         await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
         await pressHotkey(model, .screen)
@@ -918,7 +932,7 @@ enum CanvasDrill {
         await pause(200)
         if let toolbar = NSApp.windows.first(where: { $0 is CanvasPanel && $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.height > 60 }),
            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: toolbar.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: UInt16(kVK_ANSI_Z)) {
-            check("after a pinned Clear the Undo toast holds the keyboard", toolbar.isKeyWindow || (toolbar as? CanvasPanel)?.acceptsKey == true)
+            check("after a pinned Clear the Undo toast holds the keyboard", (toolbar as? CanvasPanel)?.acceptsKey == true)
             _ = toolbar.performKeyEquivalent(with: event)
         }
         await pause(300)
@@ -931,6 +945,20 @@ enum CanvasDrill {
             await pause(300)
             let sentAfter = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.sentFolder.path).count) ?? 0
             check("a delivery confirmed after relaunch still clears and archives the drawing", canvas.model.isEmpty && sentAfter == sentBefore + 1, ["left": canvas.model.items.count])
+        }
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        let toSend = canvas.model.document
+        if let output = try? CanvasExport.write(toSend, shots: CanvasExport.drawingOnly(for: toSend.items)) {
+            await input.key(kVK_ANSI_P, "p")
+            await input.drag(from: CGPoint(x: pay.minX, y: pay.maxY + 300), to: CGPoint(x: pay.maxX + 80, y: pay.maxY + 310))
+            let unsent = canvas.model.items.last?.id
+            canvas.chrome.onClear()
+            canvas.delivered(output.walkthrough.id)
+            canvas.chrome.runToastAction()
+            check("a delivery during a clear's Undo window can't bring sent marks back", !canvas.model.items.contains { toSend.items.map(\.id).contains($0.id) }, ["items": canvas.model.items.map(\.id)])
+            canvas.model.restore(CanvasStore.load(.screen)?.items ?? [])
+            _ = unsent
         }
         canvas.leave()
     }
@@ -1150,8 +1178,8 @@ enum CanvasDrill {
         check("real send delivered via the mock bridge", bundle != nil, ["bundlePath": bundle ?? ""])
         if let bundle { inspect(bundle: URL(fileURLWithPath: bundle), name: "real", expectRefs: true) }
         await pause(1500)
-        await realClear(canvas: canvas, near: pay)
-        await caret(app: app, canvas: canvas, near: pay)
+        let field = await caret(app: app, canvas: canvas, near: pay)
+        await realClear(canvas: canvas, near: pay, field: field)
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
         await pause(300)
         HID.key(kVK_ANSI_P)
@@ -1196,7 +1224,7 @@ enum CanvasDrill {
         }.value
     }
 
-    private static func realClear(canvas: CanvasController, near pay: CGRect) async {
+    private static func realClear(canvas: CanvasController, near pay: CGRect, field: AXElement?) async {
         let stroke = CGPoint(x: pay.maxX + 160, y: pay.maxY + 120)
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
         await pause(300)
@@ -1243,13 +1271,33 @@ enum CanvasDrill {
         check("real ⌘Z restores it", canvas.model.items.map(\.id) == drawn)
         HID.key(kVK_Delete, flags: [.maskCommand])
         HID.key(kVK_Escape)
+        HID.key(kVK_Escape)
         await pause(300)
+        HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
+        await pause(300)
+        HID.key(kVK_ANSI_P)
+        await HID.drag(from: stroke, to: CGPoint(x: stroke.x + 200, y: stroke.y + 20))
+        HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
+        await pause(400)
+        let again = await ownButtons("Clear the drawing").filter { $0.width >= 40 }.first
+        if let again { await HID.click(CGPoint(x: again.midX, y: again.midY)) }
+        await pause(300)
+        HID.key(kVK_Escape)
+        await pause(300)
+        let before: String? = field?.attribute(kAXValueAttribute)
+        await HID.type("Z")
+        await pause(300)
+        let after: String? = field?.attribute(kAXValueAttribute)
+        let panels = NSApp.windows.compactMap { $0 as? CanvasPanel }.filter { $0.isVisible }
+        check("after Clear then Esc the next key reaches Safari", field != nil && after == before.map { $0.replacingOccurrences(of: "Yb", with: "YZb") } && panels.isEmpty, ["before": before ?? "nil", "after": after ?? "nil", "visiblePanels": panels.count])
+        canvas.model.reset()
     }
 
-    private static func caret(app: NSRunningApplication, canvas: CanvasController, near pay: CGRect) async {
+    @discardableResult
+    private static func caret(app: NSRunningApplication, canvas: CanvasController, near pay: CGRect) async -> AXElement? {
         guard let field = HID.element(in: app.processIdentifier, role: "AXTextField", within: "AXWebArea"), let frame = field.frame else {
             check("found a Safari text field for the caret check", false)
-            return
+            return nil
         }
         await HID.click(CGPoint(x: frame.midX, y: frame.midY))
         HID.key(kVK_ANSI_A, flags: [.maskCommand])
@@ -1283,7 +1331,9 @@ enum CanvasDrill {
         await pause(300)
         HID.key(kVK_Delete, flags: [.maskCommand])
         HID.key(kVK_Escape)
+        HID.key(kVK_Escape)
         await pause(400)
+        return field
     }
 
     static func delivered() -> [[String: Any]] {

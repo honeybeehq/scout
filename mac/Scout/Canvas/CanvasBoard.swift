@@ -27,6 +27,11 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
     override init() {
         super.init()
         model.onRedraw = { [weak self] rect in self?.surface?.invalidate(rect) }
+        model.onChange = { [weak self] _ in
+            guard let self, self.clearToken != nil, !self.model.isEmpty else { return }
+            self.clearToken = nil
+            if self.chrome.toastAction == "Undo" { self.chrome.dismissToast() }
+        }
         model.onCommand = { [weak self] command in
             switch command {
             case .send: self?.send()
@@ -96,7 +101,23 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
             return
         }
         model.clearAll()
-        chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in self?.model.restore(cleared) }
+        let token = UUID()
+        clearToken = token
+        chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in
+            guard let self, self.clearToken == token else { return }
+            self.clearToken = nil
+            self.model.restore(cleared)
+        }
+    }
+
+    private var clearToken: UUID?
+
+    func removeDelivered(_ sent: [CanvasItem]) {
+        if clearToken != nil {
+            clearToken = nil
+            if chrome.toastAction == "Undo" { chrome.dismissToast() }
+        }
+        model.removeDelivered(CanvasController.matching(sent, in: model.everything))
     }
 
     func close() {
@@ -148,7 +169,11 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
         guard let items = sentItems.removeValue(forKey: walkthroughID) else { return false }
         var sent = model.document
         sent.items = items
-        CanvasStore.archive(sent)
+        if !CanvasStore.archiveNow(sent, into: CanvasStore.sentFolder) { NSLog("[scout-canvas] couldn't copy the sent sketch to Canvas/Sent; it stays in walkthrough %@", walkthroughID) }
+        if clearToken != nil {
+            clearToken = nil
+            if chrome.toastAction == "Undo" { chrome.dismissToast() }
+        }
         model.removeDelivered(items)
         return true
     }
