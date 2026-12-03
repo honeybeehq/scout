@@ -248,7 +248,7 @@ final class BasketPanelController {
 
     private var size: CGSize {
         if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
-        switch model.phase {
+        return switch model.phase {
         case .added, .done: CGSize(width: 460, height: 52)
         default: CGSize(width: 460, height: 580)
         }
