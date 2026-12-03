@@ -34,6 +34,10 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
             case .copy: self?.copy()
             case .passThrough: break
             case .clear: self?.clear()
+            case .escape:
+                guard let self else { return }
+                if self.model.clearSelection() { return }
+                if self.chrome.toast != nil { self.chrome.dismissToast() } else { self.close() }
             case .help:
                 self?.chrome.showsHelp.toggle()
                 self?.layoutToolbar()
@@ -86,9 +90,13 @@ final class CanvasBoard: NSObject, NSWindowDelegate {
     func clear() {
         model.finishText()
         guard !model.isEmpty else { return }
-        CanvasStore.archive(model.document, into: CanvasStore.clearedFolder)
+        let cleared = model.document.items
+        guard CanvasStore.archiveNow(model.document, into: CanvasStore.clearedFolder) else {
+            chrome.show(toast: "Scout couldn't keep a copy, so the sketch stays.", seconds: 5)
+            return
+        }
         model.clearAll()
-        chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in self?.model.undo() }
+        chrome.show(toast: "Sketch cleared.", seconds: 6, action: "Undo") { [weak self] in self?.model.restore(cleared) }
     }
 
     func close() {

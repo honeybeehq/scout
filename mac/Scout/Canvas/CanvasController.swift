@@ -65,7 +65,10 @@ final class CanvasController {
         model.onRedraw = { [weak self] rect in self?.panels.forEach { $0.surface.invalidate(rect) } }
         model.onCommand = { [weak self] command in self?.perform(command) }
         model.onEditText = { [weak self] item in self?.editText(item) }
-        model.onChange = { [weak self] _ in self?.scheduleSessionSync() }
+        model.onChange = { [weak self] _ in
+            self?.scheduleSessionSync()
+            self?.retireUndo()
+        }
         model.resolveTarget = { point in await Self.target(at: point) }
         model.measure = { [weak self] event in
             if event == "ink" { self?.armInkMeasurement() } else { self?.gestureEnded() }
@@ -198,33 +201,60 @@ final class CanvasController {
         model.cancelLive()
         guard !model.isEmpty else { return }
         let cleared = model.document
+        guard CanvasStore.archiveNow(cleared, into: CanvasStore.clearedFolder) else {
+            chrome.show(toast: "Scout couldn't keep a copy, so the drawing stays.", seconds: 5)
+            return
+        }
         let wasPinned = mode == .pinned
+        blankAllowed = false
+        partialAllowed = false
         model.clearAll()
-        CanvasStore.archive(cleared, into: CanvasStore.clearedFolder)
+        let token = UUID()
+        clearToken = token
         if wasPinned {
             mode = .off
             hideChip()
             panels.forEach { $0.panel.orderOut(nil) }
             undoWindowOpen = true
             chrome.toastOnly = true
+            if let toolbar = toolbar as? CanvasPanel {
+                toolbar.acceptsKey = true
+                toolbar.makeKey()
+            }
         }
-        chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in self?.undoClear(repin: wasPinned) }
+        chrome.show(toast: "Drawing cleared.", seconds: 6, action: "Undo") { [weak self] in self?.undoClear(cleared.items, repin: wasPinned, token: token) }
     }
 
-    private func undoClear(repin: Bool) {
-        undoWindowOpen = false
-        chrome.toastOnly = false
-        model.undo()
-        guard repin, !model.isEmpty else { return }
+    @ObservationIgnored private var clearToken: UUID?
+
+    private func undoClear(_ items: [CanvasItem], repin: Bool, token: UUID) {
+        guard clearToken == token else { return }
+        clearToken = nil
+        endUndoWindow()
+        model.restore(items)
+        guard repin, mode == .off, !model.isEmpty else { return }
         mode = .pinned
         showPinned()
     }
 
-    private func toastExpired() {
-        guard undoWindowOpen else { return }
+    private func retireUndo() {
+        guard clearToken != nil, !model.isEmpty else { return }
+        clearToken = nil
+        if chrome.toastAction == "Undo" { chrome.dismissToast() }
+        endUndoWindow()
+    }
+
+    private func endUndoWindow() {
+        let wasOpen = undoWindowOpen
         undoWindowOpen = false
         chrome.toastOnly = false
-        if mode == .off { toolbar?.orderOut(nil) }
+        (toolbar as? CanvasPanel)?.acceptsKey = false
+        if wasOpen, mode == .off { toolbar?.orderOut(nil) }
+    }
+
+    private func toastExpired() {
+        clearToken = nil
+        endUndoWindow()
     }
 
     @ObservationIgnored private var undoWindowOpen = false
@@ -299,8 +329,15 @@ final class CanvasController {
         case .leave:
             blankAllowed = false
             partialAllowed = false
-            chrome.toast = nil
+            chrome.dismissToast()
             leave()
+        case .escape:
+            if model.clearSelection() { return }
+            if chrome.toast != nil {
+                chrome.dismissToast()
+                return
+            }
+            perform(.leave)
         case .passThrough: pin()
         case .copy: copy()
         case .send: send()
@@ -396,11 +433,20 @@ final class CanvasController {
 
     func delivered(_ walkthroughID: String) {
         if board.delivered(walkthroughID) { return }
-        guard let items = sentItems.removeValue(forKey: walkthroughID) else { return }
-        var sent = model.document
-        sent.items = items
+        if let items = sentItems.removeValue(forKey: walkthroughID) {
+            var sent = model.document
+            sent.items = items
+            CanvasStore.archive(sent)
+            model.removeDelivered(items)
+            return
+        }
+        let vectors = WalkthroughBundle.defaultRoot().appendingPathComponent(walkthroughID).appendingPathComponent(CanvasExport.documentName)
+        guard let data = try? Data(contentsOf: vectors), let sent = try? CanvasStore.decode(data) else { return }
         CanvasStore.archive(sent)
-        model.removeDelivered(items)
+        let target = sent.kind == .board ? board.model : model
+        let delivered = Set(sent.items)
+        let matching = target.items.filter { item in CanvasStore.roundTrip(item).map(delivered.contains) ?? false }
+        target.removeDelivered(matching)
     }
 
     func copy() {
@@ -538,8 +584,9 @@ final class CanvasController {
     private func showToolbar(on screen: CGRect) {
         guard let toolbar else { return }
         let scale = app?.preferences.uiSize.scale ?? 1
-        let size = CGSize(width: 780 * scale + 40, height: (chrome.showsHelp ? 360 : 92) * scale)
         let visible = NSScreen.screens.first { $0.frame == screen }?.visibleFrame ?? screen
+        chrome.compact = 900 * scale + 40 > visible.width
+        let size = CGSize(width: min(900 * scale + 40, visible.width), height: (chrome.showsHelp ? 360 : 92) * scale)
         toolbar.setFrame(CGRect(x: visible.midX - size.width / 2, y: visible.minY + 12, width: size.width, height: size.height), display: false)
         toolbar.orderFrontRegardless()
     }
@@ -580,7 +627,13 @@ final class CanvasController {
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         let appkit = CGRect(x: bounds.minX, y: primaryHeight - bounds.maxY, width: bounds.width, height: bounds.height)
         let size = chip.frame.size
-        let origin = CGPoint(x: appkit.maxX - size.width / 2, y: appkit.maxY - size.height / 2)
+        var origin = CGPoint(x: appkit.maxX - size.width / 2, y: appkit.maxY - size.height / 2)
+        let corner = CGPoint(x: appkit.maxX, y: appkit.maxY)
+        if let screen = (NSScreen.screens.first { $0.frame.contains(corner) } ?? NSScreen.screens.first { $0.frame.intersects(appkit) }) {
+            let visible = screen.visibleFrame
+            origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
+            origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
+        }
         let near = appkit.insetBy(dx: -48, dy: -48).contains(NSEvent.mouseLocation) || chip.frame.contains(NSEvent.mouseLocation)
         if near {
             if chip.frame.origin != origin { chip.setFrameOrigin(origin) }
@@ -591,7 +644,8 @@ final class CanvasController {
     }
 
     private func makeChip() -> NSPanel {
-        let panel = CanvasPanel(contentRect: CGRect(x: 0, y: 0, width: 30, height: 30), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let side = CanvasClearChip.size * (app?.preferences.uiSize.scale ?? 1)
+        let panel = CanvasPanel(contentRect: CGRect(x: 0, y: 0, width: side, height: side), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.acceptsKey = false
         panel.level = Self.toolbarLevel
         panel.backgroundColor = .clear
@@ -601,7 +655,7 @@ final class CanvasController {
         panel.animationBehavior = .none
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = NSHostingView(rootView: AnyView(CanvasClearChip { [weak self] in self?.clearDrawing() }.environment(app)))
+        let host = NSHostingView(rootView: AnyView(CanvasClearChip { [weak self] in self?.clearDrawing() }.scaledToUISize().environment(app)))
         host.sizingOptions = []
         host.frame = panel.contentLayoutRect
         panel.contentView = host

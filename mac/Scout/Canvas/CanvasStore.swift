@@ -40,15 +40,37 @@ nonisolated enum CanvasStore {
     }
 
 
+    static func roundTrip(_ item: CanvasItem) -> CanvasItem? {
+        (try? encoder.encode(item)).flatMap { try? decoder.decode(CanvasItem.self, from: $0) }
+    }
+
+    static func decode(_ data: Data) throws -> CanvasDocument {
+        try decoder.decode(CanvasDocument.self, from: data)
+    }
+
     static func flush() {
         queue.sync {}
     }
 
     static func archive(_ document: CanvasDocument, into target: URL = sentFolder) {
-        queue.async {
-            try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-            guard let data = try? encoder.encode(document) else { return }
-            try? data.write(to: target.appendingPathComponent("\(document.id)-\(Int(document.updatedAt.timeIntervalSince1970)).json"), options: .atomic)
+        queue.async { _ = keep(document, in: target) }
+    }
+
+    static func archiveNow(_ document: CanvasDocument, into target: URL) -> Bool {
+        queue.sync { keep(document, in: target) }
+    }
+
+    private static func keep(_ document: CanvasDocument, in target: URL) -> Bool {
+        var copy = document
+        copy.stashed = nil
+        let name = "\(document.id)-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8).lowercased()).json"
+        do {
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+            try encoder.encode(copy).write(to: target.appendingPathComponent(name), options: .atomic)
+            return true
+        } catch {
+            NSLog("[scout-canvas] couldn't keep a copy in %@: %@", target.lastPathComponent, error.localizedDescription)
+            return false
         }
     }
 

@@ -11,6 +11,7 @@ final class CanvasModel {
         case passThrough
         case help
         case clear
+        case escape
     }
 
     let kind: CanvasKind
@@ -585,9 +586,16 @@ final class CanvasModel {
             deleteSelection()
             return
         }
-        guard let target = point.flatMap(topItem(at:)) ?? document.items.last else { return }
+        guard let target = point.flatMap(topItem(at:)) else { return }
         change { items in items.removeAll { $0.id == target.id } }
         redraw()
+    }
+
+    func restore(_ items: [CanvasItem]) {
+        let present = Set(document.items.map(\.id))
+        let missing = items.filter { !present.contains($0.id) }
+        guard !missing.isEmpty else { return }
+        change { $0 = missing + $0 }
     }
 
     func clearAll() {

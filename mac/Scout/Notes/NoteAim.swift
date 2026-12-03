@@ -507,6 +507,7 @@ private struct NoteModeStrip: View {
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { aim.cancelFrame = $0.offsetBy(dx: screenOrigin.x, dy: screenOrigin.y) }
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel("Cancel")
+            .accessibilityAction { aim.cancel() }
         }
         .padding(.leading, 6)
         .padding(.trailing, 12)

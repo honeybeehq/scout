@@ -82,15 +82,29 @@ struct CanvasToolbar: View {
                         .multilineTextAlignment(.center)
                     if let action = chrome.toastAction {
                         Button(action: chrome.runToastAction) {
-                            Text(action)
-                                .font(Typography.headline)
-                                .foregroundStyle(Palette.text)
-                                .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                            HStack(spacing: 5) {
+                                Text(action).font(Typography.headline)
+                                if action == "Undo" { KeyHint("⌘Z") }
+                            }
+                            .foregroundStyle(Palette.text)
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+                            .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(action == "Undo" ? KeyboardShortcut("z", modifiers: .command) : nil)
+                        Button(action: chrome.dismissToast) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Palette.textSecondary)
+                                .frame(width: 28, height: 28)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .keyboardShortcut(.cancelAction)
+                        .help("Dismiss  esc")
+                        .accessibilityLabel("Dismiss")
                     }
                 }
                     .padding(.horizontal, 12)
@@ -143,10 +157,13 @@ struct CanvasToolbar: View {
                 model.redo()
                 chrome.onRefocus()
             }
-            IconButton(symbol: "trash", help: "Clear the drawing  ⌘⌫", enabled: !model.isEmpty) {
+            LabeledKey(title: "Clear", key: "⌘⌫", help: "Clear the drawing. ⌘Z brings it back") {
                 chrome.onClear()
                 chrome.onRefocus()
             }
+            .disabled(model.isEmpty)
+            .opacity(model.isEmpty ? 0.45 : 1)
+            .accessibilityLabel("Clear the drawing")
             IconButton(symbol: "questionmark", help: "Shortcuts  ?", enabled: true, selected: chrome.showsHelp) {
                 model.onCommand?(.help)
                 chrome.onRefocus()
@@ -193,7 +210,7 @@ struct CanvasToolbar: View {
                     Text("Clear").font(Typography.headline)
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 24)
+                .frame(height: 28)
                 .foregroundStyle(Palette.text)
                 .background(Palette.fillRaised, in: .rect(cornerRadius: Radius.control, style: .continuous))
                 .contentShape(Rectangle())
@@ -382,19 +399,21 @@ struct CanvasClearChip: View {
     let action: () -> Void
     @State private var hovering = false
 
+    static let size: CGFloat = 32
+
     var body: some View {
         Button(action: action) {
             Image(systemName: "xmark")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(hovering ? Palette.onInk : Palette.textSecondary)
-                .frame(width: 24, height: 24)
+                .frame(width: 28, height: 28)
                 .background(hovering ? Palette.ink : Palette.hud, in: Circle())
                 .overlay(Circle().strokeBorder(Palette.stroke))
                 .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .frame(width: 30, height: 30)
+        .frame(width: Self.size, height: Self.size)
         .onHover { hovering = $0 }
         .help("Clear the drawing. Undo brings it back")
         .accessibilityLabel("Clear the drawing")

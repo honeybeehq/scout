@@ -866,9 +866,6 @@ enum CanvasDrill {
         check("toolbar Clear empties the canvas and stays drawable", canvas.model.isEmpty && canvas.mode == .drawing)
         await input.command(kVK_ANSI_Z, "z")
         check("⌘Z after Clear restores it", canvas.model.items.map(\.id) == drawn)
-        await input.key(kVK_Delete, "\u{7f}")
-        check("⌫ with nothing selected removes one mark", canvas.model.items.count == drawn.count - 1)
-        await input.command(kVK_ANSI_Z, "z")
         await input.key(kVK_ANSI_V, "v")
         if let box = canvas.model.items.first(where: { $0.tool == .box }) {
             await input.click(CGPoint(x: box.rect.minX + 1, y: box.rect.midY))
@@ -888,9 +885,53 @@ enum CanvasDrill {
         await pause(200)
         check("reopening a put-away drawing offers Clear", canvas.chrome.toastAction == "Clear", ["toast": canvas.chrome.toast ?? ""])
         await shot("\(scheme)-clear-03-back-toast")
-        canvas.chrome.runToastAction()
+        await input.key(kVK_Escape, "\u{1b}")
+        check("Esc dismisses the toast before anything else", canvas.chrome.toast == nil && canvas.mode == .drawing && canvas.model.items.count == drawn.count)
+        canvas.model.deleteMark(near: CGPoint(x: -5000, y: -5000))
+        check("⌫ over empty space removes nothing", canvas.model.items.count == drawn.count)
+        let blocker = CanvasStore.clearedFolder
+        try? FileManager.default.removeItem(at: blocker)
+        FileManager.default.createFile(atPath: blocker.path, contents: Data())
+        canvas.chrome.onClear()
         await pause(200)
-        check("that Clear empties it", canvas.model.isEmpty, ["left": canvas.model.items.count])
+        check("if the copy can't be kept, Clear leaves the drawing", canvas.model.items.count == drawn.count && canvas.chrome.toast?.contains("couldn't keep") == true, ["toast": canvas.chrome.toast ?? ""])
+        try? FileManager.default.removeItem(at: blocker)
+        canvas.chrome.dismissToast()
+        let before = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
+        canvas.chrome.onClear()
+        await input.command(kVK_ANSI_Z, "z")
+        canvas.chrome.onClear()
+        let after = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.clearedFolder.path).count) ?? 0
+        check("two quick clears keep two copies", after == before + 2, ["copies": after - before])
+        await input.key(kVK_ANSI_P, "p")
+        await input.drag(from: CGPoint(x: pay.minX, y: pay.maxY + 200), to: CGPoint(x: pay.maxX + 100, y: pay.maxY + 210))
+        let newer = canvas.model.items.map(\.id)
+        canvas.chrome.runToastAction()
+        check("a stale Undo can't touch newer work", canvas.model.items.map(\.id) == newer && canvas.chrome.toast == nil, ["items": canvas.model.items.count])
+        canvas.model.clearAll()
+        canvas.model.restore((CanvasStore.load(.screen)?.items ?? []))
+        await input.key(kVK_ANSI_R, "r")
+        await input.drag(from: CGPoint(x: pay.minX - 10, y: pay.minY - 10), to: CGPoint(x: pay.maxX + 10, y: pay.maxY + 10))
+        await pressHotkey(model, .screen)
+        let pinnedItems = canvas.model.items.map(\.id)
+        canvas.chrome.onClear()
+        await pause(200)
+        if let toolbar = NSApp.windows.first(where: { $0 is CanvasPanel && $0.isVisible && !($0.contentView is CanvasSurface) && $0.frame.height > 60 }),
+           let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: toolbar.windowNumber, context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: UInt16(kVK_ANSI_Z)) {
+            check("after a pinned Clear the Undo toast holds the keyboard", toolbar.isKeyWindow || (toolbar as? CanvasPanel)?.acceptsKey == true)
+            _ = toolbar.performKeyEquivalent(with: event)
+        }
+        await pause(300)
+        check("immediate ⌘Z after a pinned Clear restores it pinned", canvas.model.items.map(\.id) == pinnedItems && canvas.mode == .pinned, ["mode": "\(canvas.mode)"])
+        await pressHotkey(model, .screen)
+        let snapshot = canvas.model.document
+        if let output = try? CanvasExport.write(snapshot, shots: CanvasExport.drawingOnly(for: snapshot.items)) {
+            let sentBefore = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.sentFolder.path).count) ?? 0
+            canvas.delivered(output.walkthrough.id)
+            await pause(300)
+            let sentAfter = (try? FileManager.default.contentsOfDirectory(atPath: CanvasStore.sentFolder.path).count) ?? 0
+            check("a delivery confirmed after relaunch still clears and archives the drawing", canvas.model.isEmpty && sentAfter == sentBefore + 1, ["left": canvas.model.items.count])
+        }
         canvas.leave()
     }
 
@@ -1182,11 +1223,12 @@ enum CanvasDrill {
         if let bar { await HID.click(CGPoint(x: bar.midX, y: bar.midY)) }
         await pause(300)
         check("real click on the pinned bar's Clear clears it", bar != nil && canvas.model.isEmpty, ["bar": bar.map { "\($0)" } ?? "nil"])
+        HID.key(kVK_ANSI_Z, flags: [.maskCommand])
+        await pause(300)
+        check("real ⌘Z right after a pinned Clear restores it", canvas.model.items.map(\.id) == drawn && canvas.mode == .pinned, ["mode": "\(canvas.mode)", "frontmost": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""])
         HID.key(kVK_ANSI_D, flags: [.maskControl, .maskAlternate])
         await pause(300)
-        HID.key(kVK_ANSI_Z, flags: [.maskCommand])
-        await pause(200)
-        check("real ⌃⌥D then ⌘Z restores a cleared drawing", canvas.model.items.map(\.id) == drawn && canvas.mode == .drawing)
+        check("real ⌃⌥D on the pinned drawing opens it", canvas.mode == .drawing)
         HID.move(to: CGPoint(x: stroke.x + 110, y: stroke.y + 15))
         await pause(150)
         HID.key(kVK_Delete)

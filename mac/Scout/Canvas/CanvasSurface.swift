@@ -237,7 +237,7 @@ final class CanvasSurface: NSView, NSTextFieldDelegate {
         let code = Int(event.keyCode)
         switch code {
         case kVK_Escape:
-            if !model.clearSelection() { model.onCommand?(.leave) }
+            model.onCommand?(.escape)
             return
         case kVK_Return, kVK_ANSI_KeypadEnter:
             model.onCommand?(.send)
