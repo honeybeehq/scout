@@ -25,6 +25,7 @@ final class AppModel {
     private(set) var boundTarget: ApiaryTarget?
     private(set) var pickerTimings: [String: Double] = [:]
     @ObservationIgnored private var finishPressedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var dropsCheckedAt: ContinuousClock.Instant?
     let preferences = Preferences()
     let whisperModels = WhisperModelStore(folder: SimulationMode.whisperModelFolder ?? WhisperModelStore.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder)
     let linear: LinearAccount
@@ -831,9 +832,12 @@ final class AppModel {
 
     func refreshDrops() async {
         guard !Self.rendersOnly else { return }
+        drops.tick()
+        let ids = drops.openIDs
+        if ids.isEmpty, let checked = dropsCheckedAt, ContinuousClock.now - checked < .seconds(60) { return }
+        dropsCheckedAt = .now
         do {
-            let states = try await apiary.listDrops(drops.openIDs)
-            drops.apply(states)
+            drops.apply(try await apiary.listDrops(ids))
         } catch {}
     }
 

@@ -26,7 +26,8 @@ struct DropTally: Equatable {
     var explanation: String {
         let drops = dropped == 1 ? "1 recording" : "\(dropped) recordings"
         guard tracksHandled else { return "Today you dropped \(drops) to agents. This Apiary doesn't report when a drop is handled." }
-        return "Today you dropped \(drops) to agents. Apiary reports \(handled) handled and \(dismissed) dismissed."
+        guard dismissed > 0 else { return "Today you dropped \(drops) to agents. Apiary reports \(closed) handled." }
+        return "Today you dropped \(drops) to agents. Apiary reports \(closed) handled, \(dismissed) of them dismissed at one or more destinations."
     }
 }
 
@@ -47,6 +48,7 @@ final class DropLedger {
 
     private(set) var records: [Record] = []
     private(set) var tracksHandled = false
+    private(set) var today = Calendar.current.startOfDay(for: Date())
     @ObservationIgnored private let file: URL?
 
     init(file: URL?) {
@@ -57,6 +59,7 @@ final class DropLedger {
     }
 
     func dropped(capture: String, dropId: String, tracked: Bool, at: Date = Date()) {
+        tick(at)
         if let index = records.firstIndex(where: { $0.dropId == dropId }) {
             records[index].tracked = records[index].tracked || tracked
         } else {
@@ -66,28 +69,39 @@ final class DropLedger {
     }
 
     var openIDs: [String] {
-        Array(records.filter { $0.tracked && !$0.state.isClosed && Calendar.current.isDateInToday($0.at) }.map(\.dropId).suffix(200))
+        records.filter { $0.tracked && !$0.state.isClosed && $0.at >= today }.map(\.dropId)
     }
 
-    func apply(_ states: [String: DropState]?) {
-        var changed = tracksHandled != (states != nil)
-        tracksHandled = states != nil
-        for (dropId, state) in states ?? [:] {
-            guard let index = records.firstIndex(where: { $0.dropId == dropId }), records[index].state != state, !records[index].state.isClosed else { continue }
-            records[index].state = state
-            changed = true
+    func tick(_ now: Date = Date()) {
+        let day = Calendar.current.startOfDay(for: now)
+        if day != today { today = day }
+    }
+
+    func apply(_ answer: ApiaryDrops?) {
+        var changed = tracksHandled != (answer != nil)
+        tracksHandled = answer != nil
+        for index in records.indices {
+            let dropId = records[index].dropId
+            if answer?.unknown.contains(dropId) == true, records[index].tracked {
+                records[index].tracked = false
+                changed = true
+            } else if let state = answer?.states[dropId], records[index].state != state, !records[index].state.isClosed {
+                records[index].state = state
+                changed = true
+            }
         }
         if changed { save() }
     }
 
     var tally: DropTally {
         var tally = DropTally(tracksHandled: tracksHandled)
-        let today = records.filter { Calendar.current.isDateInToday($0.at) }
-        for capture in Dictionary(grouping: today, by: \.capture).values {
+        let end = Calendar.current.date(byAdding: .day, value: 1, to: today) ?? .distantFuture
+        let current = records.filter { $0.at >= today && $0.at < end }
+        for capture in Dictionary(grouping: current, by: \.capture).values {
             tally.dropped += 1
             let tracked = capture.filter(\.tracked)
             guard tracksHandled, !tracked.isEmpty, tracked.allSatisfy(\.state.isClosed) else { continue }
-            if tracked.contains(where: { $0.state == .handled }) { tally.handled += 1 } else { tally.dismissed += 1 }
+            if tracked.contains(where: { $0.state == .dismissed }) { tally.dismissed += 1 } else { tally.handled += 1 }
         }
         return tally
     }

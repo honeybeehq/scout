@@ -65,6 +65,11 @@ nonisolated struct ApiaryHello: Sendable {
     var windows: [Rect]
 }
 
+nonisolated struct ApiaryDrops: Sendable {
+    var states: [String: DropState] = [:]
+    var unknown: Set<String> = []
+}
+
 nonisolated struct ApiaryPoint: Sendable {
     var hit: Bool
     var stack: [JSONValue]
@@ -266,17 +271,24 @@ actor ApiaryBridge {
         }
     }
 
-    func listDrops(_ ids: [String]) async throws -> [String: DropState]? {
+    func listDrops(_ ids: [String]) async throws -> ApiaryDrops? {
         guard try await ensure().capabilities.contains(Self.handledCapability) else { return nil }
-        guard !ids.isEmpty else { return [:] }
-        let answer = try await send("listDrops", .object(["ids": .array(ids.map(JSONValue.string))]), timeout: .seconds(1))
-        guard case .object(let fields) = answer, case .array(let rows)? = fields["drops"] else { return [:] }
-        var states: [String: DropState] = [:]
-        for case .object(let row) in rows {
-            guard case .string(let id)? = row["dropId"], case .string(let state)? = row["state"] else { continue }
-            states[id] = DropState(rawValue: state) ?? .received
+        var drops = ApiaryDrops()
+        for start in stride(from: 0, to: ids.count, by: 200) {
+            let batch = Array(ids[start..<min(start + 200, ids.count)])
+            let answer = try await send("listDrops", .object(["ids": .array(batch.map(JSONValue.string))]), timeout: .seconds(1))
+            guard case .object(let fields) = answer else { continue }
+            if case .array(let rows)? = fields["drops"] {
+                for case .object(let row) in rows {
+                    guard case .string(let id)? = row["dropId"], case .string(let state)? = row["state"] else { continue }
+                    drops.states[id] = DropState(rawValue: state) ?? .received
+                }
+            }
+            if case .array(let unknown)? = fields["unknown"] {
+                for case .string(let id) in unknown { drops.unknown.insert(id) }
+            }
         }
-        return states
+        return drops
     }
 
     func deliver(_ params: JSONValue, timeout: Duration = .milliseconds(3000)) async throws -> [String: JSONValue] {

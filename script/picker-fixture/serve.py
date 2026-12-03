@@ -1,3 +1,5 @@
+import contextlib
+import fcntl
 import json
 import os
 import secrets
@@ -12,31 +14,33 @@ NAMESPACE = uuid.UUID("e0aaba76-1ff7-5558-a034-b585db29a50a")
 USAGE = "usage: serve.py <fixture.json> <run dir> [--no-context] [--no-handled]\n       serve.py --mark <run dir> <received|working|handled|dismissed> [dropId|last]"
 
 
-def load_drops(folder):
-    path = os.path.join(folder, "drops.json")
-    return json.load(open(path)) if os.path.exists(path) else {}
-
-
-def save_drops(folder, drops):
-    path = os.path.join(folder, "drops.json")
-    with open(path + ".tmp", "w") as out:
-        json.dump(drops, out, indent=1)
-    os.replace(path + ".tmp", path)
+@contextlib.contextmanager
+def ledger(folder):
+    with open(os.path.join(folder, "drops.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = os.path.join(folder, "drops.json")
+        drops = json.load(open(path)) if os.path.exists(path) else {}
+        before = json.dumps(drops, sort_keys=True)
+        yield drops
+        if json.dumps(drops, sort_keys=True) != before:
+            temporary = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(temporary, "w") as out:
+                json.dump(drops, out, indent=1)
+            os.replace(temporary, path)
 
 
 if len(sys.argv) >= 2 and sys.argv[1] == "--mark":
     if len(sys.argv) not in (4, 5) or sys.argv[3] not in ("received", "working", "handled", "dismissed"):
         sys.exit(USAGE)
     folder = os.path.abspath(sys.argv[2])
-    drops = load_drops(folder)
-    which = sys.argv[4] if len(sys.argv) == 5 else "last"
-    if which == "last":
-        which = max(drops.values(), key=lambda drop: drop["updatedAt"])["dropId"] if drops else ""
-    if which not in drops:
-        sys.exit(f"no drop {which or '(none yet)'} in {folder}")
-    drops[which].update(state=sys.argv[3], updatedAt=round(time.time() * 1000), by={"kind": "human"})
-    save_drops(folder, drops)
-    print(json.dumps(drops[which]))
+    with ledger(folder) as drops:
+        which = sys.argv[4] if len(sys.argv) == 5 else "last"
+        if which == "last":
+            which = max(drops.values(), key=lambda drop: drop["updatedAt"])["dropId"] if drops else ""
+        if which not in drops:
+            sys.exit(f"no drop {which or '(none yet)'} in {folder}")
+        drops[which].update(state=sys.argv[3], updatedAt=round(time.time() * 1000), by={"kind": "human"})
+        print(json.dumps(drops[which]))
     sys.exit(0)
 
 flags = sys.argv[3:]
@@ -88,7 +92,6 @@ hive_views = fixture.get("hive") or [
     if target.get("sessionId") and target.get("lastActiveAt")
 ]
 capabilities = ["focusedChat", "listTargets", "listTargets.look", "deliver"] + (["listTargets.context"] if context else []) + (["drops.handled"] if handled else [])
-drops_lock = threading.Lock()
 
 
 def lines(conn):
@@ -139,10 +142,8 @@ def apiary(conn):
                 if params.get("dropId", drop_id) != drop_id:
                     send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}})
                     continue
-                with drops_lock:
-                    drops = load_drops(run)
+                with ledger(run) as drops:
                     drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
-                    save_drops(run, drops)
                 result["dropId"] = drop_id
                 log.write(f"apiary drop {drop_id} received\n")
         elif verb == "listDrops" and handled:
@@ -150,8 +151,8 @@ def apiary(conn):
             if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
                 send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "ids must hold 1 to 200 drop ids"}})
                 continue
-            with drops_lock:
-                drops = load_drops(run)
+            with ledger(run) as drops:
+                pass
             result = {"drops": [drops[i] for i in ids if i in drops], "unknown": [i for i in ids if i not in drops]}
             log.write(f"apiary listDrops {len(ids)} ids, {sum(1 for row in result['drops'] if row['state'] in ('handled', 'dismissed'))} closed\n")
         else:
