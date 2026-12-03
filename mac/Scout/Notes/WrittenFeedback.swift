@@ -50,8 +50,9 @@ final class WrittenFeedback {
         case off
     }
 
-    static let defaultShortcut = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | optionKey), key: "X")
+    static let defaultShortcut = KeyShortcut.writtenMode
     private static let shortcutKey = "shortcut.writtenNote"
+    private static let movedKey = "shortcut.writtenNote.movedOffOptionCommandX"
 
     let aim = NoteAim()
     @ObservationIgnored let card = NoteCardController()
@@ -86,11 +87,17 @@ final class WrittenFeedback {
     private static let interrupted = "Scout quit while this note was being sent, so it may have arrived already. Check before you send it again."
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: Self.shortcutKey), let saved = try? JSONDecoder().decode(KeyShortcut.self, from: data) {
-            shortcut = saved
-        } else {
-            shortcut = Self.defaultShortcut
+        let defaults = UserDefaults.standard
+        var saved = defaults.data(forKey: Self.shortcutKey).flatMap { try? JSONDecoder().decode(KeyShortcut.self, from: $0) }
+        if !defaults.bool(forKey: Self.movedKey) {
+            if let old = saved, old.keyCode == KeyShortcut.retiredWrittenMode.keyCode, old.carbonModifiers == KeyShortcut.retiredWrittenMode.carbonModifiers {
+                defaults.removeObject(forKey: Self.shortcutKey)
+                saved = nil
+                NSLog("[scout-note] moved written notes from %@ to %@", old.label, Self.defaultShortcut.label)
+            }
+            defaults.set(true, forKey: Self.movedKey)
         }
+        shortcut = saved ?? Self.defaultShortcut
     }
 
     var text: String {

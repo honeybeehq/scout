@@ -1,6 +1,6 @@
 # Note hotkey holder
 
-`hold.swift` claims ⌥⌘X with `RegisterEventHotKey`, the way another app would, then lets it go after the given number of seconds (default 40). Add `--exclusive` to claim it the way an app that insists on owning it would. Scout registers its note shortcut exclusively, so either kind of claim made first shows as taken. Start it before Scout to check what Scout does when its note shortcut is taken:
+`hold.swift` claims ⌃⌥N with `RegisterEventHotKey`, the way another app would, then lets it go after the given number of seconds (default 40). Add `--exclusive` to claim it the way an app that insists on owning it would. Scout registers its note shortcut exclusively, so either kind of claim made first shows as taken. Start it before Scout to check what Scout does when its note shortcut is taken:
 
 ```bash
 swiftc script/note-hotkey/hold.swift -o /tmp/note-hotkey-hold
