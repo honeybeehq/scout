@@ -21,7 +21,8 @@ Terms used in code, docs and UI. UI copy may use the plainer word in parentheses
 - **Intent.** How the receiving agent should treat a delivery: *polish* (the default) or *immediate*.
 - **Drop (polish drop).** A delivery with the polish intent. It is fire-and-forget: the agent acts on its own, makes the taste call and sweeps nearby for the same kind of flaw, without replying. ↩ or a click sends one.
 - **Immediate.** A delivery that asks the agent to stop, fix it now and report back. ⌘↩ in the destination sheet (remappable in Settings) sends one, and so does a transcript that starts or ends with “fix now”.
-- **Basket.** Planned. A dogfood queue that collects drops without opening the destination sheet and later sends them as one envelope per destination.
+- **Basket.** The dogfood queue. In *Dogfood mode* every capture goes into the basket without opening the destination sheet. *Send batch* sorts the basket once, by destination, and sends one envelope per destination under one batch ID. It persists in `basket.json` and survives quit and crash. The menu bar shows its count.
+- **Dogfood mode.** The setting (menu and Settings → General) that sends every capture to the basket.
 - **Bridge.** Scout's local server that SDKs connect to.
 - **SDK.** A library inside the user's app that reports elements, routes and source locations over the bridge.
 - **Settings guide.** The floating card Scout shows beside System Settings while a permission is being granted.
