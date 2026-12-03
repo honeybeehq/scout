@@ -11,11 +11,13 @@ script/check-no-evidence.sh
 script/check-no-evidence.sh origin/main..my-branch
 ```
 
-Install the pre-push hook once per clone to run the check on every push:
+The committed `.githooks/pre-push` hook runs the check on every push. Enable it once per clone; this sets `core.hooksPath` to `.githooks`, which Apiary Cell checkouts already have:
 
 ```bash
 script/install-hooks.sh
 ```
+
+Do not bypass it with `--no-verify`.
 
 The `No evidence` workflow runs the same check on every push and pull request.
 
