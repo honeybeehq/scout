@@ -292,7 +292,7 @@ final class BasketPanelController {
             panel.orderOut(nil)
             panel.alphaValue = 1
             self.stopListening()
-            if self.model.pending == nil { self.model.hide() }
+            if self.model.pending == nil, self.model.phase != .sending { self.model.hide() }
         }
     }
 
