@@ -130,6 +130,7 @@ enum NoteDrill {
                 let units = Array(String(character).utf16)
                 for down in [true, false] {
                     let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+                    event?.flags = []
                     units.withUnsafeBufferPointer { event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
                     event?.postToPid(pid)
                 }
