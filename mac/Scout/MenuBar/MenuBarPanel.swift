@@ -30,6 +30,7 @@ struct MenuBarPanelState {
     var lastWalkthrough: WalkthroughSummary?
     var walkthroughProblem: String?
     var unsent: [UnsentSummary] = []
+    var drops = DropTally()
     var hive: Integrations.HiveStatus = .checking
     var apiaryRunning = false
     var sdkApps: [String] = []
@@ -74,6 +75,12 @@ struct MenuBarPanel: View {
         MenuBarPanelContent(state: state, segmentation: $preferences.segmentation, actions: actions)
             .scaledToUISize()
             .task { await model.integrations.refresh() }
+            .task {
+                while !Task.isCancelled {
+                    await model.refreshDrops()
+                    try? await Task.sleep(for: .seconds(10))
+                }
+            }
     }
 
     private var state: MenuBarPanelState {
@@ -86,6 +93,7 @@ struct MenuBarPanel: View {
             lastWalkthrough: model.lastWalkthrough.map(Self.summary),
             walkthroughProblem: model.walkthroughProblem,
             unsent: model.unsent.map { .init(id: $0.id, title: $0.title, target: $0.target, reason: $0.reason) },
+            drops: model.drops.tally,
             hive: model.integrations.hive,
             apiaryRunning: model.integrations.apiary == .running,
             sdkApps: model.bridge.clients.filter { $0.hello != nil }.map(\.name),
@@ -227,20 +235,17 @@ struct MenuBarPanelContent: View {
 
     private var recentGroup: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("Recent").eyebrowStyle(Palette.textTertiary)
-                Spacer()
-                Button(action: actions.openReview) {
-                    HStack(spacing: 3) {
-                        Text("Review")
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .bold))
+            if state.drops.dropped > 0 {
+                ViewThatFits(in: .horizontal) {
+                    recentHeader(tally: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        recentHeader(tally: false)
+                        DropTallyLabel(tally: state.drops)
                     }
                 }
-                .buttonStyle(QuietButtonStyle())
-                .padding(.trailing, -Self.quietInset)
+            } else {
+                recentHeader(tally: false)
             }
-            .frame(height: 20)
 
             ForEach(state.unsent) { item in
                 UnsentRow(item: item, isScouting: state.isScouting, actions: actions)
@@ -283,6 +288,29 @@ struct MenuBarPanelContent: View {
                 .help("Open the last recording's debug folder in Finder")
             }
         }
+    }
+
+    private func recentHeader(tally: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text("Recent").eyebrowStyle(Palette.textTertiary)
+                .fixedSize()
+            if tally {
+                DropTallyLabel(tally: state.drops)
+                    .padding(.leading, 2)
+            }
+            Spacer(minLength: 8)
+            Button(action: actions.openReview) {
+                HStack(spacing: 3) {
+                    Text("Review")
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                }
+            }
+            .buttonStyle(QuietButtonStyle())
+            .fixedSize()
+            .padding(.trailing, -Self.quietInset)
+        }
+        .frame(height: 20)
     }
 
     private var footer: some View {
@@ -376,6 +404,35 @@ private struct Connection: View {
         }
         .font(Typography.caption)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct DropTallyLabel: View {
+    let tally: DropTally
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if tally.tracksHandled, tally.closed > 0, tally.closed == tally.dropped {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 8.5, weight: .heavy))
+                    .foregroundStyle(Palette.positive)
+            }
+            Text(tally.summary)
+                .foregroundStyle(Palette.textSecondary)
+            if let detail = tally.detail {
+                Text(detail)
+                    .foregroundStyle(Palette.textTertiary)
+            }
+        }
+        .font(Typography.caption)
+        .monospacedDigit()
+        .lineLimit(1)
+        .fixedSize()
+        .contentTransition(.numericText())
+        .animation(Motion.snappy, value: tally)
+        .help(tally.explanation)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tally.explanation)
     }
 }
 

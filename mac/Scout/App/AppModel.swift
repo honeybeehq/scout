@@ -16,6 +16,7 @@ final class AppModel {
     let bridge = BridgeServer()
     let apiary = ApiaryBridge()
     let picker = TargetPickerController()
+    let drops = DropLedger(file: AppModel.rendersOnly ? nil : ScoutPaths.support.appendingPathComponent("drops.json"))
     let suggestions = TargetSuggestions()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -671,6 +672,7 @@ final class AppModel {
                     return
                 }
                 delivered(finished.walkthrough.id)
+                dropped(outcome, capture: finished.walkthrough.id)
                 guard current else {
                     NSLog("[scout-safe-send] delivered %@ to %@:%@ (%@) after its picker closed", finished.walkthrough.id, target.kind, target.id, outcome.route.rawValue)
                     return
@@ -816,6 +818,23 @@ final class AppModel {
         guard unsent.contains(where: { $0.id == id }) else { return }
         unsent.removeAll { $0.id == id }
         UnsentWalkthroughs.save(unsent)
+    }
+
+    private func dropped(_ outcome: DeliveryOutcome, capture: String) {
+        guard outcome.route != .dryRun else { return }
+        drops.dropped(capture: capture, dropId: outcome.messageID, tracked: outcome.route == .apiary || outcome.route == .hive)
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            await refreshDrops()
+        }
+    }
+
+    func refreshDrops() async {
+        guard !Self.rendersOnly else { return }
+        do {
+            let states = try await apiary.listDrops(drops.openIDs)
+            drops.apply(states)
+        } catch {}
     }
 
     private func notDelivered(_ record: UnsentWalkthrough) {

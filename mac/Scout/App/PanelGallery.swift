@@ -103,10 +103,22 @@ enum PanelGallery {
         ("content", MenuBarPanelState(
             recent: longTasks,
             lastWalkthrough: .init(title: "Checkout totals and the pay button on narrow windows", summary: "1:42 · 3 asks · copied, paste with ⌘V", transcriptProblem: nil),
+            drops: DropTally(dropped: 4, handled: 2, dismissed: 1, tracksHandled: true),
             hive: .connected(activeSessions: 4),
             apiaryRunning: true,
             sdkApps: ["checkout-web"]
         ), .manual),
+        ("drops-handled", MenuBarPanelState(
+            recent: Array(longTasks.suffix(3)),
+            drops: DropTally(dropped: 12, handled: 12, dismissed: 0, tracksHandled: true),
+            hive: .connected(activeSessions: 3),
+            apiaryRunning: true
+        ), .automatic),
+        ("drops-untracked", MenuBarPanelState(
+            recent: Array(longTasks.suffix(2)),
+            drops: DropTally(dropped: 3, tracksHandled: false),
+            hive: .connected(activeSessions: 2)
+        ), .automatic),
         ("recording", MenuBarPanelState(
             isScouting: true,
             recent: Array(longTasks.prefix(3)),

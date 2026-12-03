@@ -205,6 +205,7 @@ actor ApiaryBridge {
     private var socket: BridgeSocket?
     private var hello: ApiaryHello?
     static let contextCapability = "listTargets.context"
+    static let handledCapability = "drops.handled"
     private var connecting: Task<ApiaryHello, Error>?
     private var pending: [Int: CheckedContinuation<JSONValue, Error>] = [:]
     private var nextID = 1
@@ -263,6 +264,19 @@ actor ApiaryBridge {
             target.lastActiveAt = nil
             return target
         }
+    }
+
+    func listDrops(_ ids: [String]) async throws -> [String: DropState]? {
+        guard try await ensure().capabilities.contains(Self.handledCapability) else { return nil }
+        guard !ids.isEmpty else { return [:] }
+        let answer = try await send("listDrops", .object(["ids": .array(ids.map(JSONValue.string))]), timeout: .seconds(1))
+        guard case .object(let fields) = answer, case .array(let rows)? = fields["drops"] else { return [:] }
+        var states: [String: DropState] = [:]
+        for case .object(let row) in rows {
+            guard case .string(let id)? = row["dropId"], case .string(let state)? = row["state"] else { continue }
+            states[id] = DropState(rawValue: state) ?? .received
+        }
+        return states
     }
 
     func deliver(_ params: JSONValue, timeout: Duration = .milliseconds(3000)) async throws -> [String: JSONValue] {

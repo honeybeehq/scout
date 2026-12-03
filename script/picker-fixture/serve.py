@@ -5,12 +5,46 @@ import socket
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 
-if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] != "--no-context"):
-    sys.exit("usage: serve.py <fixture.json> <run dir> [--no-context]")
+NAMESPACE = uuid.UUID("e0aaba76-1ff7-5558-a034-b585db29a50a")
+USAGE = "usage: serve.py <fixture.json> <run dir> [--no-context] [--no-handled]\n       serve.py --mark <run dir> <received|working|handled|dismissed> [dropId|last]"
+
+
+def load_drops(folder):
+    path = os.path.join(folder, "drops.json")
+    return json.load(open(path)) if os.path.exists(path) else {}
+
+
+def save_drops(folder, drops):
+    path = os.path.join(folder, "drops.json")
+    with open(path + ".tmp", "w") as out:
+        json.dump(drops, out, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+if len(sys.argv) >= 2 and sys.argv[1] == "--mark":
+    if len(sys.argv) not in (4, 5) or sys.argv[3] not in ("received", "working", "handled", "dismissed"):
+        sys.exit(USAGE)
+    folder = os.path.abspath(sys.argv[2])
+    drops = load_drops(folder)
+    which = sys.argv[4] if len(sys.argv) == 5 else "last"
+    if which == "last":
+        which = max(drops.values(), key=lambda drop: drop["updatedAt"])["dropId"] if drops else ""
+    if which not in drops:
+        sys.exit(f"no drop {which or '(none yet)'} in {folder}")
+    drops[which].update(state=sys.argv[3], updatedAt=round(time.time() * 1000), by={"kind": "human"})
+    save_drops(folder, drops)
+    print(json.dumps(drops[which]))
+    sys.exit(0)
+
+flags = sys.argv[3:]
+if len(sys.argv) < 3 or any(flag not in ("--no-context", "--no-handled") for flag in flags):
+    sys.exit(USAGE)
 fixture = json.load(open(sys.argv[1]))
-context = len(sys.argv) == 3
+context = "--no-context" not in flags
+handled = "--no-handled" not in flags
 run = os.path.abspath(sys.argv[2])
 os.makedirs(run, exist_ok=True)
 apiary_path = os.path.join(run, "apiary.sock")
@@ -53,7 +87,8 @@ hive_views = fixture.get("hive") or [
     for target in fixture.get("targets", [])
     if target.get("sessionId") and target.get("lastActiveAt")
 ]
-capabilities = ["focusedChat", "listTargets", "listTargets.look", "deliver"] + (["listTargets.context"] if context else [])
+capabilities = ["focusedChat", "listTargets", "listTargets.look", "deliver"] + (["listTargets.context"] if context else []) + (["drops.handled"] if handled else [])
+drops_lock = threading.Lock()
 
 
 def lines(conn):
@@ -99,6 +134,26 @@ def apiary(conn):
             log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
             deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
             result = {"target": {"title": title}} if title else {}
+            if handled and isinstance(params.get("deliveryId"), str):
+                drop_id = str(uuid.uuid5(NAMESPACE, params["deliveryId"]))
+                if params.get("dropId", drop_id) != drop_id:
+                    send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}})
+                    continue
+                with drops_lock:
+                    drops = load_drops(run)
+                    drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
+                    save_drops(run, drops)
+                result["dropId"] = drop_id
+                log.write(f"apiary drop {drop_id} received\n")
+        elif verb == "listDrops" and handled:
+            ids = request.get("params", {}).get("ids")
+            if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
+                send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "ids must hold 1 to 200 drop ids"}})
+                continue
+            with drops_lock:
+                drops = load_drops(run)
+            result = {"drops": [drops[i] for i in ids if i in drops], "unknown": [i for i in ids if i not in drops]}
+            log.write(f"apiary listDrops {len(ids)} ids, {sum(1 for row in result['drops'] if row['state'] in ('handled', 'dismissed'))} closed\n")
         else:
             send(conn, {"id": request["id"], "ok": False, "error": {"code": "unknownVerb", "message": verb}})
             continue
