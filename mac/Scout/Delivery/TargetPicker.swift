@@ -113,6 +113,7 @@ final class TargetPickerModel {
     var immediateShortcut: () -> KeyShortcut = { .immediateSend }
     var onCopy: ((ScoutEnvelope.Intent) -> Void)?
     var askedIntent: ScoutEnvelope.Intent = .polish
+    var onClipboard: ((ScoutEnvelope.Intent) -> Void)?
     var onDismiss: (() -> Void)?
     var onRevealDebug: ((URL) -> Void)?
     var onSuggestionShown: ((Suggestion, Duration?) -> Void)?
@@ -204,6 +205,7 @@ final class TargetPickerModel {
     func reset(with walkthrough: FinishedWalkthrough? = nil) {
         release()
         askedIntent = .polish
+        onClipboard = nil
         phase = walkthrough == nil ? .finishing : .ready
         self.walkthrough = walkthrough
         targets = []
@@ -302,6 +304,10 @@ final class TargetPickerModel {
 
     func choose(_ mode: DeliveryMode, intent asked: ScoutEnvelope.Intent = .polish) {
         guard !delivering, confirmation == nil, pending == nil, let target = selected else { return }
+        if target.kind == Self.clipboardKind, let onClipboard {
+            onClipboard(asked == .immediate || askedIntent == .immediate ? .immediate : .polish)
+            return
+        }
         if target.kind == Self.clipboardKind {
             if asked == .immediate { onCopy?(.immediate) }
             onDismiss?()

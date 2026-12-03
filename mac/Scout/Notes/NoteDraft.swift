@@ -42,6 +42,8 @@ nonisolated struct NoteCapture: Codable, Hashable, Identifiable, Sendable {
     var mark: Walkthrough.Box?
     var crop: Walkthrough.Box?
     var scale: Double?
+    var windowBox: Walkthrough.Box?
+    var windowScale: Double?
     var label: String?
     var role: String?
     var ancestry: [String] = []
@@ -69,6 +71,7 @@ nonisolated struct NoteDraft: Codable, Sendable, Identifiable {
     var updatedAt: Date
     var sending: String?
     var immediate = false
+    var interrupted: Bool?
 
     init(id: String = "note_" + String(UUID().uuidString.lowercased().prefix(12)), place: NotePlace? = nil, at date: Date = Date()) {
         self.id = id

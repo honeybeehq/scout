@@ -200,6 +200,7 @@ struct NoteCardView: View {
                 .foregroundStyle(Palette.text)
                 .lineLimit(1...6)
                 .focused($fieldFocused)
+                .disabled(notes.isSending)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
             if let problem = notes.problem {

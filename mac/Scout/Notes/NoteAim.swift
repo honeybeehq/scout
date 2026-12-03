@@ -79,6 +79,7 @@ final class NoteAim {
     @ObservationIgnored private var screenKey: [CGRect] = []
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var dragStart: CGPoint?
+    @ObservationIgnored private var dragBounds: CGRect = .infinite
     @ObservationIgnored private var hoverSignature: String?
 
     var hovered: NoteElement? { chain.indices.contains(level) ? chain[level] : chain.last }
@@ -218,11 +219,13 @@ final class NoteAim {
         guard !capturing else { return }
         dragStart = point
         drag = nil
+        let primary = Self.primaryHeight
+        dragBounds = NSScreen.screens.map { CGRect(x: $0.frame.minX, y: primary - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }.first { $0.contains(point) } ?? .infinite
     }
 
     func dragged(to point: CGPoint) {
         guard let start = dragStart else { return }
-        let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y), width: abs(point.x - start.x), height: abs(point.y - start.y))
+        let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y), width: abs(point.x - start.x), height: abs(point.y - start.y)).intersection(dragBounds)
         if drag != nil || rect.width >= Self.minimumDrag || rect.height >= Self.minimumDrag {
             drag = rect
         }
