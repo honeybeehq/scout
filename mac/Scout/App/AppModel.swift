@@ -1239,6 +1239,10 @@ final class AppModel {
 
     private func dismissPicker() {
         guard !picker.model.delivering else { return }
+        if picker.model.confirmation != nil {
+            picker.close()
+            return
+        }
         if let id = pickerWalkthroughID, notes.owns(id), queuedSends[id] == nil {
             chosen = nil
             picker.close()

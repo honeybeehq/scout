@@ -18,9 +18,17 @@ run() {
     --clipboard-saved="$saved" --clipboard-payloads="$out/bridge/payloads.jsonl" >> "$out/scout.log" 2>&1 || true
 }
 cleanup() {
-  run restore "$out/missing-bridge.json" "$out/missing-hived.sock" off
-  rm -f "$saved"
+  local rc=$?
   kill $bridge 2>/dev/null || true
+  [[ -f "$saved" ]] || exit $rc
+  run restore "$out/missing-bridge.json" "$out/missing-hived.sock" off
+  if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("restored") is True else 1)' "$out/drill/clipboard-restore.json" 2>/dev/null; then
+    rm -f "$saved"
+  else
+    echo "FAIL  the clipboard was not restored; the snapshot is kept at $saved" >&2
+    rc=1
+  fi
+  exit $rc
 }
 trap cleanup EXIT
 for _ in $(seq 1 50); do [[ -f "$out/bridge/scout-bridge.json" ]] && break; sleep 0.1; done
