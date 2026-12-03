@@ -1150,8 +1150,7 @@ final class AppModel {
     private func notDelivered(_ record: UnsentWalkthrough) {
         unsent.removeAll { $0.id == record.id }
         unsent.insert(record, at: 0)
-        UnsentWalkthroughs.save(unsent)
-        notes.settled(record.id, delivered: false)
+        if UnsentWalkthroughs.save(unsent) { notes.settled(record.id, delivered: false) }
         NSLog("[scout-safe-send] %@ not delivered, kept in the menu to send again: %@", record.id, record.reason)
     }
 

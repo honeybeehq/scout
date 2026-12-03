@@ -72,6 +72,7 @@ nonisolated struct NoteDraft: Codable, Sendable, Identifiable {
     var sending: String?
     var immediate = false
     var interrupted: Bool?
+    var lastBundle: String?
 
     init(id: String = "note_" + String(UUID().uuidString.lowercased().prefix(12)), place: NotePlace? = nil, at date: Date = Date()) {
         self.id = id

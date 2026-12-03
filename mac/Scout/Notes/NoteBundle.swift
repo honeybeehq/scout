@@ -21,6 +21,16 @@ nonisolated enum NoteBundle {
         }
     }
 
+    @concurrent
+    static func reuse(_ id: String?, root: URL = WalkthroughBundle.defaultRoot()) async -> (URL, Walkthrough)? {
+        guard let id else { return nil }
+        let directory = WalkthroughBundle(id: id, root: root).directory
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent(WalkthroughBundle.entryName)),
+              let walkthrough = try? JSONDecoder().decode(Walkthrough.self, from: data)
+        else { return nil }
+        return (directory, walkthrough)
+    }
+
     static func build(_ draft: NoteDraft, id: String, bundle: WalkthroughBundle) throws -> Walkthrough {
         let manager = FileManager.default
         let start = draft.captures.map(\.capturedAt).min().map { min($0, draft.createdAt) } ?? draft.createdAt

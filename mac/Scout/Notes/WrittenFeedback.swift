@@ -96,6 +96,7 @@ final class WrittenFeedback {
         set {
             guard !isSending else { return }
             ensureDraft()
+            if draft?.text != newValue { draft?.lastBundle = nil }
             draft?.text = newValue
             persist()
         }
@@ -143,6 +144,7 @@ final class WrittenFeedback {
                 var restored = stored
                 restored.sending = nil
                 restored.interrupted = true
+                restored.lastBundle = FileManager.default.fileExists(atPath: WalkthroughBundle(id: bundle).directory.appendingPathComponent(WalkthroughBundle.entryName).path) ? bundle : nil
                 NoteStore.save(restored)
                 NSLog("[scout-note] %@ was being sent when Scout quit; restored as the draft", stored.id)
             }
@@ -251,7 +253,7 @@ final class WrittenFeedback {
     }
 
     func addCapture() {
-        guard !aim.isActive else { return }
+        guard !aim.isActive, !isSending else { return }
         startAim(adding: true)
     }
 
@@ -358,6 +360,7 @@ final class WrittenFeedback {
     private func append(_ capture: NoteCapture, to draftID: String) {
         if draft?.id == draftID {
             draft?.captures.append(capture)
+            draft?.lastBundle = nil
             if draft?.place == nil { draft?.place = capture.place }
             persist()
         } else if var stored = NoteStore.loadAll().first(where: { $0.id == draftID }) {
@@ -368,8 +371,9 @@ final class WrittenFeedback {
     }
 
     func remove(_ capture: NoteCapture) {
-        guard let draftID = draft?.id else { return }
+        guard let draftID = draft?.id, !isSending else { return }
         draft?.captures.removeAll { $0.id == capture.id }
+        draft?.lastBundle = nil
         persist()
         NoteStore.removeFile(capture.file, in: draftID)
         if let windowFile = capture.windowFile { NoteStore.removeFile(windowFile, in: draftID) }
@@ -390,6 +394,7 @@ final class WrittenFeedback {
     }
 
     func pasteImages(from board: NSPasteboard = .general) -> Bool {
+        guard !isSending else { return true }
         var images: [(NoteImage, String?)] = []
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true, .urlReadingContentsConformToTypes: [UTType.image.identifier]]
         if let urls = board.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
@@ -480,9 +485,11 @@ final class WrittenFeedback {
         Task {
             defer { isSending = false }
             do {
-                let (directory, walkthrough) = try await NoteBundle.write(draft)
+                let reused = await NoteBundle.reuse(draft.lastBundle)
+                let (directory, walkthrough) = if let reused { reused } else { try await NoteBundle.write(draft) }
+                if reused != nil { NSLog("[scout-note] %@ resends %@ unchanged, so delivery can recognise it", draft.id, walkthrough.id) }
                 guard sendToken == token else {
-                    try? FileManager.default.removeItem(at: directory)
+                    if reused == nil { try? FileManager.default.removeItem(at: directory) }
                     NSLog("[scout-note] %@ closed while it was being written; kept as the draft", draft.id)
                     return
                 }

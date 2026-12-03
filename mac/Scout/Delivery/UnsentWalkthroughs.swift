@@ -18,13 +18,20 @@ enum UnsentWalkthroughs {
         return items.filter { FileManager.default.fileExists(atPath: $0.directory.appendingPathComponent(WalkthroughBundle.entryName).path) }
     }
 
-    static func save(_ items: [UnsentWalkthrough]) {
+    @discardableResult
+    static func save(_ items: [UnsentWalkthrough]) -> Bool {
         if items.isEmpty {
             try? FileManager.default.removeItem(at: file)
-            return
+            return true
         }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(items).write(to: file, options: .atomic)
+        do {
+            try JSONEncoder().encode(items).write(to: file, options: .atomic)
+            return true
+        } catch {
+            NSLog("[scout-safe-send] couldn't save the not-delivered list: %@", String(describing: error))
+            return false
+        }
     }
 
     static func finished(_ item: UnsentWalkthrough) -> FinishedWalkthrough? {
