@@ -1402,7 +1402,8 @@ final class AppModel {
         }
         NSLog("[scout-finalize] %@ finishing again from its saved state (%@)", id, interactive ? "Retry" : "relaunch")
         if case .segments? = state.media, let session = state.sessionDirectory, !FinalizeJournal.keepMedia(of: session) {
-            NSLog("[scout-finalize] %@: couldn't protect %@ before rebuilding; its media is kept but may be pruned later", id, session.path)
+            finalizeFailed(id, error: WalkthroughBundle.WriteError.sync("the kept-media list (\(session.path)) couldn't be saved, so Scout didn't rebuild it yet", 28), interactive: interactive)
+            return
         }
         let recorder = WalkthroughRecorder(restoring: state)
         do {
