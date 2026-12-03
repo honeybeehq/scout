@@ -498,7 +498,7 @@ final class AppModel {
         if let delay = SimulationMode.walkthroughFinishDelay { try? await Task.sleep(for: delay) }
         do {
             let outcome = try await walkthrough.finish(at: session.ledger.end, sources: walkthroughSources(of: session, recorder: walkthrough))
-            if SimulationMode.writesPasteboard { WalkthroughPasteboard.put(outcome.directory, walkthrough: outcome.walkthrough) }
+            if SimulationMode.writesPasteboard, !basketing.contains(walkthrough.bundle.id) { WalkthroughPasteboard.put(outcome.directory, walkthrough: outcome.walkthrough) }
             var timings = outcome.timings.mapValues { $0 + (ended - pressedAt).seconds }
             timings["sessionEnded"] = (ended - pressedAt).seconds
             let finished = FinishedWalkthrough(directory: outcome.directory, walkthrough: outcome.walkthrough, timings: timings, debugDirectory: session.debug?.directory)
@@ -568,6 +568,10 @@ final class AppModel {
 
     func sendLastWalkthrough() {
         guard let lastWalkthrough, !isScouting else { return }
+        if basket.items.contains(where: { $0.id == lastWalkthrough.walkthrough.id }) {
+            openBasket()
+            return
+        }
         openPicker(for: lastWalkthrough, expecting: lastWalkthrough.walkthrough.id, pressedAt: .now)
     }
 
@@ -649,6 +653,7 @@ final class AppModel {
     @ObservationIgnored private var basketOpenedAt: ContinuousClock.Instant?
     @ObservationIgnored private var resolveGeneration = 0
     @ObservationIgnored private var basketInFlight: Set<String> = []
+    private(set) var basketSent: [String: String] = [:]
 
     private func connectBasket() {
         dispatcher.collects = { [weak self] in self?.basket.isOn == true }
@@ -669,6 +674,11 @@ final class AppModel {
             sendBatch(groups, intent: intent, automatic: automatic)
         }
         model.onClose = { [weak self] in self?.basketPanel.close() }
+        model.onReview = { [weak self] in
+            guard let self else { return }
+            model.undo()
+            openBasket()
+        }
         basket.onAdd = { [weak self] _ in self?.basketAdded() }
         if !Self.rendersOnly { scheduleQuietSend(atLaunch: true) }
     }
@@ -809,6 +819,7 @@ final class AppModel {
                         tracked = true
                     }
                     basket.delivered(submission.items, to: destination)
+                    for capture in captures { basketSent[capture.id] = outcome.title }
                     for capture in captures { delivered(capture.id) }
                     sent.append("\(captures.count) to \(outcome.title)")
                     NSLog("[scout-envelope] batch %@: %d captures to %@:%@ as %@ (%@) via %@", submission.batch, captures.count, group.kind, group.id, intent.rawValue, submission.reason.rawValue, outcome.route.rawValue)
