@@ -45,6 +45,7 @@ nonisolated final class SegmentedScreenRecorder: NSObject, @unchecked Sendable {
     private var shareableContent: SCShareableContent?
     private var requestedDisplay: CGDirectDisplayID?
     private var switchingDisplay = false
+    private var refreshPending = false
     private var firstFrameHandler: FirstFrameHandler?
     private var stream: SCStream?
     private var initSegmentURL: URL?
@@ -141,6 +142,38 @@ nonisolated final class SegmentedScreenRecorder: NSObject, @unchecked Sendable {
         }
     }
 
+    @concurrent func refreshFilter() async {
+        let claimed = lock.withLock {
+            guard !switchingDisplay else {
+                refreshPending = true
+                return false
+            }
+            switchingDisplay = true
+            return true
+        }
+        guard claimed else { return }
+        var refresh = true
+        while refresh {
+            let (stream, current) = lock.withLock { (self.stream, currentDisplay) }
+            if let stream, let current,
+               let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false),
+               let display = content.displays.first(where: { $0.displayID == current.displayID }) {
+                let target = CaptureTarget.make(display: display, content: content, maxLongEdge: Self.maxLongEdge, videoSize: (current.videoWidth, current.videoHeight))
+                try? await stream.updateContentFilter(target.filter)
+                lock.withLock { shareableContent = content }
+            }
+            refresh = lock.withLock {
+                defer { refreshPending = false }
+                return refreshPending
+            }
+        }
+        let (wanted, shown) = lock.withLock {
+            switchingDisplay = false
+            return (requestedDisplay, currentDisplay?.displayID)
+        }
+        if let wanted, wanted != shown { await show(display: wanted) }
+    }
+
     @concurrent func show(display displayID: CGDirectDisplayID) async {
         let claimed = lock.withLock {
             requestedDisplay = displayID
@@ -171,7 +204,12 @@ nonisolated final class SegmentedScreenRecorder: NSObject, @unchecked Sendable {
                 displayHops.append((at, target.display))
             }
         }
-        lock.withLock { switchingDisplay = false }
+        let refresh = lock.withLock {
+            switchingDisplay = false
+            defer { refreshPending = false }
+            return refreshPending
+        }
+        if refresh { await refreshFilter() }
     }
 
     @concurrent func stop() async {

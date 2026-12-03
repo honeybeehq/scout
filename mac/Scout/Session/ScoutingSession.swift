@@ -313,6 +313,65 @@ final class ScoutingSession {
         ))
     }
 
+    private var canvasTimes: [String: TimeRange] = [:]
+    private var canvasMarks: Set<String> = []
+
+    func syncCanvas(changed items: [CanvasItem], removed: Set<String>) {
+        let now = clock.now
+        if !removed.isEmpty {
+            capture.strokes.removeAll { removed.contains(String($0.id.dropFirst(Self.canvasPrefix.count))) && $0.id.hasPrefix(Self.canvasPrefix) }
+            walkthrough?.removeStrokes { $0.id.map(removed.contains) ?? false }
+            removed.forEach { canvasTimes[$0] = nil }
+        }
+        for item in items {
+            let range = canvasTimes[item.id] ?? TimeRange(start: max(0, now - min(Date().timeIntervalSince(item.createdAt), now)), end: now)
+            canvasTimes[item.id] = range
+            let outline = Self.outline(of: item)
+            let count = max(1, outline.count - 1)
+            let points = outline.enumerated().map { index, point in
+                StrokePoint(x: point.x, y: point.y, at: range.start + (range.end - range.start) * Double(index) / Double(count))
+            }
+            let stroke = Stroke(id: Self.canvasPrefix + item.id, points: points, color: item.ink, width: item.width)
+            let anchor = item.tool == .arrow ? item.end : item.target?.frame.map { CGPoint(x: $0.x + $0.width / 2, y: $0.y + $0.height / 2) } ?? item.start
+            let built = WalkthroughBuilder.Stroke(
+                range: range,
+                samples: points.map { WalkthroughBuilder.StrokeSample(point: Point(x: $0.x, y: $0.y), at: $0.at) },
+                color: item.ink,
+                width: item.width,
+                shape: CanvasExport.shape(of: item.tool),
+                text: item.text,
+                id: item.id,
+                target: item.target,
+                anchor: Point(x: anchor.x, y: anchor.y)
+            )
+            if let index = capture.strokes.firstIndex(where: { $0.id == stroke.id }) {
+                guard capture.strokes[index] != stroke || walkthrough != nil else { continue }
+                capture.strokes[index] = stroke
+                if walkthrough?.replace(built) == false { walkthrough?.add(built) }
+            } else {
+                capture.strokes.append(stroke)
+                captureLog.append(CaptureLogEntry(stroke: stroke))
+                walkthrough?.add(built)
+            }
+            if walkthrough == nil, let target = item.target, !canvasMarks.contains(item.id) {
+                canvasMarks.insert(item.id)
+                ingest(.mark(Mark(id: Self.canvasPrefix + item.id, at: range.end, point: Point(x: anchor.x, y: anchor.y), target: target)))
+            }
+        }
+    }
+
+    private static let canvasPrefix = "canvas-"
+
+    private static func outline(of item: CanvasItem) -> [CGPoint] {
+        switch item.tool {
+        case .box, .ellipse, .text:
+            let rect = item.tool == .text ? item.bounds : item.rect
+            return [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
+        default:
+            return item.points.map(\.cg)
+        }
+    }
+
     func waitForGameState(taskID: String) async {
         await gameSnapshots[taskID]?.value
     }

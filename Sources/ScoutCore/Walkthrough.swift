@@ -400,6 +400,9 @@ public struct Walkthrough: Codable, Hashable, Sendable {
         case arrow
         case underline
         case box
+        case ellipse
+        case highlight
+        case label
     }
 
     public struct Drawing: Codable, Hashable, Sendable {
@@ -413,8 +416,9 @@ public struct Walkthrough: Codable, Hashable, Sendable {
         public var shape: Shape?
         public var near: String?
         public var frame: String?
+        public var text: String?
 
-        public init(id: String, t: Int, end: Int, points: [StrokePoint], bbox: Box, color: String? = nil, width: Double? = nil, shape: Shape? = nil, near: String? = nil, frame: String? = nil) {
+        public init(id: String, t: Int, end: Int, points: [StrokePoint], bbox: Box, color: String? = nil, width: Double? = nil, shape: Shape? = nil, near: String? = nil, frame: String? = nil, text: String? = nil) {
             self.id = id
             self.t = t
             self.end = end
@@ -425,6 +429,7 @@ public struct Walkthrough: Codable, Hashable, Sendable {
             self.shape = shape
             self.near = near
             self.frame = frame
+            self.text = text
         }
     }
 

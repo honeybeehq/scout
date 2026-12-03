@@ -58,8 +58,8 @@ nonisolated enum NoteBundle {
                 }
             }
             for attachment in capture.attachments {
-                try? manager.createDirectory(at: bundle.url(for: "attachments"), withIntermediateDirectories: true)
-                try? manager.copyItem(at: NoteStore.file(attachment, in: draft.id), to: bundle.url(for: "attachments/\(attachment)"))
+                try manager.createDirectory(at: bundle.url(for: "attachments"), withIntermediateDirectories: true)
+                try manager.copyItem(at: NoteStore.file(attachment, in: draft.id), to: bundle.url(for: "attachments/\(attachment)"))
             }
             if pointed {
                 let mark = capture.mark ?? bbox

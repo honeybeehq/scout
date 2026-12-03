@@ -73,8 +73,12 @@ public enum WalkthroughText {
             tail.append("[Attached video: \(bundle.appendingPathComponent("clip.mp4").path)]")
         }
 
+        let drawingOnly = walkthrough.asks.engine == "canvas" && walkthrough.transcript.segments.isEmpty
+        if walkthrough.asks.engine == "canvas" {
+            head.insert("[Attached drawing data: \(bundle.appendingPathComponent("canvas.json").path)]", at: 1)
+        }
         func assemble(_ transcript: [String]) -> String {
-            (head + asks + [""] + ["Transcript"] + transcript + tail).joined(separator: "\n") + "\n"
+            (head + asks + (drawingOnly ? [] : [""] + ["Transcript"] + transcript) + tail).joined(separator: "\n") + "\n"
         }
         var text = assemble(segmentLines)
         var keep = segmentLines.count
@@ -197,6 +201,7 @@ public enum WalkthroughText {
     static func drawingLine(_ drawing: Walkthrough.Drawing) -> String {
         let span = drawing.end > drawing.t && clock(drawing.end) != clock(drawing.t) ? "\(clock(drawing.t))–\(clock(drawing.end))" : clock(drawing.t)
         var detail = (drawing.shape ?? .free).rawValue
+        if let text = drawing.text, !text.isEmpty { detail += " \"\(oneLine(text))\"" }
         if let near = drawing.near { detail += " near \(near)" }
         detail += " (bbox \(box(drawing.bbox)))"
         if let frame = drawing.frame { detail += " · frame \(frame)" }

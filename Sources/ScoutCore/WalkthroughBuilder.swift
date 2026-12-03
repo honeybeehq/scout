@@ -23,12 +23,22 @@ public struct WalkthroughBuilder: Sendable {
         public var samples: [StrokeSample]
         public var color: String?
         public var width: Double?
+        public var shape: Walkthrough.Shape?
+        public var text: String?
+        public var id: String?
+        public var target: Target?
+        public var anchor: Point?
 
-        public init(range: TimeRange, samples: [StrokeSample], color: String? = nil, width: Double? = nil) {
+        public init(range: TimeRange, samples: [StrokeSample], color: String? = nil, width: Double? = nil, shape: Walkthrough.Shape? = nil, text: String? = nil, id: String? = nil, target: Target? = nil, anchor: Point? = nil) {
             self.range = range
             self.samples = samples
             self.color = color
             self.width = width
+            self.shape = shape
+            self.text = text
+            self.id = id
+            self.target = target
+            self.anchor = anchor
         }
     }
 
@@ -155,6 +165,16 @@ public struct WalkthroughBuilder: Sendable {
         ledger.replaceUtterances(with: utterances)
     }
 
+    public mutating func replace(_ stroke: Stroke) -> Bool {
+        guard let id = stroke.id, let index = strokes.firstIndex(where: { $0.id == id }) else { return false }
+        strokes[index] = stroke
+        return true
+    }
+
+    public mutating func removeStrokes(where shouldRemove: (Stroke) -> Bool) {
+        strokes.removeAll(where: shouldRemove)
+    }
+
     public mutating func add(_ stroke: Stroke) -> FrameRequest? {
         strokes.append(stroke)
         ledger.extend(to: stroke.range.end)
@@ -251,8 +271,10 @@ public struct WalkthroughBuilder: Sendable {
 
         let pointerInputs = pointerMoments()
         var pointers: [Walkthrough.Pointer] = []
+        var strokePointers: [String: String] = [:]
         for (index, moment) in pointerInputs.enumerated() {
             let id = "p\(index + 1)"
+            if let stroke = moment.stroke { strokePointers[stroke] = id }
             let frameIndex = nearestFrame(to: moment.time, preferring: moment.via == .pin ? .pin : nil)
             var pointer = Self.pointer(id: id, moment: moment, context: ledger.context(at: moment.time))
             if let frameIndex {
@@ -275,9 +297,10 @@ public struct WalkthroughBuilder: Sendable {
                 bbox: Walkthrough.Box(bbox),
                 color: stroke.color,
                 width: stroke.width,
-                shape: Self.shape(of: stroke.samples.map(\.point), bounds: bbox)
+                shape: stroke.shape ?? Self.shape(of: stroke.samples.map(\.point), bounds: bbox),
+                text: stroke.text
             )
-            drawing.near = Self.nearestPointer(to: bbox, during: stroke.range, in: pointers)
+            drawing.near = stroke.id.flatMap { strokePointers[$0] } ?? Self.nearestPointer(to: bbox, during: stroke.range, in: pointers)
             if let frameIndex = nearestFrame(to: stroke.range.end, preferring: .stroke) {
                 drawing.frame = frames[frameIndex].id
                 frames[frameIndex].drawings = (frames[frameIndex].drawings ?? []) + [id]
@@ -358,7 +381,8 @@ public struct WalkthroughBuilder: Sendable {
         var via: Walkthrough.Via
         var point: Point?
         var target: Target?
-        var hit: SemanticHit?
+        var hit: SemanticHit? = nil
+        var stroke: String? = nil
     }
 
     public static let semanticDwellWindow: SessionTime = 0.75
@@ -367,6 +391,8 @@ public struct WalkthroughBuilder: Sendable {
         let pinHits = semantics.filter { $0.via == .pin }
         let pins = ledger.marks.map { mark in
             PointerMoment(time: mark.at, via: .pin, point: mark.point, target: mark.target, hit: pinHits.first { $0.markID == mark.id })
+        } + strokes.compactMap { stroke in
+            stroke.target.map { PointerMoment(time: stroke.range.end, via: .pin, point: stroke.anchor, target: $0, stroke: stroke.id) }
         }
         var dwellHits = semantics.filter { $0.via == .dwell }.sorted { $0.at < $1.at }
         var dwells: [PointerMoment] = []
@@ -377,7 +403,7 @@ public struct WalkthroughBuilder: Sendable {
             let pinned = pins.contains { $0.target?.id == focus.target.id && abs($0.time - focus.range.start) <= 3 }
             guard !pinned else { continue }
             let center = Point(x: frame.x + frame.width / 2, y: frame.y + frame.height / 2)
-            var moment = PointerMoment(time: focus.range.start, via: .dwell, point: center, target: focus.target)
+            var moment = PointerMoment(time: focus.range.start, via: .dwell, point: center, target: focus.target, stroke: nil)
             if let index = dwellHits.indices.min(by: { abs(dwellHits[$0].at - focus.range.start) < abs(dwellHits[$1].at - focus.range.start) }),
                abs(dwellHits[index].at - focus.range.start) <= Self.semanticDwellWindow {
                 moment.hit = dwellHits.remove(at: index)
@@ -387,9 +413,13 @@ public struct WalkthroughBuilder: Sendable {
         for hit in dwellHits {
             let pinned = pins.contains { $0.hit != nil && $0.hit?.stack.identity == hit.stack.identity && abs($0.time - hit.at) <= 3 }
             guard !pinned else { continue }
-            dwells.append(PointerMoment(time: hit.at, via: .dwell, point: hit.point, hit: hit))
+            dwells.append(PointerMoment(time: hit.at, via: .dwell, point: hit.point, hit: hit, stroke: nil))
         }
         return (pins + dwells).sorted { $0.time < $1.time }
+    }
+
+    public static func pointer(id: String, t: SessionTime, via: Walkthrough.Via, at point: Point, target: Target?, context: AppContext?) -> Walkthrough.Pointer {
+        pointer(id: id, moment: PointerMoment(time: t, via: via, point: point, target: target, hit: nil, stroke: nil), context: context)
     }
 
     private static func pointer(id: String, moment: PointerMoment, context: AppContext?) -> Walkthrough.Pointer {

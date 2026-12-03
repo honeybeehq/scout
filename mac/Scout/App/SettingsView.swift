@@ -201,6 +201,7 @@ private struct GeneralSettings: View {
                 NoteShortcutRow()
             }
             .id("notes")
+            if let hotkeys = model.canvasHotkeys { CanvasShortcutsSection(hotkeys: hotkeys) }
             SplittingSection()
             SettingsSection(title: "App") {
                 SettingRow(title: "Open Scout at login", detail: nil, divider: false) {

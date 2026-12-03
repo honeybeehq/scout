@@ -1,14 +1,16 @@
 # Hotkeys
 
-Scout's shortcuts are global: they work in any app and need no permission. Apart from the start shortcut, they are registered only while you record, so they never take a key combination away from other apps otherwise. Scout takes no bare letter keys while recording, so typing in the app you are recording is never affected.
+Scout's shortcuts are global: they work in any app and need no permission. Apart from the start and drawing shortcuts, they are registered only while you record, so they never take a key combination away from other apps otherwise. Scout takes no bare letter keys while recording, so typing in the app you are recording is never affected.
 
 ## While not recording
 
 | Keys | Action |
 |---|---|
 | `⌃⌥S` | Start scouting (a walkthrough) |
+| `⌃⌥D` | [Draw on the screen](canvas.md); press again to keep the drawing and use your app |
+| `⌃⌥⇧D` | Open the whiteboard |
 
-You can change the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
+You can change the drawing shortcuts in Settings → General → Canvas, and the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
 
 ## While recording
 

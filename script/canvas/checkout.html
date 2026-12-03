@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Acme Checkout</title>
+<style>
+  :root { color-scheme: light dark; font-family: -apple-system, system-ui, sans-serif; }
+  body { margin: 0; background: Canvas; color: CanvasText; }
+  main { display: grid; grid-template-columns: 1fr 380px; gap: 64px; max-width: 1080px; margin: 56px auto; padding: 0 40px; }
+  h1 { font-size: 30px; margin: 0 0 28px; }
+  label { display: block; font-weight: 600; font-size: 13px; margin: 18px 0 6px; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: 9px 11px; border: 1px solid #c9c9c4; border-radius: 7px; background: Field; color: FieldText; }
+  .row { display: flex; gap: 10px; margin-top: 18px; }
+  .row input { flex: 1; }
+  button { font: inherit; border-radius: 7px; border: 1px solid #c9c9c4; background: ButtonFace; color: ButtonText; padding: 8px 14px; }
+  .actions { display: flex; gap: 10px; margin-top: 40px; align-items: center; }
+  #pay { font-size: 11px; padding: 4px 9px; }
+  aside { border: 1px solid #c9c9c4; border-radius: 12px; padding: 22px 24px; height: fit-content; }
+  aside h2 { font-size: 16px; margin: 0 0 18px; }
+  .line { display: flex; justify-content: space-between; font-size: 14px; margin: 10px 0; }
+  .total { font-weight: 700; font-size: 18px; margin-top: 22px; }
+</style>
+</head>
+<body>
+<main>
+  <section>
+    <h1>Checkout</h1>
+    <label for="email">Contact</label>
+    <input id="email" placeholder="Email address">
+    <label for="card">Card</label>
+    <input id="card" placeholder="1234 1234 1234 1234">
+    <div class="row"><input id="promo" placeholder="Promo code" aria-label="Promo code"><button>Apply</button></div>
+    <div class="actions"><button id="pay">Pay now</button><button>Back to cart</button></div>
+  </section>
+  <aside aria-label="Order summary">
+    <h2>Order summary</h2>
+    <div class="line"><span>Trail runner × 1</span><span>$129.00</span></div>
+    <div class="line"><span>Wool socks × 2</span><span>$24.00</span></div>
+    <div class="line"><span>Shipping</span><span>$0.00</span></div>
+    <div class="line total"><span>Total</span><span>$153.00</span></div>
+  </aside>
+</main>
+</body>
+</html>

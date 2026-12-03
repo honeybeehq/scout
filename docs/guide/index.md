@@ -10,6 +10,7 @@ Scout is a native macOS app that lives in the menu bar. A Linux version comes la
 2. [Make your first recording](first-recording.md).
 3. Choose how your recordings end: as one [walkthrough or as separate tasks](modes.md).
 4. Learn the [hotkeys](hotkeys.md).
+5. [Draw on the screen](canvas.md) to point at things without recording.
 
 ## Everything else
 

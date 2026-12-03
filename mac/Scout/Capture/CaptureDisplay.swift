@@ -93,7 +93,9 @@ nonisolated struct CaptureTarget: @unchecked Sendable {
     static func make(display: SCDisplay, content: SCShareableContent, maxLongEdge: Int, videoSize fixed: (width: Int, height: Int)? = nil) -> CaptureTarget {
         let ownProcess = ProcessInfo.processInfo.processIdentifier
         let scout = content.applications.filter { $0.processID == ownProcess }
-        let filter = SCContentFilter(display: display, excludingApplications: scout, exceptingWindows: [])
+        let numbers = CanvasController.windowNumbers.withLock { $0 }
+        let canvas = content.windows.filter { numbers.contains(Int($0.windowID)) }
+        let filter = SCContentFilter(display: display, excludingApplications: scout, exceptingWindows: canvas)
         let info = SCShareableContent.info(for: filter)
         let scale = Double(info.pointPixelScale)
         let pointSize = info.contentRect.size

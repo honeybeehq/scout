@@ -3,6 +3,7 @@ install
 first-recording
 modes
 hotkeys
+canvas
 review
 sending
 transcriber

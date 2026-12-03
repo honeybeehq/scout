@@ -17,6 +17,8 @@ final class AppModel {
     let apiary = ApiaryBridge()
     let picker = TargetPickerController()
     let drops = DropLedger(file: AppModel.rendersOnly ? nil : ScoutPaths.support.appendingPathComponent("drops.json"))
+    let canvas = CanvasController()
+    @ObservationIgnored private(set) var canvasHotkeys: CanvasHotkeys?
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
@@ -122,6 +124,11 @@ final class AppModel {
             guard let self else { return }
             hud.prepare(model: self)
             picker.prepare()
+            canvas.prepare()
+        }
+        connectCanvas()
+        if let directory = CanvasDrill.directory {
+            Task { await CanvasDrill.run(model: self, into: directory) }
         }
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
@@ -296,6 +303,7 @@ final class AppModel {
         if result == .tasks { connectTasks(of: session) }
         onSessionCreated?(session)
         self.session = session
+        canvas.session = session
         isScouting = true
         boundTarget = result == .walkthrough ? target : nil
         timings.begin(logging: session.directory.appendingPathComponent("timings.jsonl"))
@@ -388,6 +396,7 @@ final class AppModel {
 
     private func endScoutingControls() {
         isScouting = false
+        canvas.session = nil
         confirmingDiscard = false
         breakHotkey?.unregister()
         scopeHotkeys?.widen.unregister()
@@ -411,6 +420,7 @@ final class AppModel {
 
     func discardScouting() async {
         guard isScouting, canDiscardScouting, let session else { return }
+        canvas.keepsDrawingAfterSession = true
         endScoutingControls()
         boundTarget = nil
         session.onSnippetClosed = nil
@@ -1122,6 +1132,7 @@ final class AppModel {
 
     private func delivered(_ id: String) {
         notes.settled(id, delivered: true)
+        canvas.delivered(id)
         guard unsent.contains(where: { $0.id == id }) else { return }
         unsent.removeAll { $0.id == id }
         UnsentWalkthroughs.save(unsent)
@@ -1172,6 +1183,64 @@ final class AppModel {
 
     func revealUnsent(_ record: UnsentWalkthrough) {
         NSWorkspace.shared.activateFileViewerSelecting([record.directory])
+    }
+
+    private func connectCanvas() {
+        canvas.app = self
+        let hotkeys = CanvasHotkeys(
+            screen: { [weak self] in self?.canvas.toggle(input: GlobalHotkey.lastPressTime) },
+            board: { [weak self] in self?.canvas.board.toggle(input: GlobalHotkey.lastPressTime) }
+        )
+        hotkeys.reserved = { [weak self] in
+            guard let self else { return [] }
+            return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, .writtenMode]
+        }
+        canvasHotkeys = hotkeys
+        hotkeys.onUpdate = { [weak self, weak hotkeys] in
+            guard let self, let hotkeys else { return }
+            canvas.chrome.drawShortcut = hotkeys.shortcut(.screen).label
+            canvas.board.chrome.drawShortcut = hotkeys.shortcut(.board).label
+        }
+        hotkeys.onUpdate()
+        if !Self.rendersOnly { hotkeys.registerAll() }
+        canvas.onSend = { [weak self] output in self?.sendCanvas(output) }
+        canvas.openNote = { [weak self] in self?.notes.openDraftID }
+        canvas.onAddToNote = { [weak self] output, items, draftID in
+            guard let self else { return false }
+            let groups = Dictionary(grouping: output.walkthrough.frames) { $0.display ?? "drawing" }
+            let chosen = groups.values.compactMap { frames in frames.first { $0.file.contains("detail") } ?? frames.first }.sorted { $0.bbox.x < $1.bbox.x }
+            let inputs = chosen.map { frame -> NoteCaptureInput in
+                let region = frame.bbox.rect
+                let inside = items.filter { $0.bounds.intersects(region) }
+                let marked = inside.reduce(CGRect.null) { $0.union($1.bounds) }
+                return NoteCaptureInput(
+                    image: output.directory.appendingPathComponent(frame.file),
+                    attachments: [output.directory.appendingPathComponent(CanvasExport.documentName)],
+                    label: inside.compactMap(\.text).first ?? "Drawing",
+                    mark: marked.isNull ? region : marked,
+                    kind: .canvas,
+                    targets: inside.compactMap(\.target),
+                    crop: frame.bbox,
+                    scale: frame.scale
+                )
+            }
+            guard !inputs.isEmpty else { return false }
+            let existing = Set((self.notes.draft?.text ?? "").components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) })
+            let labels = items.compactMap(\.text).filter { !$0.isEmpty && !existing.contains($0) }
+            return self.notes.attach(inputs, text: labels.isEmpty ? nil : labels.joined(separator: "\n"), to: draftID)
+        }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in CanvasStore.flush() }
+    }
+
+    private func sendCanvas(_ output: CanvasExport.Output) {
+        if basket.isOn, basket.add(captures: [ScoutEnvelope.Capture(walkthrough: output.walkthrough, bundle: output.directory)], context: BasketContext(source: .canvas)) {
+            canvas.delivered(output.walkthrough.id)
+            return
+        }
+        if SimulationMode.writesPasteboard { WalkthroughPasteboard.put(output.directory, walkthrough: output.walkthrough) }
+        let finished = FinishedWalkthrough(directory: output.directory, walkthrough: output.walkthrough, timings: [:])
+        lastWalkthrough = finished
+        openPicker(for: finished, expecting: output.walkthrough.id, pressedAt: .now)
     }
 
     private func dismissPicker() {

@@ -121,11 +121,16 @@ public struct ScoutEnvelope: Codable, Hashable, Sendable {
             if let clip = walkthrough.clip {
                 media.append(Media(kind: .clip, path: bundle.appendingPathComponent(clip.file).path, mime: "video/mp4"))
             }
-            for name in ["game-state.json", "save.json"] where manager.fileExists(atPath: bundle.appendingPathComponent(name).path) {
+            for name in ["game-state.json", "save.json", "canvas.json"] where manager.fileExists(atPath: bundle.appendingPathComponent(name).path) {
                 media.append(Media(kind: .file, path: bundle.appendingPathComponent(name).path, mime: "application/json", name: name))
             }
-            let words = walkthrough.transcript.segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            let typed = walkthrough.transcript.engine == Self.typedEngine
+            let attachments = bundle.appendingPathComponent("attachments", isDirectory: true)
+            for name in ((try? manager.contentsOfDirectory(atPath: attachments.path)) ?? []).sorted() where !name.hasPrefix(".") {
+                media.append(Media(kind: .file, path: attachments.appendingPathComponent(name).path, mime: name.hasSuffix(".json") ? "application/json" : nil, name: name))
+            }
+            let drawn = walkthrough.asks.engine == "canvas"
+            let words = drawn ? walkthrough.drawings.compactMap(\.text).filter { !$0.isEmpty }.joined(separator: "\n") : walkthrough.transcript.segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            let typed = drawn || walkthrough.transcript.engine == Self.typedEngine
             self.init(
                 id: walkthrough.id,
                 kind: typed ? .written : .walkthrough,

@@ -6,7 +6,7 @@ Nothing leaves your Mac until you send it.
 
 - **Speech.** Both transcribers, Apple and Whisper, run on your Mac. Your audio never leaves it.
 - **Titles.** When Apple Intelligence is on, short task titles are written on your Mac.
-- **Recordings.** Video, audio, transcripts and screenshots are saved under `~/Library/Application Support/Scout`. See [Debug data](debug-data.md) for what is in there.
+- **Recordings.** Video, audio, transcripts and screenshots are saved under `~/Library/Application Support/Scout`. Drawings (`⌃⌥D`) and their drafts are saved under `Canvas` in the same folder until they are delivered. See [Debug data](debug-data.md) for what is in there.
 - **Scout's own windows** are kept out of the recording.
 - **Browser address.** When you scout in a browser, macOS may ask whether Scout can control it. Scout uses this only to read the address of the page you're on.
 - **SDK bridge.** The bridge web SDKs talk to listens on `127.0.0.1` only, on your Mac.

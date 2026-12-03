@@ -31,6 +31,8 @@ nonisolated struct NoteCaptureInput: Sendable {
     var mark: CGRect?
     var kind: NoteCapture.Kind = .canvas
     var targets: [Target] = []
+    var crop: Walkthrough.Box?
+    var scale: Double?
 }
 
 struct NoteSendRequest {
@@ -440,7 +442,10 @@ final class WrittenFeedback {
                 return (try? manager.copyItem(at: url, to: NoteStore.file(name, in: draftID))) == nil ? nil : name
             }
             let mark = input.mark.map { Walkthrough.Box(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
-            draft?.captures.append(NoteCapture(id: id, kind: input.kind, file: file, attachments: attachments, capturedAt: Date(), mark: mark, label: input.label, place: place, targets: input.targets.isEmpty ? nil : input.targets))
+            var capture = NoteCapture(id: id, kind: input.kind, file: file, attachments: attachments, capturedAt: Date(), mark: mark, label: input.label, place: place, targets: input.targets.isEmpty ? nil : input.targets)
+            capture.crop = input.crop
+            capture.scale = input.scale
+            draft?.captures.append(capture)
         }
         if let place, draft?.place == nil { draft?.place = place }
         if let text, !text.isEmpty {
@@ -454,6 +459,46 @@ final class WrittenFeedback {
         }
         let mark = inputs.first?.mark
         showCard(anchor: mark.map { .mark($0, window: nil) } ?? .pointer(NSEvent.mouseLocation))
+    }
+
+    var openDraftID: String? { card.isOpen && !isSending ? draft?.id : nil }
+
+    func attach(_ inputs: [NoteCaptureInput], text: String?, to draftID: String) -> Bool {
+        guard card.isOpen, !isSending, var staged = draft, staged.id == draftID, !inputs.isEmpty else { return false }
+        let manager = FileManager.default
+        try? manager.createDirectory(at: NoteStore.folder(draftID), withIntermediateDirectories: true)
+        var written: [String] = []
+        func undo() -> Bool {
+            written.forEach { NoteStore.removeFile($0, in: draftID) }
+            return false
+        }
+        for input in inputs {
+            let id = "c" + String(UUID().uuidString.lowercased().prefix(8))
+            let file = "\(id).\(input.image.pathExtension.isEmpty ? "png" : input.image.pathExtension)"
+            guard (try? manager.copyItem(at: input.image, to: NoteStore.file(file, in: draftID))) != nil else { return undo() }
+            written.append(file)
+            var attachments: [String] = []
+            for url in input.attachments {
+                let name = "\(id)-\(url.lastPathComponent)"
+                guard (try? manager.copyItem(at: url, to: NoteStore.file(name, in: draftID))) != nil else { return undo() }
+                written.append(name)
+                attachments.append(name)
+            }
+            let mark = input.mark.map { Walkthrough.Box(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
+            var capture = NoteCapture(id: id, kind: input.kind, file: file, attachments: attachments, capturedAt: Date(), mark: mark, label: input.label, targets: input.targets.isEmpty ? nil : input.targets)
+            capture.crop = input.crop
+            capture.scale = input.scale
+            staged.captures.append(capture)
+        }
+        if let text, !text.isEmpty {
+            let existing = staged.trimmed
+            staged.text = existing.isEmpty ? text : existing + "\n" + text
+        }
+        staged.lastBundle = nil
+        staged.updatedAt = Date()
+        guard NoteStore.save(staged) else { return undo() }
+        draft = staged
+        return true
     }
 
     func perform(_ action: NoteProblem.Action) {

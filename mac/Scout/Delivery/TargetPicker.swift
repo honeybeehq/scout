@@ -652,7 +652,7 @@ struct TargetPickerView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(isNote ? "Send note" : "Send walkthrough")
+                Text(isNote ? "Send note" : model.walkthrough?.walkthrough.asks.engine == "canvas" ? "Send drawing" : "Send walkthrough")
                     .font(Typography.headline)
                     .foregroundStyle(Palette.text)
                 if let meta {
@@ -712,6 +712,12 @@ struct TargetPickerView: View {
         }
         let pins = value.pointers.filter { $0.via == .pin }.count
         let asks = value.asks.items.count
+        if value.asks.engine == "canvas" {
+            let marks = value.drawings.count
+            var parts = ["\(marks) \(marks == 1 ? "mark" : "marks")"]
+            if pins > 0 { parts.append("\(pins) \(pins == 1 ? "element" : "elements")") }
+            return parts.joined(separator: " · ")
+        }
         var parts = [WalkthroughText.clock(value.duration)]
         if pins > 0 { parts.append("\(pins) \(pins == 1 ? "pin" : "pins")") }
         if asks > 0 { parts.append("\(asks) \(asks == 1 ? "ask" : "asks")") }

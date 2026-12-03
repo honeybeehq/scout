@@ -11,6 +11,9 @@ struct KeyShortcut: Codable, Equatable {
     static let widenCapture = KeyShortcut(keyCode: UInt32(kVK_ANSI_E), carbonModifiers: UInt32(controlKey | optionKey), key: "E")
     static let followPointer = KeyShortcut(keyCode: UInt32(kVK_ANSI_E), carbonModifiers: UInt32(controlKey | optionKey | shiftKey), key: "E")
     static let discardRecording = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(controlKey | optionKey), key: "X")
+    static let writtenMode = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | optionKey), key: "X")
+    static let canvas = KeyShortcut(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(controlKey | optionKey), key: "D")
+    static let whiteboard = KeyShortcut(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(controlKey | optionKey | shiftKey), key: "D")
     static let escape = KeyShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0, key: "esc")
     static let immediateSend = KeyShortcut(keyCode: UInt32(kVK_Return), carbonModifiers: UInt32(cmdKey), key: "↩")
 

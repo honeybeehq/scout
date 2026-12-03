@@ -71,6 +71,16 @@ final class WalkthroughRecorder {
         enqueue(builder.add(stroke))
     }
 
+    func replace(_ stroke: WalkthroughBuilder.Stroke) -> Bool {
+        guard !finishing else { return true }
+        return builder.replace(stroke)
+    }
+
+    func removeStrokes(where shouldRemove: (WalkthroughBuilder.Stroke) -> Bool) {
+        guard !finishing else { return }
+        builder.removeStrokes(where: shouldRemove)
+    }
+
     func add(_ change: WalkthroughBuilder.ScopeChange) {
         guard !finishing else { return }
         enqueue(builder.add(change))
