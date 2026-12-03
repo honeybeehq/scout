@@ -623,10 +623,12 @@ private struct LastWalkthroughRow: View {
                     Button(walkthrough.inBasket ? "Review basket…" : "Send…", action: actions.sendWalkthrough)
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(isScouting)
-                    Button("Optimise…", action: actions.optimiseWalkthrough)
-                        .buttonStyle(QuietButtonStyle())
-                        .disabled(isScouting)
-                        .help("Open the asks as tasks and let Claude suggest merges, splits and titles. Sends the transcript and frames to Claude, never the video.")
+                    if !walkthrough.inBasket {
+                        Button("Optimise…", action: actions.optimiseWalkthrough)
+                            .buttonStyle(QuietButtonStyle())
+                            .disabled(isScouting)
+                            .help("Open the asks as tasks and let Claude suggest merges, splits and titles. Sends the transcript and frames to Claude, never the video.")
+                    }
                     Button("Copy", action: actions.copyWalkthrough)
                         .buttonStyle(QuietButtonStyle())
                     ViewThatFits(in: .horizontal) {
