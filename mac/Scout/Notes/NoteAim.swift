@@ -152,7 +152,7 @@ final class NoteAim {
 
     private func track() async {
         let point = Self.topLeft(NSEvent.mouseLocation)
-        pointer = point
+        if pointer != point { pointer = point }
         guard dragStart == nil, !capturing else { return }
         let signature = "\(mode.rawValue):\(Int(point.x)),\(Int(point.y))"
         guard signature != hoverSignature else { return }
