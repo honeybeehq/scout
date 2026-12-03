@@ -22,15 +22,8 @@ struct MenuBarPanelState {
         let reason: String
     }
 
-    struct BasketLine: Identifiable {
-        let id: String
-        let title: String
-        let items: [String]
-    }
-
     var collecting = false
     var basketCount = 0
-    var basketLines: [BasketLine] = []
     var basketProblem: String?
     var isScouting = false
     var shortcut = "⌃⌥S"
@@ -99,8 +92,7 @@ struct MenuBarPanel: View {
         MenuBarPanelState(
             collecting: model.basket.isOn,
             basketCount: model.basket.count,
-            basketLines: model.basketPanel.model.shape == .sheet ? Self.basketLines(model.basket.items) : [],
-            basketProblem: model.basket.items.compactMap(\.problem).first,
+            basketProblem: model.basket.saveProblem ?? model.basket.items.compactMap(\.problem).first.map { "Not delivered last time: \($0)" },
             isScouting: model.isScouting,
             shortcut: model.shortcut.symbols.joined(),
             breakShortcut: model.breakShortcut.symbols.joined(),
@@ -146,18 +138,6 @@ struct MenuBarPanel: View {
             showUpdate: { model.updates.showAvailable() },
             quit: { NSApp.terminate(nil) }
         )
-    }
-
-    private static func basketLines(_ items: [BasketItem]) -> [MenuBarPanelState.BasketLine] {
-        var order: [String] = []
-        var buckets: [String: (String, [String])] = [:]
-        for item in items {
-            let key = item.assignment?.key ?? ""
-            let title = item.assignment?.destination.title ?? "Not sorted yet"
-            if buckets[key] == nil { order.append(key) }
-            buckets[key, default: (title, [])].1.append(item.title)
-        }
-        return order.compactMap { key in buckets[key].map { .init(id: key, title: $0.0, items: $0.1) } }
     }
 
     private static func summary(_ finished: FinishedWalkthrough) -> MenuBarPanelState.WalkthroughSummary {
@@ -302,27 +282,6 @@ struct MenuBarPanelContent: View {
                 .fixedSize()
                 .disabled(state.isScouting)
                 .help("Sort the basket by destination, check it and send one message per destination.")
-            }
-            ForEach(state.basketLines) { line in
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(line.title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(Palette.text)
-                            .lineLimit(1)
-                        Text("\(line.items.count)")
-                            .font(Typography.caption)
-                            .monospacedDigit()
-                            .foregroundStyle(Palette.textTertiary)
-                    }
-                    ForEach(Array(line.items.enumerated()), id: \.offset) { _, title in
-                        Text(title)
-                            .font(Typography.caption)
-                            .foregroundStyle(Palette.textSecondary)
-                            .lineLimit(1)
-                            .padding(.leading, 10)
-                    }
-                }
             }
             if let problem = state.basketProblem {
                 HStack(spacing: 6) {

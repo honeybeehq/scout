@@ -58,15 +58,14 @@ enum BasketDrill {
     static func run(model: AppModel, fixtureURL: URL) async {
         let output = SimulationMode.outputDirectory
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let shape = model.basketPanel.model.shape.rawValue
-        var report: [String: Any] = ["scenario": scenario, "shape": shape, "undoSeconds": TargetPickerModel.undoSeconds, "deliveriesAtStart": delivered(), "basketAtLaunch": model.basket.items.map(\.id), "collecting": model.basket.isOn, "quietMinutes": model.preferences.basketQuietMinutes]
+        var report: [String: Any] = ["scenario": scenario, "undoSeconds": TargetPickerModel.undoSeconds, "deliveriesAtStart": delivered(), "basketAtLaunch": model.basket.items.map(\.id), "collecting": model.basket.isOn, "quietMinutes": model.preferences.basketQuietMinutes]
         func write() {
             report["events"] = events
             report["deliveries"] = delivered()
             report["basketNow"] = model.basket.items.map { ["id": $0.id, "destination": $0.assignment?.destination.title ?? "", "reason": $0.assignment?.reason.rawValue ?? "", "batch": $0.batchId ?? "", "problem": $0.problem ?? ""] }
             report["timings"] = model.basketTimings
             if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
-                try? data.write(to: output.appendingPathComponent("basket-\(scenario)-\(shape).json"))
+                try? data.write(to: output.appendingPathComponent("basket-\(scenario).json"))
             }
         }
         let drill = Drill(model: model, output: output)
@@ -118,7 +117,7 @@ enum BasketDrill {
             await model.refreshDrops()
             report["tallyAfterSend"] = drill.tally()
             note("waiting for handled", ["dropIds": model.drops.records.map(\.dropId)])
-            try? model.drops.records.map(\.dropId).joined(separator: "\n").write(to: output.appendingPathComponent("drop-ids.txt"), atomically: true, encoding: .utf8)
+            try? Array(Set(model.drops.records.map(\.dropId))).sorted().joined(separator: "\n").write(to: output.appendingPathComponent("drop-ids.txt"), atomically: true, encoding: .utf8)
             let deadline = Date().addingTimeInterval(Double(argument("basket-handled-wait") ?? "") ?? 60)
             while Date() < deadline {
                 await model.refreshDrops()
@@ -215,10 +214,9 @@ enum BasketDrill {
                     await post(.down)
                     guardRail += 1
                 }
-                guardRail = 0
-                while groupKey(of: id)?.contains(want) != true, guardRail < 12 {
-                    await post(send.shape == .sheet ? .tab : PickerKey(code: 124, characters: String(UnicodeScalar(NSRightArrowFunctionKey)!)))
-                    guardRail += 1
+                let codes: [UInt16] = [18, 19, 20, 21, 23, 22, 26, 28, 25]
+                if let number = send.destinations.firstIndex(where: { $0.title.lowercased().contains(want) }).map({ $0 + 1 }), number <= 9 {
+                    await post(PickerKey(code: codes[number - 1], characters: "\(number)"))
                 }
                 note("fixed \(id)", ["now": groupKey(of: id) ?? ""])
             }
@@ -254,14 +252,14 @@ enum BasketDrill {
                 if both { NSApp.appearance = NSAppearance(named: scheme) }
                 RunLoop.main.run(until: Date().addingTimeInterval(0.15))
                 let suffix = scheme == .darkAqua ? "dark" : "light"
-                try? panel.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("basket-\(send.shape.rawValue)-\(name)-\(suffix).png"))
+                try? panel.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("basket-\(name)-\(suffix).png"))
             }
             if both { NSApp.appearance = previous }
         }
 
         func menu(_ name: String, both: Bool = false) {
             for scheme in both ? [ColorScheme.dark, .light] : [.dark] {
-                PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(send.shape.rawValue)-\(name)-\(scheme == .dark ? "dark" : "light").png"))
+                PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
             let image = MenuBarIcon.image(scouting: false, basket: model.basket.count)
             if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {

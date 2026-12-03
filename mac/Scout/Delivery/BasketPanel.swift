@@ -12,11 +12,6 @@ struct PendingBatch: Equatable {
 
 @Observable
 final class BasketSendModel {
-    enum Shape: String {
-        case sheet
-        case panel
-    }
-
     enum Phase: Equatable {
         case hidden
         case added(Int)
@@ -26,7 +21,6 @@ final class BasketSendModel {
         case done(String, caution: Bool)
     }
 
-    var shape: Shape = .panel
     private(set) var phase: Phase = .hidden
     private(set) var targets: [ApiaryTarget] = []
     private(set) var groups: [BasketGroup] = []
@@ -97,7 +91,7 @@ final class BasketSendModel {
 
     var others: [ApiaryTarget] {
         let used = Set(groups.map(\.target.key))
-        return Array(destinations.filter { !used.contains($0.key) }.prefix(4))
+        return Array(destinations.prefix(9).filter { !used.contains($0.key) }.prefix(4))
     }
 
     func moveSelection(_ delta: Int) {
@@ -105,6 +99,21 @@ final class BasketSendModel {
         guard !ids.isEmpty, editable else { return }
         let index = selection.flatMap { ids.firstIndex(of: $0) } ?? 0
         selection = ids[(index + delta + ids.count) % ids.count]
+    }
+
+    func moveSelected(to number: Int) {
+        guard editable, let item = selectedItem, number >= 1, number <= min(9, destinations.count) else { return }
+        guard !item.isAttempted else {
+            NSSound.beep()
+            return
+        }
+        let target = destinations[number - 1]
+        guard !(groups.first { $0.items.contains { $0.id == item.id } }?.target.key == target.key) else { return }
+        move(item, to: target)
+    }
+
+    func number(of target: ApiaryTarget) -> Int? {
+        destinations.prefix(9).firstIndex { $0.key == target.key }.map { $0 + 1 }
     }
 
     func reassign(_ delta: Int) {
@@ -234,8 +243,8 @@ final class BasketPanelController {
 
     private var size: CGSize {
         switch model.phase {
-        case .added, .done: CGSize(width: model.shape == .sheet ? 380 : 460, height: 52)
-        default: model.shape == .sheet ? CGSize(width: 380, height: 360) : CGSize(width: 460, height: 520)
+        case .added, .done: CGSize(width: 460, height: 52)
+        default: CGSize(width: 460, height: 580)
         }
     }
 
@@ -357,12 +366,16 @@ final class BasketPanelController {
             model.send(intent: .immediate)
             return
         }
+        if event.modifierFlags.intersection([.command, .control, .option]).isEmpty, let digit = event.charactersIgnoringModifiers.flatMap(Int.init), (1...9).contains(digit) {
+            model.moveSelected(to: digit)
+            return
+        }
         switch event.keyCode {
         case 125: model.moveSelection(1)
         case 126: model.moveSelection(-1)
         case 48: model.reassign(shift ? -1 : 1)
-        case 124 where model.shape == .panel: model.reassign(1)
-        case 123 where model.shape == .panel: model.reassign(-1)
+        case 124: model.reassign(1)
+        case 123: model.reassign(-1)
         case 51, 117: model.leaveOut()
         case 6 where event.modifierFlags.contains(.command): model.restoreLast()
         case 36, 76: model.send()
@@ -394,17 +407,23 @@ struct BasketPanelView: View {
                 Spacer()
             case .ready, .sending:
                 header(resolving: nil)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: model.shape == .sheet ? 8 : 12) {
-                        ForEach(model.groups) { group in
-                            groupView(group)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(model.groups) { group in
+                                groupView(group)
+                            }
+                            if !model.others.isEmpty, model.pending == nil {
+                                othersView
+                            }
                         }
-                        if model.shape == .panel, !model.others.isEmpty, model.pending == nil {
-                            othersView
-                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                     }
-                    .padding(.horizontal, model.shape == .sheet ? 12 : 14)
-                    .padding(.vertical, 8)
+                    .onChange(of: model.selection) { _, id in
+                        guard let id else { return }
+                        withAnimation(Motion.snappy) { proxy.scrollTo(id, anchor: nil) }
+                    }
                 }
                 Rectangle().fill(Palette.hairline).frame(height: 1)
                 if let pending = model.pending {
@@ -464,8 +483,6 @@ struct BasketPanelView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
                 TargetIcon(target: group.target)
-                    .scaleEffect(model.shape == .sheet ? 0.84 : 1)
-                    .frame(width: model.shape == .sheet ? 20 : 24, height: model.shape == .sheet ? 20 : 24)
                 Text(group.target.title)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.text)
@@ -478,6 +495,9 @@ struct BasketPanelView: View {
                     .foregroundStyle(Palette.textSecondary)
                 Spacer(minLength: 6)
                 reasonTag(group)
+                if let number = model.number(of: group.target) {
+                    KeyHint("\(number)")
+                }
             }
             .padding(.horizontal, 6)
             .frame(height: 30)
@@ -520,11 +540,11 @@ struct BasketPanelView: View {
                 .foregroundStyle(muted)
                 .frame(width: 14, height: 16)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.shape == .sheet ? item.title : item.excerpt.isEmpty ? item.title : item.excerpt)
+                Text(item.excerpt.isEmpty ? item.title : item.excerpt)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(selected ? Palette.onInk : Palette.text)
-                    .lineLimit(model.shape == .sheet ? 1 : 2)
-                if model.shape == .panel, let place = item.place {
+                    .lineLimit(2)
+                if let place = item.place {
                     Text(place)
                         .font(Typography.caption)
                         .foregroundStyle(muted)
@@ -539,17 +559,16 @@ struct BasketPanelView: View {
                     .textCase(.uppercase)
                     .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.caution)
                     .help(item.problem.map { "Not confirmed last time: \($0). It's resent exactly as before, so the destination can tell it's the same message." } ?? "Resent exactly as before")
-            } else if selected, model.pending == nil {
-                KeyHint(model.shape == .sheet ? "⇥" : "→", emphasized: true)
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, model.shape == .sheet ? 4 : 6)
-        .padding(.leading, model.shape == .sheet ? 18 : 24)
+        .padding(.vertical, 6)
+        .padding(.leading, 24)
         .background(selected ? Palette.ink : .clear, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .contentShape(.rect)
         .onTapGesture { model.selection = item.id }
         .help(item.excerpt)
+        .id(item.id)
     }
 
     private var othersView: some View {
@@ -565,6 +584,9 @@ struct BasketPanelView: View {
                         .foregroundStyle(Palette.textSecondary)
                         .lineLimit(1)
                     Spacer()
+                    if let number = model.number(of: target) {
+                        KeyHint("\(number)")
+                    }
                 }
                 .padding(.horizontal, 6)
                 .frame(height: 30)
@@ -578,12 +600,12 @@ struct BasketPanelView: View {
         HStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    hint(model.shape == .sheet ? "⇥" : "← →", "Move")
+                    hint("1–9", "Move to")
                     hint("⌫", "Leave out")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
-                    hint(model.shape == .sheet ? "⇥" : "← →", "Move")
+                    hint("1–9", "Move to")
                     hint("⌫", "Leave out")
                 }
             }
