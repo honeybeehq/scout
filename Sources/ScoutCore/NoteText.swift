@@ -34,10 +34,6 @@ public enum NoteText {
                 lines.append(parts.joined(separator: " · "))
             }
         }
-        if walkthrough.events?.contains(where: { $0.kind == .key && $0.detail == "fix now" }) == true {
-            lines.append("")
-            lines.append("Marked fix now.")
-        }
         lines.append("</note>")
         return lines.joined(separator: "\n") + "\n"
     }

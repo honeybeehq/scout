@@ -915,6 +915,7 @@ final class AppModel {
 
     private func connectNotes() {
         notes.present = { [weak self] request in self?.presentNote(request) }
+        notes.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         notes.pointAtApiary = { [apiary] point, pid in
             guard await apiary.apiaryPID() == pid, let answer = await apiary.pointAt(Point(x: point.x, y: point.y), reason: "note", retry: true), answer.hit else { return nil }
             return answer.stack
@@ -939,6 +940,7 @@ final class AppModel {
     private func presentNote(_ request: NoteSendRequest) {
         let finished = request.finished
         openPicker(for: finished, expecting: finished.walkthrough.id, pressedAt: request.pressedAt, near: request.near)
+        if request.immediate { picker.model.askedIntent = .immediate }
     }
 
     func copyLastWalkthrough() {

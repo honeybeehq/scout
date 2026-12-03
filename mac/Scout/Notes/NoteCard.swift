@@ -147,13 +147,17 @@ final class NoteCardController {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, let panel = self.panel, let notes = self.notes, event.window === panel || event.windowNumber == panel.windowNumber else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if notes.immediateShortcut().matches(event) {
+                notes.send(immediate: true)
+                return nil
+            }
             switch Int(event.keyCode) {
             case 53:
                 notes.close()
                 return nil
             case 36, 76:
                 if flags.contains(.shift) || flags.contains(.option) { return event }
-                notes.send(immediate: flags.contains(.command))
+                notes.send(immediate: false)
                 return nil
             case 9 where flags.contains(.command):
                 return notes.pasteImages() ? nil : event
@@ -275,12 +279,12 @@ struct NoteCardView: View {
         HStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
-                    hint("⌘↩", "Fix now")
+                    hint(notes.immediateShortcut().label, "Immediate")
                     hint(notes.shortcut.label, "Capture")
                     hint("esc", "Close")
                 }
                 HStack(spacing: 12) {
-                    hint("⌘↩", "Fix now")
+                    hint(notes.immediateShortcut().label, "Immediate")
                     hint("esc", "Close")
                 }
             }

@@ -108,7 +108,7 @@ nonisolated enum NoteBundle {
             drawings: [],
             asks: Walkthrough.Asks(status: .ready, engine: engine, items: [ask]),
             clip: nil,
-            events: draft.immediate ? [Walkthrough.Event(t: end, kind: .key, detail: "fix now")] : nil
+            events: nil
         )
     }
 

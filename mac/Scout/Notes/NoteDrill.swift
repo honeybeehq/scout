@@ -209,13 +209,14 @@ enum NoteDrill {
             shotPicker("\(name)-open")
             await key(36)
             _ = await NoteDrill.waitFor(1) { picker.model.pending != nil }
+            let intent = picker.model.pending?.intent.rawValue ?? ""
             shotPicker("\(name)-undo")
             await key(36)
             let confirmed = await NoteDrill.waitFor(10) { picker.model.confirmation != nil || picker.model.problem != nil }
             shotPicker("\(name)-sent")
             _ = await NoteDrill.waitFor(3) { notes.lastTimings["hotkeyToSent"] != nil }
             let lines = Array(NoteDrill.delivered().dropFirst(before))
-            var row: [String: Any] = ["confirmed": confirmed, "confirmation": picker.model.confirmation ?? picker.model.problem ?? "", "timings": notes.lastTimings, "deliveries": lines]
+            var row: [String: Any] = ["intent": intent, "confirmed": confirmed, "confirmation": picker.model.confirmation ?? picker.model.problem ?? "", "timings": notes.lastTimings, "deliveries": lines]
             if let payloads = NoteDrill.payloads, let newest = ((try? FileManager.default.contentsOfDirectory(atPath: payloads.path)) ?? []).filter({ $0.hasSuffix(".json") }).sorted().last {
                 row["payload"] = payloads.appendingPathComponent(newest).path
             }
@@ -297,9 +298,8 @@ enum NoteDrill {
             _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
             await type("Crash on launch, fix now please")
             await key(36, .maskCommand)
-            let walkthrough = await NoteDrill.waitFor(3) { picker.isOpen } ? picker.model.walkthrough?.walkthrough : nil
             var row = await sendThroughPicker("fix-now")
-            row["immediateInBundle"] = walkthrough?.events?.contains { $0.detail == "fix now" } ?? false
+            row["askedIntent"] = picker.model.askedIntent.rawValue
             return row
         }
 
