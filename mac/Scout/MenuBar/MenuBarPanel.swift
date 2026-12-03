@@ -29,6 +29,9 @@ struct MenuBarPanelState {
     var isScouting = false
     var shortcut = "⌃⌥S"
     var breakShortcut = "⌃⌥B"
+    var noteShortcut = "⌥⌘X"
+    var noteShortcutTaken = false
+    var noteDraft: String?
     var recent: [RecentTask] = []
     var lastSessionSaveFailed = false
     var lastWalkthrough: WalkthroughSummary?
@@ -56,6 +59,8 @@ struct MenuBarPanelActions {
     var toggleScouting: () -> Void = {}
     var setCollecting: (Bool) -> Void = { _ in }
     var sendBasket: () -> Void = {}
+    var writeNote: () -> Void = {}
+    var changeNoteShortcut: () -> Void = {}
     var splitIntoTasks: () -> Void = {}
     var openReview: () -> Void = {}
     var sendWalkthrough: () -> Void = {}
@@ -97,6 +102,13 @@ struct MenuBarPanel: View {
             isScouting: model.isScouting,
             shortcut: model.shortcut.symbols.joined(),
             breakShortcut: model.breakShortcut.symbols.joined(),
+            noteShortcut: model.notes.shortcut.label,
+            noteShortcutTaken: model.notes.isShortcutTaken,
+            noteDraft: model.notes.waitingDraft.map { draft in
+                let text = draft.trimmed
+                guard text.isEmpty else { return WalkthroughText.truncated(text, to: 48) }
+                return "\(draft.captures.count) \(draft.captures.count == 1 ? "capture" : "captures")"
+            },
             recent: model.dispatcher.cards.suffix(5).reversed().map(MenuBarPanelState.RecentTask.init),
             lastSessionSaveFailed: model.review?.saveError != nil,
             lastWalkthrough: model.lastWalkthrough.map { finished in Self.summary(finished, waiting: model.basket.items.contains { $0.id == finished.walkthrough.id }, sent: model.basketSent[finished.walkthrough.id]) },
@@ -120,6 +132,11 @@ struct MenuBarPanel: View {
             toggleScouting: { model.toggleScouting() },
             setCollecting: { model.basket.isOn = $0 },
             sendBasket: { model.openBasket() },
+            writeNote: { model.notes.openCard() },
+            changeNoteShortcut: {
+                model.requestedSettingsPane = .general
+                model.openSettingsWindow?()
+            },
             splitIntoTasks: { model.startSplitTasks() },
             openReview: { model.openLatestReview() },
             sendWalkthrough: { model.sendLastWalkthrough() },
@@ -255,6 +272,40 @@ struct MenuBarPanelContent: View {
                     .accessibilityLabel("Dogfood mode")
             }
             .help("Every capture goes straight into the basket, with no destination sheet. Send them together from here.")
+            Button(action: actions.writeNote) {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.and.pencil")
+                    Text(state.noteDraft == nil ? "Write a note" : "Continue note")
+                        .fixedSize()
+                    if let draft = state.noteDraft {
+                        Text(draft)
+                            .foregroundStyle(Palette.textTertiary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer(minLength: 4)
+                    KeyHint(state.noteShortcut)
+                        .opacity(state.noteShortcutTaken ? 0.4 : 1)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .help("Point at something, type a note and send it to an agent.")
+
+            if state.noteShortcutTaken {
+                HStack(spacing: 6) {
+                    StatusDot(tone: .caution, size: 5)
+                    Text("\(state.noteShortcut) is taken by another app.")
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button("Change…", action: actions.changeNoteShortcut)
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.trailing, -Self.quietInset)
+                }
+                .font(Typography.caption)
+                .foregroundStyle(Palette.textSecondary)
+            }
 
             if let problem = state.walkthroughProblem, state.lastWalkthrough == nil {
                 HStack(spacing: 6) {

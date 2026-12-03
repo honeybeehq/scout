@@ -4,6 +4,7 @@ public enum WalkthroughText {
     public static let inlineLimit = 16 * 1024
 
     public static func render(_ walkthrough: Walkthrough, bundle: URL) -> String {
+        if NoteText.isNote(walkthrough) { return NoteText.render(walkthrough, bundle: bundle) }
         let entry = bundle.appendingPathComponent(WalkthroughBundle.entryName).path
         var head = ["[Attached walkthrough: \(entry)]"]
         var attributes = [

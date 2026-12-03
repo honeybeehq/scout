@@ -1,0 +1,402 @@
+import AppKit
+import Carbon.HIToolbox
+@preconcurrency import ScreenCaptureKit
+import ScoutCore
+import SwiftUI
+
+enum NoteDrill {
+    static var output: URL? {
+        guard !ScoutDataRoot.current.isRelease else { return nil }
+        return argument("note-drill").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    private static func argument(_ name: String) -> String? {
+        let prefix = "--\(name)="
+        return ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+    }
+
+    private static var scenario: String { argument("note-scenario") ?? "flow" }
+    private static var apps: [String] { (argument("note-apps") ?? "Safari,Finder").split(separator: ",").map(String.init) }
+    private static var schemes: [String] { (argument("note-schemes") ?? "dark,light").split(separator: ",").map(String.init) }
+    private static var target: String { argument("note-target") ?? "scout" }
+    private static var deliveryLog: URL? { argument("note-log").map { URL(fileURLWithPath: $0) } }
+    private static var payloads: URL? { argument("note-payloads").map { URL(fileURLWithPath: $0, isDirectory: true) } }
+    private static var keyDelay: Duration { .milliseconds(Int(argument("note-key-ms") ?? "") ?? 45) }
+
+    private static var events: [[String: Any]] = []
+    private static let began = Date()
+
+    private static func note(_ text: String, _ extra: [String: Any] = [:]) {
+        var row = extra
+        row["t"] = Int(Date().timeIntervalSince(began) * 1000)
+        row["event"] = text
+        events.append(row)
+        NSLog("[scout-note-drill] %@ %@", text, extra.isEmpty ? "" : String(describing: extra))
+    }
+
+    private static func waitFor(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(15)) }
+        return condition()
+    }
+
+    private static func delivered() -> [String] {
+        guard let deliveryLog, let text = try? String(contentsOf: deliveryLog, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    static func run(model: AppModel, output: URL) async {
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try? await Task.sleep(for: .seconds(1.5))
+        var report: [String: Any] = ["scenario": scenario, "hotkey": model.notes.shortcut.label, "hotkeyState": String(describing: model.notes.hotkeyState), "screenRecording": NoteShooter.canCapture, "focusAtStart": focus()]
+        let drill = Drill(model: model, output: output)
+        switch scenario {
+        case "flow":
+            var runs: [[String: Any]] = []
+            for scheme in schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                for app in apps {
+                    runs.append(await drill.flow(app: app, scheme: scheme))
+                }
+            }
+            report["runs"] = runs
+            report["oneLine"] = await drill.oneLine()
+            report["fixNow"] = await drill.fixNow()
+            report["proof"] = await drill.proof()
+        case "draft":
+            report["draft"] = await drill.draft()
+        case "crash":
+            report["crash"] = await drill.crashAfterTyping(output: output, report: report)
+        case "relaunch":
+            report["relaunch"] = await drill.relaunch()
+        case "conflict":
+            report["conflict"] = await drill.conflict()
+        default:
+            report["error"] = "unknown scenario"
+        }
+        report["events"] = events
+        report["focusAtEnd"] = focus()
+        write(report, to: output.appendingPathComponent("note-\(scenario).json"))
+        NSApp.terminate(nil)
+    }
+
+    static func write(_ report: [String: Any], to url: URL) {
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: url)
+        }
+    }
+
+    static func focus() -> [String: Any] {
+        let front = NSWorkspace.shared.frontmostApplication
+        var row: [String: Any] = ["frontmost": front?.bundleIdentifier ?? "", "scoutActive": NSApp.isActive]
+        if let pid = front?.processIdentifier, let window = AXElement.application(pid).child(kAXFocusedWindowAttribute) {
+            row["focusedWindow"] = window.title ?? ""
+        }
+        return row
+    }
+
+    static func window(of app: String) -> NoteWindow? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for info in windows {
+            guard (info[kCGWindowOwnerName as String] as? String)?.lowercased() == app.lowercased(),
+                  (info[kCGWindowLayer as String] as? Int ?? 0) == 0,
+                  let number = info[kCGWindowNumber as String] as? CGWindowID,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 150
+            else { continue }
+            return NoteWindow(id: number, frame: rect, pid: pid, owner: app, title: info[kCGWindowName as String] as? String)
+        }
+        return nil
+    }
+
+    private struct Drill {
+        var model: AppModel
+        var output: URL
+
+        var notes: WrittenFeedback { model.notes }
+        var picker: TargetPickerController { model.picker }
+
+        func type(_ text: String) async {
+            let pid = ProcessInfo.processInfo.processIdentifier
+            for character in text {
+                let units = Array(String(character).utf16)
+                for down in [true, false] {
+                    let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
+                    units.withUnsafeBufferPointer { event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: $0.baseAddress) }
+                    event?.postToPid(pid)
+                }
+                try? await Task.sleep(for: NoteDrill.keyDelay)
+            }
+        }
+
+        func key(_ code: CGKeyCode, _ flags: CGEventFlags = []) async {
+            let pid = ProcessInfo.processInfo.processIdentifier
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+                event?.flags = flags
+                event?.postToPid(pid)
+            }
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+
+        func shotCard(_ name: String) {
+            try? notes.card.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("card-\(name).png"))
+        }
+
+        func shotPicker(_ name: String) {
+            try? picker.snapshot()?.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("picker-\(name).png"))
+        }
+
+        func shotDisplay(_ name: String) async {
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return }
+            let mouse = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+            let number = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+            guard let display = content.displays.first(where: { $0.displayID == number }) ?? content.displays.first else { return }
+            let filter = SCContentFilter(display: display, excludingWindows: [])
+            let config = SCStreamConfiguration()
+            let scale = Double(filter.pointPixelScale)
+            config.width = Int(Double(display.width) * scale)
+            config.height = Int(Double(display.height) * scale)
+            config.showsCursor = true
+            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else { return }
+            _ = await NoteShooter.writePNG(NoteImage(image: image), to: output.appendingPathComponent("screen-\(name).png"))
+        }
+
+        func renderMenu(_ name: String, scheme: ColorScheme = .dark) {
+            PanelGallery.render(MenuBarPanel().environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name).png"))
+        }
+
+        func renderSettings(_ name: String, scheme: ColorScheme = .dark) {
+            PanelGallery.render(SettingsSection(title: "Notes") { NoteShortcutRow() }.padding(20).frame(width: 620).background(Palette.canvas).environment(model), scheme: scheme, to: output.appendingPathComponent("settings-\(name).png"))
+        }
+
+        func pasteImage() -> Bool {
+            let board = NSPasteboard(name: NSPasteboard.Name("com.trmdy.scout.note-drill"))
+            board.clearContents()
+            let image = NSImage(size: CGSize(width: 320, height: 180), flipped: false) { rect in
+                NSColor.systemTeal.setFill()
+                rect.fill()
+                let text = NSAttributedString(string: "Pasted mock", attributes: [.font: NSFont.boldSystemFont(ofSize: 28), .foregroundColor: NSColor.white])
+                text.draw(at: CGPoint(x: 24, y: 72))
+                return true
+            }
+            board.writeObjects([image])
+            return notes.pasteImages(from: board)
+        }
+
+        func open() async -> Bool {
+            notes.simulateHotkey()
+            return await NoteDrill.waitFor(2) { notes.aim.isActive || notes.card.isOpen }
+        }
+
+        func pick() async {
+            guard let index = picker.model.filtered.firstIndex(where: { $0.title.lowercased().contains(NoteDrill.target) }) else { return }
+            var presses = 0
+            while picker.model.selection != index, presses < 20 {
+                picker.post(.down)
+                presses += 1
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+
+        func sendThroughPicker(_ name: String) async -> [String: Any] {
+            let before = NoteDrill.delivered().count
+            _ = await NoteDrill.waitFor(3) { picker.isOpen && picker.model.source != .loading }
+            try? await Task.sleep(for: .milliseconds(150))
+            await pick()
+            shotPicker("\(name)-open")
+            await key(36)
+            _ = await NoteDrill.waitFor(1) { picker.model.pending != nil }
+            shotPicker("\(name)-undo")
+            await key(36)
+            let confirmed = await NoteDrill.waitFor(10) { picker.model.confirmation != nil || picker.model.problem != nil }
+            shotPicker("\(name)-sent")
+            _ = await NoteDrill.waitFor(3) { notes.lastTimings["hotkeyToSent"] != nil }
+            let lines = Array(NoteDrill.delivered().dropFirst(before))
+            var row: [String: Any] = ["confirmed": confirmed, "confirmation": picker.model.confirmation ?? picker.model.problem ?? "", "timings": notes.lastTimings, "deliveries": lines]
+            if let payloads = NoteDrill.payloads, let newest = ((try? FileManager.default.contentsOfDirectory(atPath: payloads.path)) ?? []).filter({ $0.hasSuffix(".json") }).sorted().last {
+                row["payload"] = payloads.appendingPathComponent(newest).path
+            }
+            try? await Task.sleep(for: .milliseconds(1600))
+            return row
+        }
+
+        func flow(app: String, scheme: String) async -> [String: Any] {
+            var row: [String: Any] = ["app": app, "scheme": scheme, "focusBefore": NoteDrill.focus()]
+            guard let window = NoteDrill.window(of: app) else {
+                note("no visible \(app) window")
+                row["skipped"] = "no visible window"
+                return row
+            }
+            row["window"] = [window.frame.minX, window.frame.minY, window.frame.width, window.frame.height]
+            let name = "\(scheme)-\(app.lowercased())"
+            guard await open(), notes.aim.isActive else {
+                row["error"] = "aim did not open"
+                return row
+            }
+            notes.aim.mode = .element
+            try? await Task.sleep(for: .milliseconds(350))
+            await shotDisplay("\(name)-1-aim")
+            let point = CGPoint(x: window.frame.midX, y: window.frame.minY + min(window.frame.height * 0.4, 260))
+            notes.aim.press(at: point)
+            notes.aim.released(at: point)
+            _ = await NoteDrill.waitFor(6) { notes.card.isOpen && !notes.capturing && !notes.captures.isEmpty }
+            row["element"] = notes.captures.last.map { ["title": $0.title, "kind": $0.kind.rawValue, "place": $0.place?.summary ?? ""] } ?? [:]
+            row["problemAfterElement"] = notes.problem?.message ?? ""
+            shotCard("\(name)-2-element")
+            notes.simulateHotkey()
+            _ = await NoteDrill.waitFor(2) { notes.aim.isActive }
+            notes.aim.mode = .region
+            try? await Task.sleep(for: .milliseconds(250))
+            await shotDisplay("\(name)-3-region-mode")
+            let start = CGPoint(x: window.frame.minX + 40, y: window.frame.minY + 60)
+            let end = CGPoint(x: window.frame.minX + min(window.frame.width - 40, 420), y: window.frame.minY + min(window.frame.height - 40, 240))
+            notes.aim.press(at: start)
+            notes.aim.dragged(to: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2))
+            await shotDisplay("\(name)-3b-dragging")
+            notes.aim.dragged(to: end)
+            notes.aim.released(at: end)
+            _ = await NoteDrill.waitFor(6) { notes.card.isOpen && !notes.capturing && notes.captures.count >= 2 }
+            row["pasted"] = pasteImage()
+            _ = await NoteDrill.waitFor(3) { !notes.capturing && notes.captures.count >= 3 }
+            await type("The \(app) toolbar label is cut off")
+            try? await Task.sleep(for: .milliseconds(200))
+            row["text"] = notes.text
+            row["captures"] = notes.captures.map { ["kind": $0.kind.rawValue, "title": $0.title, "window": $0.windowFile != nil] }
+            row["card"] = notes.card.windowState
+            row["focusWithCard"] = NoteDrill.focus()
+            shotCard("\(name)-4-typed")
+            await shotDisplay("\(name)-4-typed")
+            await key(36)
+            row["send"] = await sendThroughPicker(name)
+            row["focusAfter"] = NoteDrill.focus()
+            return row
+        }
+
+        func oneLine() async -> [String: Any] {
+            var runs: [[String: Any]] = []
+            for attempt in 1...3 {
+                guard await open() else { break }
+                if notes.aim.isActive { await key(49) }
+                _ = await NoteDrill.waitFor(2) { notes.card.isOpen && notes.card.isKey }
+                await type("Rename Save to Done")
+                await key(36)
+                var row = await sendThroughPicker("one-line-\(attempt)")
+                row["attempt"] = attempt
+                runs.append(row)
+            }
+            let totals = runs.compactMap { ($0["timings"] as? [String: Double])?["hotkeyToSent"] }
+            return ["runs": runs, "hotkeyToSentMs": totals, "maxMs": totals.max() ?? -1, "underFiveSeconds": !totals.isEmpty && totals.allSatisfy { $0 < 5000 }]
+        }
+
+        func fixNow() async -> [String: Any] {
+            guard await open() else { return ["error": "did not open"] }
+            if notes.aim.isActive { await key(49) }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            await type("Crash on launch, fix now please")
+            await key(36, .maskCommand)
+            let walkthrough = await NoteDrill.waitFor(3) { picker.isOpen } ? picker.model.walkthrough?.walkthrough : nil
+            var row = await sendThroughPicker("fix-now")
+            row["immediateInBundle"] = walkthrough?.events?.contains { $0.detail == "fix now" } ?? false
+            return row
+        }
+
+        func proof() async -> [String: Any] {
+            var place = NotePlace(app: "Apiary", bundleID: "com.honeybee.apiary", windowTitle: "Apiary · Honeybee · Scout · Written feedback mode")
+            NoteShooter.readApiaryTitle(into: &place)
+            let answer = await model.apiary.pointAt(Point(x: 400, y: 300), reason: "note", retry: true)
+            if let stack = answer?.stack { NoteShooter.apply(stack: stack, to: &place) }
+            let image = NSImage(size: CGSize(width: 360, height: 120), flipped: false) { rect in
+                NSColor.windowBackgroundColor.setFill()
+                rect.fill()
+                NSAttributedString(string: "Accept", attributes: [.font: NSFont.boldSystemFont(ofSize: 30), .foregroundColor: NSColor.labelColor]).draw(at: CGPoint(x: 120, y: 42))
+                return true
+            }
+            let url = output.appendingPathComponent("proof-mock.png")
+            if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) { try? rep.representation(using: .png, properties: [:])?.write(to: url) }
+            notes.compose([NoteCaptureInput(image: url, label: "Button “Accept”", mark: CGRect(x: 400, y: 280, width: 120, height: 40), kind: .element)], place: place)
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            await type("Accept should say what lands")
+            shotCard("proof")
+            var row: [String: Any] = ["bridgeHit": answer?.hit ?? false, "place": ["proof": place.proofID ?? "", "proofTitle": place.proofTitle ?? "", "project": place.projectID ?? "", "projectTitle": place.projectTitle ?? "", "workspace": place.workspace ?? "", "product": place.product ?? ""], "proofLine": notes.proofLine ?? ""]
+            await key(36)
+            row["send"] = await sendThroughPicker("proof")
+            return row
+        }
+
+        func draft() async -> [String: Any] {
+            var row: [String: Any] = ["focusBefore": NoteDrill.focus()]
+            guard await open() else { return ["error": "did not open"] }
+            if notes.aim.isActive { await key(49) }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            await type("Draft survives esc and relaunch")
+            shotCard("draft-1-typed")
+            await key(53)
+            _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
+            row["afterEsc"] = ["cardOpen": notes.card.isOpen, "focus": NoteDrill.focus(), "stored": NoteStore.loadAll().map { ["id": $0.id, "text": $0.text] }]
+            renderMenu("draft-waiting")
+            _ = await open()
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            row["reopened"] = ["text": notes.text, "cardOpen": notes.card.isOpen, "aim": notes.aim.isActive]
+            shotCard("draft-2-reopened")
+            await key(53)
+            _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
+            row["focusAfter"] = NoteDrill.focus()
+            return row
+        }
+
+        func crashAfterTyping(output: URL, report: [String: Any]) async -> [String: Any] {
+            guard await open() else { return ["error": "did not open"] }
+            if notes.aim.isActive { await key(49) }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            await type("Typed right before a crash")
+            shotCard("crash-1-typed")
+            var final = report
+            final["typed"] = notes.text
+            final["stored"] = NoteStore.loadAll().map { ["id": $0.id, "text": $0.text] }
+            final["events"] = NoteDrill.events
+            NoteDrill.write(final, to: output.appendingPathComponent("note-crash.json"))
+            kill(getpid(), SIGKILL)
+            return [:]
+        }
+
+        func relaunch() async -> [String: Any] {
+            var row: [String: Any] = ["waitingDraft": notes.waitingDraft?.text ?? "", "stored": NoteStore.loadAll().map { ["id": $0.id, "text": $0.text, "sending": $0.sending ?? ""] }]
+            renderMenu("relaunch-draft")
+            guard await open() else { return row }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            row["reopened"] = notes.text
+            shotCard("relaunch-reopened")
+            await key(53)
+            return row
+        }
+
+        func conflict() async -> [String: Any] {
+            var row: [String: Any] = ["stateAtLaunch": String(describing: notes.hotkeyState), "taken": notes.isShortcutTaken]
+            renderMenu("conflict-dark", scheme: .dark)
+            renderMenu("conflict-light", scheme: .light)
+            renderSettings("conflict-dark", scheme: .dark)
+            renderSettings("conflict-light", scheme: .light)
+            notes.simulateHotkey()
+            _ = await NoteDrill.waitFor(2) { notes.aim.isActive || notes.card.isOpen }
+            row["cardProblem"] = notes.problem?.message ?? ""
+            if notes.aim.isActive { await key(49) }
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            shotCard("conflict")
+            await key(53)
+            let freed = await NoteDrill.waitFor(Double(NoteDrill.argument("note-conflict-wait") ?? "") ?? 50) { !notes.isShortcutTaken }
+            row["freedLater"] = freed
+            row["stateAtEnd"] = String(describing: notes.hotkeyState)
+            renderMenu("conflict-freed", scheme: .dark)
+            let remapped = notes.updateShortcut(KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | optionKey | shiftKey), key: "X"))
+            row["remapMessage"] = remapped ?? ""
+            row["remappedTo"] = notes.shortcut.label
+            row["remappedState"] = String(describing: notes.hotkeyState)
+            renderSettings("remapped", scheme: .dark)
+            _ = notes.updateShortcut(WrittenFeedback.defaultShortcut)
+            return row
+        }
+    }
+}

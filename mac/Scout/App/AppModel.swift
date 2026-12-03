@@ -20,6 +20,7 @@ final class AppModel {
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
+    let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
     private(set) var lastDelivery: DeliveryOutcome?
@@ -138,6 +139,7 @@ final class AppModel {
         if !Self.rendersOnly {
             unsent = UnsentWalkthroughs.load()
             if !unsent.isEmpty { NSLog("[scout-safe-send] %d recordings were not delivered, listed in the menu", unsent.count) }
+            connectNotes()
             Task.detached(priority: .background) {
                 let resolution = ScoutDataRoot.current
                 NSLog("[scout-data] root %@ (%@), pruning %@", resolution.root.path, resolution.reason, resolution.allowsPruning ? "on" : "off")
@@ -182,6 +184,9 @@ final class AppModel {
         }
         if let flow = EngineFlowSimulation.requested {
             Task { await EngineFlowSimulation.run(flow, model: self) }
+        }
+        if let output = NoteDrill.output {
+            Task { await NoteDrill.run(model: self, output: output) }
         }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
@@ -584,7 +589,7 @@ final class AppModel {
     @ObservationIgnored private var quitWaiting = false
     @ObservationIgnored private var quitForced = false
 
-    func openPicker(for finished: FinishedWalkthrough?, expecting walkthroughID: String, pressedAt: ContinuousClock.Instant, feedback: RankFeedback? = nil, debug: URL? = nil) {
+    func openPicker(for finished: FinishedWalkthrough?, expecting walkthroughID: String, pressedAt: ContinuousClock.Instant, feedback: RankFeedback? = nil, debug: URL? = nil, near: CGPoint? = nil) {
         picker.model.release()
         flushSuggestTelemetry()
         pickerOpenings += 1
@@ -605,7 +610,7 @@ final class AppModel {
             suggestions.offer(candidates: prefetched.targets)
         }
         pickerTimings["suggestRequested"] = suggestions.requests > 0 ? ApiaryBridge.milliseconds(.now - pressedAt) : nil
-        picker.open(near: NSEvent.mouseLocation)
+        picker.open(near: near ?? NSEvent.mouseLocation)
         suggestTelemetry.opened()
         pickerTimings["pickerShown"] = ApiaryBridge.milliseconds(.now - pressedAt)
         if !prefetched.targets.isEmpty { pickerTimings["targetsListed"] = pickerTimings["pickerShown"] }
@@ -1116,6 +1121,7 @@ final class AppModel {
     }
 
     private func delivered(_ id: String) {
+        notes.settled(id, delivered: true)
         guard unsent.contains(where: { $0.id == id }) else { return }
         unsent.removeAll { $0.id == id }
         UnsentWalkthroughs.save(unsent)
@@ -1142,6 +1148,7 @@ final class AppModel {
     }
 
     private func notDelivered(_ record: UnsentWalkthrough) {
+        notes.settled(record.id, delivered: false)
         unsent.removeAll { $0.id == record.id }
         unsent.insert(record, at: 0)
         UnsentWalkthroughs.save(unsent)
@@ -1170,6 +1177,12 @@ final class AppModel {
 
     private func dismissPicker() {
         guard !picker.model.delivering else { return }
+        if let id = pickerWalkthroughID, notes.owns(id), queuedSends[id] == nil {
+            chosen = nil
+            picker.close()
+            notes.returnFromPicker(id, directory: picker.model.walkthrough?.directory)
+            return
+        }
         if let id = pickerWalkthroughID, let send = queuedSends[id] {
             picker.model.confirm("Sends to \(send.target.title) when the recording is ready")
             picker.compact()
@@ -1187,6 +1200,34 @@ final class AppModel {
             preferences.immediateShortcut = shortcut
             NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
         }
+    }
+
+    private func connectNotes() {
+        notes.present = { [weak self] request in self?.presentNote(request) }
+        notes.pointAtApiary = { [apiary] point, pid in
+            guard await apiary.apiaryPID() == pid, let answer = await apiary.pointAt(Point(x: point.x, y: point.y), reason: "note", retry: true), answer.hit else { return nil }
+            return answer.stack
+        }
+        notes.openScreenRecordingAccess = { [weak self] in
+            self?.onboarding.go(to: .access)
+            self?.openOnboarding?()
+        }
+        notes.openShortcutSettings = { [weak self] in
+            self?.requestedSettingsPane = .general
+            self?.openSettingsWindow?()
+        }
+        notes.clashes = { [weak self] candidate in
+            guard let self else { return nil }
+            if candidate == shortcut { return "\(candidate.label) starts scouting." }
+            if [breakShortcut, widenShortcut, followShortcut, discardShortcut].contains(candidate) { return "\(candidate.label) is used while scouting." }
+            return nil
+        }
+        notes.start(unsent: Set(unsent.map(\.id)))
+    }
+
+    private func presentNote(_ request: NoteSendRequest) {
+        let finished = request.finished
+        openPicker(for: finished, expecting: finished.walkthrough.id, pressedAt: request.pressedAt, near: request.near)
     }
 
     func copyLastWalkthrough() {

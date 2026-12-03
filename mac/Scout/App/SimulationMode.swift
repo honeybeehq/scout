@@ -165,7 +165,7 @@ enum SimulationMode {
     }
 
     static var panelSharing: NSWindow.SharingType {
-        isRunning || PickerGallery.directory != nil || SafeSendGallery.directory != nil ? .readOnly : .none
+        isRunning || PickerGallery.directory != nil || SafeSendGallery.directory != nil || NoteDrill.output != nil ? .readOnly : .none
     }
 
     static var deliveryCheck: URL? {
