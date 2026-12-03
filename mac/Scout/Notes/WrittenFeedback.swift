@@ -64,6 +64,7 @@ final class WrittenFeedback {
 
     @ObservationIgnored var present: ((NoteSendRequest) -> Void)?
     @ObservationIgnored var dropIntoBasket: ((FinishedWalkthrough) -> Bool)?
+    @ObservationIgnored var basketIsOn: () -> Bool = { false }
     @ObservationIgnored var pointAtApiary: ((CGPoint, pid_t) async -> [JSONValue]?)?
     @ObservationIgnored var openScreenRecordingAccess: (() -> Void)?
     @ObservationIgnored var openShortcutSettings: (() -> Void)?
@@ -442,7 +443,7 @@ final class WrittenFeedback {
             draft?.text = existing.isEmpty ? text : existing + "\n" + text
         }
         persist()
-        if dropIntoBasket != nil {
+        if basketIsOn() {
             send(immediate: false)
             return
         }
@@ -504,7 +505,7 @@ final class WrittenFeedback {
                 aim.end()
                 lastTimings = ["hotkeyToSend": (started - pressedAt).seconds * 1000, "bundleWrite": (ContinuousClock.now - started).seconds * 1000]
                 NSLog("[scout-note] %@ written as %@ with %d capture(s) in %.0f ms%@", handed.id, walkthrough.id, handed.captures.count, (ContinuousClock.now - started).seconds * 1000, immediate ? ", immediate" : "")
-                if let dropIntoBasket, dropIntoBasket(finished) {
+                if basketIsOn(), let dropIntoBasket, dropIntoBasket(finished) {
                     settled(walkthrough.id, delivered: true)
                     restoreFocus()
                     return

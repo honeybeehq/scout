@@ -297,7 +297,7 @@ struct NoteCardView: View {
             Spacer(minLength: 6)
             Button { notes.send(immediate: false) } label: {
                 HStack(spacing: 6) {
-                    Text("Send…")
+                    Text(notes.basketIsOn() ? "Drop" : "Send…")
                     KeyHint("↩", emphasized: true)
                 }
             }
