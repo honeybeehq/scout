@@ -10,14 +10,25 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         case press(CGPoint, TimeInterval)
         case drag(CGPoint, TimeInterval)
         case release(CGPoint, TimeInterval)
+        case passed(PassReason)
+        case recovered(CGEventType)
     }
 
+    enum PassReason: String, Sendable {
+        case scoutWindow = "Scout's own window"
+        case otherModifiers = "another modifier held"
+    }
+
+    static let ownProcessID = ProcessInfo.processInfo.processIdentifier
+
     private let onEvent: @Sendable (Event) -> Void
-    private let aiming = Atomic<Bool>(false)
     private let swallowingClick = Atomic<Bool>(false)
+    private let optionSeen = Atomic<Bool>(false)
     private let disabledByTimeout = Atomic<Int>(0)
     private let disabledByUserInput = Atomic<Int>(0)
+    private let rearmed = Atomic<Int>(0)
     private var tap: CFMachPort?
+    private var watchdog: CFRunLoopTimer?
     private var runLoop: CFRunLoop?
     private var thread: Thread?
 
@@ -35,8 +46,12 @@ nonisolated final class PinEventTap: @unchecked Sendable {
                 let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
                 CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .commonModes)
                 CGEvent.tapEnable(tap: tap, enable: true)
+                let watchdog = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.25, 0.25, 0, 0) { [weak self] _ in self?.rearm() }
+                CFRunLoopAddTimer(CFRunLoopGetCurrent(), watchdog, .commonModes)
+                self.watchdog = watchdog
                 self.tap = tap
                 self.runLoop = CFRunLoopGetCurrent()
+                self.optionSeen.store(Self.liveFlags.contains(.maskAlternate), ordering: .releasing)
             }
             ready.signal()
             if self.tap != nil { CFRunLoopRun() }
@@ -50,6 +65,8 @@ nonisolated final class PinEventTap: @unchecked Sendable {
     }
 
     func stop() {
+        if let watchdog { CFRunLoopTimerInvalidate(watchdog) }
+        watchdog = nil
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
             CFMachPortInvalidate(tap)
@@ -64,7 +81,8 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         TapDiagnostics(
             enabled: tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false,
             disabledByTimeout: disabledByTimeout.load(ordering: .relaxed),
-            disabledByUserInput: disabledByUserInput.load(ordering: .relaxed)
+            disabledByUserInput: disabledByUserInput.load(ordering: .relaxed),
+            rearmed: rearmed.load(ordering: .relaxed)
         )
     }
 
@@ -74,8 +92,8 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         CFRunLoopWakeUp(runLoop)
     }
 
-    func setAiming(_ active: Bool) {
-        aiming.store(active, ordering: .releasing)
+    static var liveFlags: CGEventFlags {
+        CGEventSource.flagsState(.combinedSessionState)
     }
 
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
@@ -86,16 +104,27 @@ nonisolated final class PinEventTap: @unchecked Sendable {
             } else {
                 disabledByUserInput.add(1, ordering: .relaxed)
             }
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            recover(type)
             return false
         case .flagsChanged:
+            optionSeen.store(event.flags.contains(.maskAlternate), ordering: .releasing)
             onEvent(.modifiers(event.flags))
             return false
         case .keyDown:
             onEvent(.keyDown)
             return false
         case .leftMouseDown:
-            guard aiming.load(ordering: .acquiring), event.flags.contains(.maskAlternate) else { return false }
+            var flags = event.flags
+            if !flags.contains(.maskAlternate), optionSeen.load(ordering: .acquiring) { flags.formUnion(Self.liveFlags) }
+            guard flags.contains(.maskAlternate) else { return false }
+            guard flags.isDisjoint(with: [.maskCommand, .maskControl, .maskShift]) else {
+                onEvent(.passed(.otherModifiers))
+                return false
+            }
+            guard !Self.isOwnWindow(under: event) else {
+                onEvent(.passed(.scoutWindow))
+                return false
+            }
             swallowingClick.store(true, ordering: .releasing)
             onEvent(.press(event.location, ProcessInfo.processInfo.systemUptime))
             return true
@@ -111,15 +140,40 @@ nonisolated final class PinEventTap: @unchecked Sendable {
             return false
         }
     }
+
+    private func rearm() {
+        guard let tap, !CGEvent.tapIsEnabled(tap: tap) else { return }
+        rearmed.add(1, ordering: .relaxed)
+        recover(.null)
+    }
+
+    private func recover(_ type: CGEventType) {
+        guard let tap else { return }
+        if !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+        let live = Self.liveFlags
+        optionSeen.store(live.contains(.maskAlternate), ordering: .releasing)
+        onEvent(.recovered(type))
+        onEvent(.modifiers(live))
+    }
+
+    private static func isOwnWindow(under event: CGEvent) -> Bool {
+        let window = event.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent)
+        guard window > 0,
+              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window)) as? [[String: Any]],
+              let owner = info.first?[kCGWindowOwnerPID as String] as? pid_t
+        else { return false }
+        return owner == ownProcessID
+    }
 }
 
 nonisolated struct TapDiagnostics: Sendable {
     var enabled: Bool
     var disabledByTimeout: Int
     var disabledByUserInput: Int
+    var rearmed: Int
 
     var json: [String: Any] {
-        ["enabled": enabled, "disabledByTimeout": disabledByTimeout, "disabledByUserInput": disabledByUserInput]
+        ["enabled": enabled, "disabledByTimeout": disabledByTimeout, "disabledByUserInput": disabledByUserInput, "rearmed": rearmed]
     }
 }
 

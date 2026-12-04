@@ -306,14 +306,19 @@ enum AimDrill {
         let after = model.session?.aim.tapDiagnostics
         report["tapBefore"] = before?.json
         report["tapAfter"] = after?.json
-        check("tap was disabled by timeout and re-enabled", (after?.disabledByTimeout ?? 0) > (before?.disabledByTimeout ?? 0) && after?.enabled == true, ["after": after?.json ?? [:]])
+        let recoveries = { (state: TapDiagnostics?) in (state?.disabledByTimeout ?? 0) + (state?.rearmed ?? 0) }
+        check("tap was disabled by timeout and re-enabled", recoveries(after) > recoveries(before) && after?.enabled == true, ["after": after?.json ?? [:]])
     }
 
     private static func ownWindow() async {
         let board = model.canvas.board
         board.open()
-        await pause(900)
-        guard board.isOpen, let window = NSApp.keyWindow else {
+        var found: NSWindow?
+        for _ in 0..<30 where found == nil {
+            await pause(100)
+            found = NSApp.windows.first { $0.isVisible && $0.title == "Whiteboard" }
+        }
+        guard let window = found else {
             report["ownWindow"] = "whiteboard did not open"
             return
         }
@@ -352,7 +357,10 @@ enum AimDrill {
             row.frontBefore = front()
             HID.modifier(kVK_Option, flags: .maskAlternate, down: true)
             await pause(index.isMultiple(of: 2) ? 450 : 90)
-            if index == 0 { await shot("secure-\(scheme)") }
+            if index == 0 {
+                report["secureNotice"] = model.session?.aim.notice
+                await shot("secure-\(scheme)")
+            }
             await press(&row, flags: .maskAlternate)
             await pause(150)
             if index == 0 { await shot("secure-after-\(scheme)") }
@@ -361,7 +369,6 @@ enum AimDrill {
             row.note = "secure input \(IsSecureEventInputEnabled() ? "on" : "off")"
             attempts.append(row)
         }
-        report["secureNotice"] = model.session?.aim.notice
         if let point = targets(in: safari).last { await HID.click(point) }
         await pause(400)
         report["secureInputAfterBlur"] = IsSecureEventInputEnabled()
@@ -631,7 +638,7 @@ enum AimDrill {
         func values(_ path: KeyPath<Attempt, Double?>) -> [String: Any] {
             let sorted = attempts.compactMap { $0[keyPath: path] }.sorted()
             guard !sorted.isEmpty else { return ["n": 0] }
-            return ["n": sorted.count, "median": sorted[sorted.count / 2], "p95": sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))], "max": sorted.last ?? 0]
+            return ["n": sorted.count, "median": sorted[sorted.count / 2], "p95": sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))], "max": sorted[sorted.count - 1]]
         }
         report["attempts"] = rows
         report["scenarios"] = scenarios

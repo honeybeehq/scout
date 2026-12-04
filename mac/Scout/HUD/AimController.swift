@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Observation
 import ScoutCore
 import SwiftUI
@@ -14,7 +15,14 @@ final class AimController {
     private(set) var hovered: Target?
     private(set) var pulses: [Pulse] = []
     private(set) var isAvailable = false
-    private(set) var notice: String?
+    private(set) var unavailable: String?
+    private(set) var secureInputApp: String?
+
+    var notice: String? {
+        if let unavailable { return unavailable }
+        guard isAiming, let secureInputApp else { return nil }
+        return "Secure input is on in \(secureInputApp) · ⌥-click still pins"
+    }
 
     let ink = CaptureInk()
 
@@ -38,13 +46,22 @@ final class AimController {
     private var press: (point: CGPoint, at: SessionTime, date: Date, pin: Int)?
     private var strokePoints: [StrokePoint] = []
     private var panels: [NSPanel] = []
+    private var panelFrames: [CGRect] = []
+    private var delivering: Task<Void, Never>?
+    private var hitTests: [Double] = []
+    private var counts: [String: Int] = [:]
 
     init(clock: SessionClock) {
         self.clock = clock
     }
 
     func start() {
-        guard tap == nil, AXIsProcessTrusted() else { return }
+        guard tap == nil else { return }
+        guard AXIsProcessTrusted() else {
+            unavailable = "⌥-click pinning needs Accessibility"
+            NSLog("[scout-aim] tap off: no Accessibility")
+            return
+        }
         let tap = PinEventTap { [weak self] event in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { self?.handle(event) }
@@ -52,6 +69,9 @@ final class AimController {
         }
         isAvailable = tap.start()
         self.tap = isAvailable ? tap : nil
+        unavailable = isAvailable ? nil : "⌥-click pinning is off · Scout couldn't watch the mouse"
+        if isAvailable { optionChanged(PinEventTap.liveFlags) }
+        NSLog("[scout-aim] tap %@", isAvailable ? "on" : "failed to start")
     }
 
     var tapDiagnostics: TapDiagnostics? { tap?.diagnostics }
@@ -65,6 +85,7 @@ final class AimController {
     }
 
     func stop() {
+        logSummary()
         if press != nil {
             release(at: strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero, input: InteractionTimings.now)
         }
@@ -85,11 +106,21 @@ final class AimController {
                 deactivate()
             }
         case .press(let point, let input):
+            optionHeld = true
+            suppressedUntilRelease = false
+            activate()
             begin(at: point, input: input)
         case .drag(let point, let input):
             drag(to: point, input: input)
         case .release(let point, let input):
             release(at: point, input: input)
+        case .passed(let reason):
+            count("passed: \(reason.rawValue)")
+            NSLog("[scout-aim] let an ⌥-click through: %@", reason.rawValue)
+        case .recovered(let type):
+            let name = type == .tapDisabledByTimeout ? "timeout" : type == .tapDisabledByUserInput ? "user input" : "the system (caught by the watchdog)"
+            count("tap re-enabled after \(name)")
+            NSLog("[scout-aim] the event tap was disabled by %@ and is back on", name)
         }
     }
 
@@ -98,6 +129,7 @@ final class AimController {
         press = (point, clock.now, Date(), pinCount)
         strokePoints = [StrokePoint(x: point.x, y: point.y, at: clock.now)]
         ink.addPin(pinCount, at: point)
+        count("pins")
         measure?("pin", input)
     }
 
@@ -142,26 +174,32 @@ final class AimController {
             deactivate()
             return
         }
-        guard !optionHeld else { return }
         optionHeld = true
-        guard !suppressedUntilRelease else { return }
+        guard !suppressedUntilRelease, !isAiming, pendingActivation == nil else { return }
         pendingActivation = Task { [weak self] in
             try? await Task.sleep(for: Self.activationDelay)
-            guard !Task.isCancelled, let self, self.optionHeld, !self.suppressedUntilRelease else { return }
+            guard !Task.isCancelled, let self else { return }
+            self.pendingActivation = nil
+            guard self.optionHeld, !self.suppressedUntilRelease else { return }
             self.activate()
         }
     }
 
     private func activate() {
         guard !isAiming else { return }
+        pendingActivation?.cancel()
+        pendingActivation = nil
         isAiming = true
-        tap?.setAiming(true)
+        secureInputApp = Self.secureInputOwner()
+        if let secureInputApp { NSLog("[scout-aim] aiming with secure input on in %@", secureInputApp) }
         onAimChanged?(true)
         showPanels()
         hoverLoop = Task { [weak self] in
             var lastID: String?
             while !Task.isCancelled {
+                let started = InteractionTimings.now
                 let target = await Self.targetUnderPointer()
+                self?.recordHitTest(since: started)
                 if target?.id != lastID {
                     lastID = target?.id
                     self?.hovered = target
@@ -177,6 +215,36 @@ final class AimController {
         return TargetResolver.target(at: point)
     }
 
+    @concurrent
+    nonisolated private static func target(at point: CGPoint) async -> Target? {
+        TargetResolver.target(at: point)
+    }
+
+    private static func secureInputOwner() -> String? {
+        guard IsSecureEventInputEnabled() else { return nil }
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let pid = (session?["kCGSSessionSecureInputPID"] as? NSNumber)?.int32Value
+        return pid.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName } ?? "another app"
+    }
+
+    private func recordHitTest(since started: TimeInterval) {
+        hitTests.append((InteractionTimings.now - started) * 1000)
+        if hitTests.count > 2000 { hitTests.removeFirst(1000) }
+    }
+
+    private func count(_ name: String) {
+        counts[name, default: 0] += 1
+    }
+
+    private func logSummary() {
+        guard tap != nil else { return }
+        let sorted = hitTests.sorted()
+        let latency = sorted.isEmpty ? "none" : String(format: "median %.0f ms, p95 %.0f ms, max %.0f ms over %d", sorted[sorted.count / 2], sorted[min(sorted.count - 1, sorted.count * 95 / 100)], sorted[sorted.count - 1], sorted.count)
+        let tally = counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+        let state = tap?.diagnostics
+        NSLog("[scout-aim] session summary: %@; hit tests %@; tap %@", tally.isEmpty ? "no pins" : tally, latency, state.map { "enabled \($0.enabled), disabled by timeout \($0.disabledByTimeout), by user input \($0.disabledByUserInput), re-armed by the watchdog \($0.rearmed)" } ?? "off")
+    }
+
     private func deactivate() {
         if press != nil, !optionHeld {
             let last = strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero
@@ -186,7 +254,7 @@ final class AimController {
         pendingActivation = nil
         guard isAiming else { return }
         isAiming = false
-        tap?.setAiming(false)
+        secureInputApp = nil
         onAimChanged?(false)
         hoverLoop?.cancel()
         hoverLoop = nil
@@ -195,14 +263,23 @@ final class AimController {
     }
 
     private func pin(at point: CGPoint, number: Int, time: SessionTime, date pinnedAt: Date) {
-        let target = hovered.flatMap { target in
+        let hoveredTarget = hovered.flatMap { target in
             target.frame.map { Rect(x: $0.x, y: $0.y, width: $0.width, height: $0.height).contains(Point(x: point.x, y: point.y)) } == true ? target : nil
-        } ?? TargetResolver.target(at: point)
-        var mark = Mark(id: "pin-\(number)", at: time, point: Point(x: point.x, y: point.y), target: target)
-        Task { [weak self] in
+        }
+        let previous = delivering
+        delivering = Task { [weak self] in
+            var target = hoveredTarget
+            if target == nil {
+                let started = InteractionTimings.now
+                target = await Self.target(at: point)
+                self?.recordHitTest(since: started)
+                if target == nil { self?.count("pins without a target") }
+            }
+            var mark = Mark(id: "pin-\(number)", at: time, point: Point(x: point.x, y: point.y), target: target)
             if let enrich = self?.enrich, let richer = await enrich(mark, pinnedAt) {
                 mark.target = richer.merged(withAccessibility: mark.target)
             }
+            await previous?.value
             self?.onPin?(mark)
         }
 
@@ -217,8 +294,11 @@ final class AimController {
     }
 
     private func showPanels() {
-        if panels.isEmpty {
+        let frames = NSScreen.screens.map(\.frame)
+        if panels.isEmpty || frames != panelFrames {
+            panels.forEach { $0.orderOut(nil) }
             panels = NSScreen.screens.map(makePanel)
+            panelFrames = frames
         }
         panels.forEach { $0.orderFrontRegardless() }
     }
