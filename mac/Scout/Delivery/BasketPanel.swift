@@ -626,7 +626,7 @@ struct BasketPanelView: View {
                                 }
                             }
                             if !model.finishing.isEmpty {
-                                section("Finishing", detail: "Send now to include it when it's ready") {
+                                section("Finishing", detail: model.phase == .sending || model.pending != nil ? "Goes out as soon as it's saved" : "Send now to include it when it's ready") {
                                     ForEach(model.finishing) { item in finishingRow(item) }
                                 }
                             }
@@ -703,7 +703,7 @@ struct BasketPanelView: View {
                     ProgressView().controlSize(.mini)
                 }
             }
-            Text(resolving.map { "Sorting \($0) \($0 == 1 ? "capture" : "captures")…" } ?? (model.waiting > 0 ? "Sent what was ready. Waiting for \(model.waiting) to finish saving…" : model.summary))
+            Text(resolving.map { "Sorting \($0) \($0 == 1 ? "capture" : "captures")…" } ?? (model.waiting > 0 ? (model.waiting == 1 ? "Waiting for 1 recording to finish saving…" : "Waiting for \(model.waiting) recordings to finish saving…") : model.summary))
                 .font(Typography.callout)
                 .monospacedDigit()
                 .foregroundStyle(Palette.textSecondary)
