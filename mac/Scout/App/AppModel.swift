@@ -823,21 +823,32 @@ final class AppModel {
             review.hide()
         }
         scheduleQuietSend()
-        let count = emptied.items.count == 1 ? "1 capture" : "\(emptied.items.count) captures"
+        undoableEmpties = noticePanel.isOpen && noticePanel.model.showsAction ? undoableEmpties + [emptied] : [emptied]
+        let total = undoableEmpties.reduce(0) { $0 + $1.items.count }
+        let count = total == 1 ? "1 capture" : "\(total) captures"
         basketNotice("Emptied \(count)\(lockedLine)", symbol: "tray", action: "Undo", seconds: 6) { [weak self] in
-            guard let self else { return }
-            noticePanel.model.hide()
-            if basket.restore(emptied) {
-                scheduleQuietSend()
-                if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) {
-                    basketPanel.close()
-                    review.hide()
-                    openBasket()
-                }
-                basketNotice("Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill")
-            } else {
-                basketNotice("Scout couldn't put them back. They're saved in \(emptied.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
-            }
+            self?.undoEmpty()
+        }
+    }
+
+    @ObservationIgnored private var undoableEmpties: [Basket.Emptied] = []
+
+    private func undoEmpty() {
+        let empties = undoableEmpties
+        undoableEmpties = []
+        noticePanel.model.hide()
+        let failed = empties.reversed().filter { !basket.restore($0) }
+        scheduleQuietSend()
+        let review = basketPanel.model
+        let reopen = basketPanel.isOpen && review.pending == nil && (review.phase == .ready || isResolving(review.phase))
+        if reopen {
+            basketPanel.close()
+            review.hide()
+        }
+        if let first = failed.first {
+            basketNotice("Scout couldn't put them all back. They're saved in \(first.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
+        } else {
+            basketNotice(reopen ? "Back in the basket · \(basket.count) · open Review again to see them" : "Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill", seconds: reopen ? 4 : 1.4)
         }
     }
 

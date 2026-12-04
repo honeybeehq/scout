@@ -251,9 +251,12 @@ final class Basket {
             guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
             return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
         }
+        func copies() -> [String] {
+            ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.flatMap(paths)
+        }
+        let before = copies()
         let live = paths(file)
-        let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
-        return live + copies.flatMap(paths)
+        return before + live + copies()
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

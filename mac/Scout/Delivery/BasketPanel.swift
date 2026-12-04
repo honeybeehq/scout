@@ -484,7 +484,7 @@ final class BasketPanelController {
         case 48: model.reassign(shift ? -1 : 1)
         case 124: model.reassign(1)
         case 123: model.reassign(-1)
-        case 51 where event.modifierFlags.contains(.command): model.onEmpty?()
+        case 51 where event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command: model.onEmpty?()
         case 51, 117: model.leaveOut()
         case 6 where event.modifierFlags.contains(.command): model.restoreLast()
         case 36, 76: model.send()
@@ -532,6 +532,12 @@ struct BasketPanelView: View {
                     }
             case .done(let text, let caution):
                 line(text, tone: caution ? .caution : .positive, symbol: nil)
+                    .overlay(alignment: .trailing) {
+                        if caution {
+                            CloseButton(label: "Dismiss", showsKey: false) { model.onClose?() }
+                                .padding(.trailing, 10)
+                        }
+                    }
             case .resolving(let count):
                 header(resolving: count)
                 Spacer()
@@ -958,7 +964,14 @@ struct BasketPanelView: View {
             hint("↑↓", "Choose")
             hint("↩", "Move")
             hint("⌫", "Erase")
-            hint("esc", "Back")
+            Button { model.cancelFind() } label: {
+                HStack(spacing: 5) {
+                    KeyHint("esc")
+                    Text("Back")
+                }
+            }
+            .buttonStyle(QuietButtonStyle())
+            .help("Leave Find (esc)")
             Spacer(minLength: 6)
         }
         .padding(.horizontal, 14)

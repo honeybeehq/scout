@@ -38,7 +38,7 @@ enum CloseDrill {
     static func run(model: AppModel, output: URL) async {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try? await Task.sleep(for: .seconds(1.5))
-        let freshRoot = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--data-root=") }
+        let freshRoot = ScoutDataRoot.current.reason == "override" && !FileManager.default.fileExists(atPath: Basket.file.path) && NoteStore.loadAll().isEmpty
         guard freshRoot, model.basket.items.isEmpty, model.notes.waitingDraft == nil else {
             let report: [String: Any] = ["error": "refusing: the close drill needs a fresh --data-root with an empty basket and no draft"]
             if let data = try? JSONSerialization.data(withJSONObject: report) { try? data.write(to: output.appendingPathComponent("close-drill.json")) }
@@ -55,6 +55,13 @@ enum CloseDrill {
             let opened = await open()
             try? await Task.sleep(for: .milliseconds(400))
             var row: [String: Any] = ["surface": surface, "scheme": scheme, "via": via, "opened": opened, "frontmostBefore": front]
+            guard opened, isOpen() else {
+                row["closed"] = false
+                row["frontmostAfter"] = frontmost
+                row["heldModifiers"] = NoteDrill.heldModifiers
+                steps.append(row)
+                return
+            }
             if via == "click" {
                 shot(probe, "\(surface)-\(scheme)", to: output)
                 row["click"] = await click(probe)
@@ -131,7 +138,7 @@ enum CloseDrill {
             row["reviewOpened"] = basket.isOpen && basket.model.phase == .ready
             shot("basket", "basket-empty-button-\(scheme)", to: output)
             row["reviewKey"] = basket.isKey
-            guard basket.isOpen, basket.isKey, basket.model.phase == .ready else {
+            guard basket.isOpen, basket.isKey, basket.model.phase == .ready, !model.preferences.immediateShortcut.isEmptyBasketKey else {
                 row["error"] = "Review & send wasn't open and key, so ⌘⌫ wasn't pressed"
                 empties.append(row)
                 continue
