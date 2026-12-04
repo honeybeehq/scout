@@ -49,8 +49,9 @@ enum CloseDrill {
     }
 
     private static func shot(_ probe: String, _ name: String, to output: URL) {
-        guard let window = ScreenProbes.view(probe)?.window, let image = SnapshotMode.windowImage(CGWindowID(window.windowNumber)) else { return }
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("close-\(name).png"))
+        guard let view = ScreenProbes.view(probe)?.window?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("close-\(name).png"))
     }
 
     static func run(model: AppModel, output: URL) async {
