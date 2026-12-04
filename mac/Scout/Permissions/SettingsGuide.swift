@@ -196,7 +196,7 @@ struct GuidingCard: View {
 
     private var instruction: String {
         offAndOn
-            ? "macOS kept an old switch for Scout. Switch Scout off, then on again."
+            ? "Switch Scout off, then on again. Not listed? Drag the icon in."
             : "Find Scout in the list and turn it on. Not listed? Drag the icon in."
     }
 
