@@ -233,13 +233,16 @@ final class AimController {
         return TargetResolver.target(at: point)
     }
 
-    nonisolated private static let resolving = DispatchQueue(label: "scout.aim-resolve", qos: .userInteractive)
+    nonisolated private static let resolving = DispatchQueue(label: "scout.aim-resolve", qos: .userInteractive, attributes: .concurrent)
 
     nonisolated private static func target(at point: CGPoint, within limit: TimeInterval) async -> Target? {
         let once = FirstAnswer<Target?>()
         return await withCheckedContinuation { continuation in
             once.wait(continuation)
-            resolving.async { once.answer(TargetResolver.target(at: point)) }
+            resolving.async {
+                guard !once.isSettled else { return }
+                once.answer(TargetResolver.target(at: point))
+            }
             DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + limit) { once.answer(nil) }
         }
     }
@@ -351,6 +354,8 @@ final class AimController {
 nonisolated private final class FirstAnswer<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<Value, Never>?
+
+    var isSettled: Bool { lock.withLock { continuation == nil } }
 
     func wait(_ continuation: CheckedContinuation<Value, Never>) {
         lock.withLock { self.continuation = continuation }
