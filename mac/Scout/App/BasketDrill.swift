@@ -281,7 +281,7 @@ enum BasketDrill {
         }
 
         var notice: String? {
-            if case .notice(let text, _) = send.phase { return text }
+            if case .notice(let text, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
             return nil
         }
 
@@ -296,16 +296,29 @@ enum BasketDrill {
             guard let hotkeys = model.slotHotkeys else { return ["error": "no hotkeys"] }
             let dogfood = hotkeys.shortcut(.dogfood)
             let review = hotkeys.shortcut(.basket)
-            var result: [String: Any] = ["dogfood": dogfood.label, "review": review.label, "registered": hotkeys.registered.mapValues { $0 }.reduce(into: [String: Bool]()) { $0[$1.key.rawValue] = $1.value }]
+            var result: [String: Any] = ["dogfood": dogfood.label, "review": review.label, "registered": hotkeys.registered.reduce(into: [String: Bool]()) { $0[$1.key.rawValue] = $1.value }, "blockedBy": hotkeys.blockedBy.reduce(into: [String: String]()) { $0[$1.key.rawValue] = $1.value }]
             model.basket.isOn = false
+            if !hotkeys.isLive(.dogfood) {
+                let fired = await press(dogfood)
+                await BasketDrill.waitFor(2) { model.notes.aim.isActive || model.notes.card.isOpen }
+                result["blocked"] = ["pressed": dogfood.label, "fired": fired, "collecting": model.basket.isOn, "noteOpened": model.notes.aim.isActive || model.notes.card.isOpen, "notice": notice ?? ""]
+                menu("blocked", both: true)
+                NoteDrill.post(.escape)
+                try? await Task.sleep(for: .milliseconds(300))
+                if model.notes.card.isOpen { NoteDrill.post(.escape) }
+                NoteDrill.releaseModifiers()
+                try? await Task.sleep(for: .milliseconds(200))
+                result["heldModifiersAfter"] = NoteDrill.heldModifiers
+                return result
+            }
             func step(_ name: String, _ shortcut: KeyShortcut, scheme: String, until: () -> Bool) async -> [String: Any] {
                 NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
                 let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
                 let fired = await press(shortcut)
                 await BasketDrill.waitFor(3) { until() }
                 try? await Task.sleep(for: .milliseconds(150))
-                var row: [String: Any] = ["step": name, "scheme": scheme, "pressed": shortcut.label, "fired": fired, "collecting": model.basket.isOn, "notice": notice ?? "", "panelOpen": panel.isOpen, "panelKey": panel.isKey, "phase": String(describing: send.phase), "frontmostBefore": front, "frontmostAfter": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", "scoutActive": NSApp.isActive]
-                shot("\(name)-\(scheme)")
+                var row: [String: Any] = ["step": name, "scheme": scheme, "pressed": shortcut.label, "fired": fired, "collecting": model.basket.isOn, "notice": notice ?? "", "noticeKey": model.noticePanel.isKey, "panelOpen": panel.isOpen, "panelKey": panel.isKey, "phase": String(describing: send.phase), "frontmostBefore": front, "frontmostAfter": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", "scoutActive": NSApp.isActive]
+                shot("\(name)-\(scheme)", from: notice == nil ? panel : model.noticePanel)
                 menu("\(name)-\(scheme)", both: false)
                 row["heldModifiers"] = NoteDrill.heldModifiers
                 return row
@@ -313,7 +326,7 @@ enum BasketDrill {
             func settle() async {
                 panel.close()
                 send.hide()
-                await BasketDrill.waitFor(3) { !panel.isOpen }
+                await BasketDrill.waitFor(3) { !panel.isOpen && !model.noticePanel.isOpen }
                 try? await Task.sleep(for: .milliseconds(400))
             }
             var steps: [[String: Any]] = []
@@ -340,7 +353,8 @@ enum BasketDrill {
             return result
         }
 
-        func shot(_ name: String, both: Bool = false) {
+        func shot(_ name: String, both: Bool = false, from source: BasketPanelController? = nil) {
+            let panel = source ?? panel
             let schemes: [NSAppearance.Name] = both ? [.darkAqua, .aqua] : [NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) ?? .darkAqua]
             let previous = NSApp.appearance
             for scheme in schemes {

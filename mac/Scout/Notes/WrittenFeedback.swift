@@ -73,6 +73,7 @@ final class WrittenFeedback {
     @ObservationIgnored var openScreenRecordingAccess: (() -> Void)?
     @ObservationIgnored var openShortcutSettings: (() -> Void)?
     @ObservationIgnored var clashes: ((KeyShortcut) -> String?)?
+    @ObservationIgnored var onShortcutChange: () -> Void = {}
     @ObservationIgnored var immediateShortcut: () -> KeyShortcut = { .immediateSend }
 
     @ObservationIgnored private var hotkey: GlobalHotkey?
@@ -220,6 +221,7 @@ final class WrittenFeedback {
         retry?.cancel()
         retry = nil
         register()
+        onShortcutChange()
         if case .taken = hotkeyState { return "\(newShortcut.label) is taken by another app too." }
         return nil
     }

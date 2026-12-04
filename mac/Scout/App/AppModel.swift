@@ -22,6 +22,7 @@ final class AppModel {
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
+    let noticePanel = BasketPanelController()
     let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -224,6 +225,7 @@ final class AppModel {
         if let data = try? JSONEncoder().encode(newShortcut) {
             UserDefaults.standard.set(data, forKey: Self.shortcutKey)
         }
+        slotHotkeys?.refreshBlocked()
     }
 
     func suspendShortcut() {
@@ -773,6 +775,10 @@ final class AppModel {
     }
 
     func reviewBasketFromShortcut() {
+        guard !isScouting else {
+            basketNotice("Review the basket after scouting", symbol: "tray")
+            return
+        }
         guard !basket.items.isEmpty else {
             basketNotice("Basket is empty", symbol: "tray")
             return
@@ -781,12 +787,10 @@ final class AppModel {
     }
 
     private func basketNotice(_ text: String, symbol: String) {
-        let model = basketPanel.model
-        guard !basketPanel.isOpen || model.isCompact, model.pending == nil, basketInFlight.isEmpty else { return }
-        model.showNotice(text, symbol: symbol)
-        basketPanel.open(takingKeys: false)
-        basketPanel.resize()
-        basketPanel.close(after: .milliseconds(1400))
+        noticePanel.model.showNotice(text, symbol: symbol)
+        noticePanel.open(takingKeys: false)
+        noticePanel.resize()
+        noticePanel.close(after: .milliseconds(1400))
     }
 
     func openBasket() {
@@ -1257,7 +1261,7 @@ final class AppModel {
         ])
         hotkeys.reserved = { [weak self] in
             guard let self else { return [] }
-            return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, notes.shortcut]
+            return [(shortcut, "Start scouting"), (breakShortcut, "Next task"), (widenShortcut, "Widen the capture"), (followShortcut, "Follow the pointer"), (discardShortcut, "Discard the recording"), (notes.shortcut, "Write a note")]
         }
         slotHotkeys = hotkeys
         hotkeys.onUpdate = { [weak self, weak hotkeys] in
@@ -1574,6 +1578,7 @@ final class AppModel {
             self?.requestedSettingsPane = .general
             self?.openSettingsWindow?()
         }
+        notes.onShortcutChange = { [weak self] in self?.slotHotkeys?.refreshBlocked() }
         notes.clashes = { [weak self] candidate in
             guard let self else { return nil }
             if candidate == shortcut { return "\(candidate.label) starts scouting." }

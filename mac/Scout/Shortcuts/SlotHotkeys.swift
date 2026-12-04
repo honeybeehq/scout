@@ -52,8 +52,9 @@ final class SlotHotkeys {
 
     private(set) var shortcuts: [Slot: KeyShortcut] = [:]
     private(set) var registered: [Slot: Bool] = [:]
+    private(set) var blockedBy: [Slot: String] = [:]
     @ObservationIgnored private var hotkeys: [Slot: GlobalHotkey] = [:]
-    @ObservationIgnored var reserved: () -> [KeyShortcut] = { [] }
+    @ObservationIgnored var reserved: () -> [(shortcut: KeyShortcut, use: String)] = { [] }
     @ObservationIgnored var onUpdate: () -> Void = {}
 
     init(actions: [Slot: () -> Void]) {
@@ -75,8 +76,30 @@ final class SlotHotkeys {
         for slot in Slot.allCases { register(slot) }
     }
 
+    func refreshBlocked() {
+        for slot in Slot.basketSlots where registered[slot] != true { register(slot) }
+    }
+
+    func isLive(_ slot: Slot) -> Bool {
+        registered[slot] == true
+    }
+
+    private func owner(of shortcut: KeyShortcut, before slot: Slot) -> String? {
+        let same = { (other: KeyShortcut) in other.keyCode == shortcut.keyCode && other.carbonModifiers == shortcut.carbonModifiers }
+        if let use = reserved().first(where: { same($0.shortcut) })?.use { return use }
+        return Slot.allCases.prefix { $0 != slot }.first { same(self.shortcut($0)) }?.title
+    }
+
     private func register(_ slot: Slot) {
         let shortcut = shortcut(slot)
+        if Slot.basketSlots.contains(slot), let owner = owner(of: shortcut, before: slot) {
+            hotkeys[slot]?.unregister()
+            registered[slot] = false
+            blockedBy[slot] = owner
+            NSLog("[scout-hotkeys] left %@ for %@ off: Scout already uses it for %@", shortcut.label, slot.rawValue, owner)
+            return
+        }
+        blockedBy[slot] = nil
         let ok = hotkeys[slot]?.register(shortcut) ?? false
         registered[slot] = ok
         if !ok { NSLog("[scout-hotkeys] couldn't register %@ for %@; another app may own it", shortcut.label, slot.rawValue) }
@@ -84,7 +107,7 @@ final class SlotHotkeys {
 
     func conflict(for shortcut: KeyShortcut, in slot: Slot) -> String? {
         if let other = Slot.allCases.first(where: { $0 != slot && self.shortcut($0).keyCode == shortcut.keyCode && self.shortcut($0).carbonModifiers == shortcut.carbonModifiers }) { return "\(shortcut.label) is already used for \(other.title)." }
-        if reserved().contains(where: { $0.keyCode == shortcut.keyCode && $0.carbonModifiers == shortcut.carbonModifiers }) { return "Scout already uses \(shortcut.label)." }
+        if let use = reserved().first(where: { $0.shortcut.keyCode == shortcut.keyCode && $0.shortcut.carbonModifiers == shortcut.carbonModifiers })?.use { return "\(shortcut.label) is already used for \(use)." }
         return nil
     }
 
@@ -92,6 +115,7 @@ final class SlotHotkeys {
         shortcuts[slot] = shortcut
         if let data = try? JSONEncoder().encode(shortcut) { UserDefaults.standard.set(data, forKey: slot.defaultsKey) }
         register(slot)
+        refreshBlocked()
         onUpdate()
     }
 
@@ -129,7 +153,7 @@ struct SlotShortcutRow: View {
     @State private var monitor: Any?
 
     var body: some View {
-        SettingRow(title: slot.title, detail: problem ?? (hotkeys.registered[slot] == false ? "Another app is using \(hotkeys.shortcut(slot).label). Pick a different shortcut." : slot.detail), divider: divider) {
+        SettingRow(title: slot.title, detail: problem ?? hotkeys.blockedBy[slot].map { "\(hotkeys.shortcut(slot).label) is already used for \($0), so it does nothing here. Pick a different shortcut." } ?? (hotkeys.registered[slot] == false ? "Another app is using \(hotkeys.shortcut(slot).label). Pick a different shortcut." : slot.detail), divider: divider) {
             HStack(spacing: 8) {
                 KeyHint(recording ? "Press keys…" : hotkeys.shortcut(slot).label, large: true)
                 Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }

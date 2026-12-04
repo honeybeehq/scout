@@ -26,8 +26,11 @@ echo "$front" > "$out/frontmost-before.txt"
 had_defaults=0
 if defaults read "$bid" >/dev/null 2>&1; then
   had_defaults=1
-  defaults export "$bid" "$keep/$bid.plist"
-  if ! plutil -lint -s "$keep/$bid.plist"; then echo "couldn't back up $bid defaults" >&2; exit 1; fi
+  fresh_backup="$(mktemp "$keep/$bid.XXXXXX")"
+  rm -f "$fresh_backup"
+  defaults export "$bid" "$fresh_backup"
+  if [[ ! -s "$fresh_backup" ]] || ! plutil -lint -s "$fresh_backup"; then echo "couldn't back up $bid defaults" >&2; rm -f "$fresh_backup"; exit 1; fi
+  mv -f "$fresh_backup" "$keep/$bid.plist"
   cp "$keep/$bid.plist" "$out/defaults-before.plist"
   touch "$keep/$bid.pending"
 fi
@@ -83,20 +86,27 @@ for case in fresh default-n stored-n from-x rerun rerun-picked-n custom q-taken 
   if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
   rm -rf "$out/$case/data"
 done
-seed fresh
-case=basket
-mkdir -p "$out/$case/data" "$out/$case/bridge" "$out/$case/drill"
-python3 -I "$root/script/picker-fixture/serve.py" "$root/script/picker-fixture/note.json" "$out/$case/bridge" > "$out/$case/bridge.log" 2>&1 &
-bridge=$!
-for _ in $(seq 1 50); do [[ -f "$out/$case/bridge/scout-bridge.json" ]] && break; sleep 0.1; done
-if [[ ! -f "$out/$case/bridge/scout-bridge.json" ]]; then echo "$case: the fixture bridge didn't start" >&2; exit 1; fi
-HIVE_V2_SOCKET_PATH="$out/$case/bridge/hived.sock" perl -e 'alarm shift; exec @ARGV' 240 "$app/Contents/MacOS/Scout" \
-  --data-root="$out/$case/data" --apiary-bridge="$out/$case/bridge/scout-bridge.json" --drill-hive-socket="$out/$case/bridge/hived.sock" \
-  --dry-run-delivery --basket-drill=/dev/null --basket-scenario=shortcuts --simulate-output="$out/$case/drill" >> "$out/$case/scout.log" 2>&1 || true
-kill "$bridge" 2>/dev/null || true
-bridge=""
-if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
-rm -rf "$out/$case/data"
+ctrl_opt_z="$(shortcut 6 6144 Z)"
+for case in basket basket-owned; do
+  seed fresh
+  if [[ "$case" == basket-owned ]]; then
+    defaults write "$bid" shortcut.writtenNote.movedOffOptionCommandX -bool true
+    defaults write "$bid" shortcut.writtenNote.movedToControlOptionQ -bool true
+    defaults write "$bid" shortcut.writtenNote -data "$ctrl_opt_z"
+  fi
+  mkdir -p "$out/$case/data" "$out/$case/bridge" "$out/$case/drill"
+  python3 -I "$root/script/picker-fixture/serve.py" "$root/script/picker-fixture/note.json" "$out/$case/bridge" > "$out/$case/bridge.log" 2>&1 &
+  bridge=$!
+  for _ in $(seq 1 50); do [[ -f "$out/$case/bridge/scout-bridge.json" ]] && break; sleep 0.1; done
+  if [[ ! -f "$out/$case/bridge/scout-bridge.json" ]]; then echo "$case: the fixture bridge didn't start" >&2; exit 1; fi
+  HIVE_V2_SOCKET_PATH="$out/$case/bridge/hived.sock" perl -e 'alarm shift; exec @ARGV' 240 "$app/Contents/MacOS/Scout" \
+    --data-root="$out/$case/data" --apiary-bridge="$out/$case/bridge/scout-bridge.json" --drill-hive-socket="$out/$case/bridge/hived.sock" \
+    --dry-run-delivery --basket-drill=/dev/null --basket-scenario=shortcuts --simulate-output="$out/$case/drill" >> "$out/$case/scout.log" 2>&1 || true
+  kill "$bridge" 2>/dev/null || true
+  bridge=""
+  if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
+  rm -rf "$out/$case/data"
+done
 trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 restore
 python3 -I - "$out" <<'PY'
@@ -136,13 +146,19 @@ else:
     for x in steps:
         good = x["fired"] and not x["scoutActive"] and x["frontmostBefore"] == x["frontmostAfter"]
         if x["step"] in want:
-            good = good and x["notice"] == want[x["step"]] and not x["panelKey"] and x["collecting"] == (x["step"] == "dogfood-on")
+            good = good and x["notice"] == want[x["step"]] and not x["noticeKey"] and not x["panelKey"] and x["collecting"] == (x["step"] == "dogfood-on")
         else:
             good = good and x["panelOpen"] and x["phase"] == "ready"
         ok = ok and good
         print(f"  {x['step']} {x['scheme']}: {'ok' if good else 'FAIL'} pressed={x['pressed']} notice={x['notice']!r} collecting={x['collecting']} panelOpen={x['panelOpen']} key={x['panelKey']} phase={x['phase']} front={x['frontmostAfter']}")
     failed += not ok
     print(f"basket shortcuts: {'PASS' if ok else 'FAIL'} dogfood={r.get('dogfood')} review={r.get('review')} registered={r.get('registered')} held={r.get('heldModifiersAfter')}")
+path = os.path.join(out, "basket-owned", "drill", "basket-shortcuts.json")
+r = json.load(open(path)).get("shortcuts", {}) if os.path.exists(path) else {}
+b = r.get("blocked", {})
+ok = r.get("blockedBy", {}).get("dogfood") == "Write a note" and b.get("noteOpened") is True and b.get("collecting") is False and not b.get("notice") and r.get("heldModifiersAfter") == []
+failed += not ok
+print(f"notes kept on ⌃⌥Z over Dogfood: {'PASS' if ok else 'FAIL'} blockedBy={r.get('blockedBy')} pressed={b.get('pressed')} noteOpened={b.get('noteOpened')} collecting={b.get('collecting')} held={r.get('heldModifiersAfter')}")
 def prefs(name):
     path = os.path.join(out, name)
     return plistlib.load(open(path, "rb")) if os.path.exists(path) else {}

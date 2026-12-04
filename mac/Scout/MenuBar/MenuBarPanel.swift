@@ -32,8 +32,8 @@ struct MenuBarPanelState {
     var breakShortcut = "⌃⌥B"
     var noteShortcut = KeyShortcut.writtenMode.label
     var noteShortcutTaken = false
-    var dogfoodShortcut = KeyShortcut.dogfood.label
-    var basketShortcut = KeyShortcut.reviewBasket.label
+    var dogfoodShortcut: String? = KeyShortcut.dogfood.label
+    var basketShortcut: String? = KeyShortcut.reviewBasket.label
     var noteDraft: String?
     var recent: [RecentTask] = []
     var lastSessionSaveFailed = false
@@ -110,8 +110,8 @@ struct MenuBarPanel: View {
             breakShortcut: model.breakShortcut.symbols.joined(),
             noteShortcut: model.notes.shortcut.label,
             noteShortcutTaken: model.notes.isShortcutTaken,
-            dogfoodShortcut: model.slotHotkeys?.shortcut(.dogfood).label ?? KeyShortcut.dogfood.label,
-            basketShortcut: model.slotHotkeys?.shortcut(.basket).label ?? KeyShortcut.reviewBasket.label,
+            dogfoodShortcut: model.slotHotkeys.flatMap { $0.isLive(.dogfood) ? $0.shortcut(.dogfood).label : nil },
+            basketShortcut: model.slotHotkeys.flatMap { $0.isLive(.basket) ? $0.shortcut(.basket).label : nil },
             noteDraft: model.notes.waitingDraft.map { draft in
                 let text = draft.trimmed
                 guard text.isEmpty else { return WalkthroughText.truncated(text, to: 48) }
@@ -284,7 +284,7 @@ struct MenuBarPanelContent: View {
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textSecondary)
                 Spacer(minLength: 4)
-                KeyHint(state.dogfoodShortcut)
+                if let shortcut = state.dogfoodShortcut { KeyHint(shortcut) }
                 Toggle("", isOn: Binding(get: { state.collecting }, set: actions.setCollecting))
                     .toggleStyle(SignalToggleStyle())
                     .labelsHidden()
@@ -350,7 +350,7 @@ struct MenuBarPanelContent: View {
                 Button(action: actions.sendBasket) {
                     HStack(spacing: 8) {
                         Text("Review & send…")
-                        KeyHint(state.basketShortcut)
+                        if let shortcut = state.basketShortcut { KeyHint(shortcut) }
                     }
                 }
                 .buttonStyle(SecondaryButtonStyle())
