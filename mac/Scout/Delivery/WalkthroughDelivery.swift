@@ -85,6 +85,22 @@ struct WalkthroughDelivery {
         return name.hasPrefix("wt_") && !name.hasSuffix(WalkthroughBundle.partialSuffix)
     }
 
+    static let retiredNoteHeader = "[Attached note: "
+
+    static func refreshText(_ directory: URL) {
+        let text = directory.appendingPathComponent(WalkthroughBundle.textName)
+        guard let current = try? String(contentsOf: text, encoding: .utf8), current.hasPrefix(retiredNoteHeader),
+              let data = try? Data(contentsOf: directory.appendingPathComponent(WalkthroughBundle.entryName)),
+              let walkthrough = try? JSONDecoder().decode(Walkthrough.self, from: data)
+        else { return }
+        do {
+            try Data(WalkthroughText.render(walkthrough, bundle: directory).utf8).write(to: text, options: .atomic)
+            DeliveryLog.note("[scout-delivery] rewrote %@'s note text in the form Apiary reads", walkthrough.id)
+        } catch {
+            DeliveryLog.note("[scout-delivery] couldn't rewrite %@'s note text: %@", walkthrough.id, error.localizedDescription)
+        }
+    }
+
     static func isReady(_ directory: URL) -> Bool {
         let manager = FileManager.default
         return isBundle(directory)
@@ -142,6 +158,7 @@ struct WalkthroughDelivery {
                 throw Failure(code: "stillFinishing", message: "The recording didn't finish saving, so it wasn't sent", rejected: true)
             }
         }
+        if Self.isBundle(directory) { Self.refreshText(directory) }
         if viaApiary {
             var fields: [String: JSONValue] = [
                 "deliveryId": .string(deliveryID),
