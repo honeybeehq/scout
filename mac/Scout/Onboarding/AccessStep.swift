@@ -128,7 +128,7 @@ private struct PermissionRow: View {
             HStack(spacing: 8) {
                 Button("Settings") { model.permissions.openSettings(for: permission) }
                     .buttonStyle(QuietButtonStyle())
-                Button("Relaunch") { Relauncher.relaunch() }
+                Button("Relaunch") { model.permissions.relaunch() }
                     .buttonStyle(PrimaryButtonStyle(large: false))
             }
         case .denied:
