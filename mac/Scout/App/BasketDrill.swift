@@ -327,36 +327,77 @@ enum BasketDrill {
             return result
         }
 
-        func live(fixtureURL: URL, target key: String) async -> [String: Any] {
-            guard let fixture = try? WalkthroughFixture.load(fixtureURL), !key.isEmpty else { return ["error": "needs a fixture and --basket-target=<kind:id>"] }
+        func drop(_ id: String) -> [String: Any] {
+            guard let record = model.drops.records.last(where: { $0.capture == id }) else { return ["capture": id, "delivered": false] }
+            return ["capture": id, "delivered": true, "dropId": record.dropId, "route": record.route?.rawValue ?? ""]
+        }
+
+        func viaApiary(_ ids: [String]) -> Bool {
+            ids.allSatisfy { id in model.drops.records.contains { $0.capture == id && $0.route == .apiary } }
+        }
+
+        func record(_ fixture: WalkthroughFixture) async -> Bool {
             var recorded = false
             model.startScouting(inputFile: fixture.audio, result: .walkthrough) { recorded = true }
             await BasketDrill.waitFor(120) { recorded }
             try? await Task.sleep(for: .milliseconds(800))
+            return recorded
+        }
+
+        func live(fixtureURL: URL, target key: String) async -> [String: Any] {
+            guard let fixture = try? WalkthroughFixture.load(fixtureURL), !key.isEmpty else { return ["error": "needs a fixture and --basket-target=<kind:id>"] }
+            var result: [String: Any] = [:]
+
+            model.basket.isOn = true
+            _ = await record(fixture)
             model.stopScouting()
-            guard let id = model.basketFinishing.last?.id else { return ["error": "the capture didn't show as finishing"] }
+            guard let voice = model.basketFinishing.last?.id else { return ["error": "the capture didn't show as finishing"] }
             let realKey = await openWithShortcut()
             await BasketDrill.waitFor(10) { send.phase == .ready }
-            var result: [String: Any] = ["id": id, "realShortcut": realKey, "finishingAtReview": send.finishing.contains { $0.id == id }]
-            await BasketDrill.waitFor(120) { send.finishing.isEmpty || send.saved.contains(id) }
-            await BasketDrill.waitFor(5) { send.items.contains { $0.id == id } }
+            var basket: [String: Any] = ["voice": voice, "realShortcut": realKey, "finishingAtReview": send.finishing.contains { $0.id == voice }]
+            let note = await writtenNote("Live check: the basket's Send button should show how many captures go out.")
+            await BasketDrill.waitFor(120) { send.items.contains { $0.id == voice } && note.map { id in send.items.contains { $0.id == id } } != false }
             guard let target = send.destinations.first(where: { $0.key == key }) else {
                 send.onClose?()
-                return result.merging(["error": "\(key) isn't a destination here", "destinations": send.destinations.map(\.key)]) { first, _ in first }
+                return ["error": "\(key) isn't a destination here", "destinations": send.destinations.map(\.key)]
             }
-            for item in send.items where item.id != id { send.selection = item.id; send.leaveOut() }
-            if let item = send.items.first(where: { $0.id == id }), send.groups.first(where: { $0.items.contains { $0.id == id } })?.target.key != key { send.move(item, to: target) }
+            let mine = Set([voice] + [note].compactMap { $0 })
+            for item in send.items where !mine.contains(item.id) { send.selection = item.id; send.leaveOut() }
+            for item in send.items where mine.contains(item.id) && send.groups.first(where: { $0.items.contains { $0.id == item.id } })?.target.key != key { send.move(item, to: target) }
             shot("live-review", both: true)
             await pressReturn()
-            let done = await waitDone(TargetPickerModel.undoSeconds + 30)
-            result["done"] = done?.0 ?? ""
-            result["caution"] = done?.1 ?? true
-            result["route"] = model.lastDelivery?.route.rawValue ?? ""
-            result["deliveryId"] = model.lastDelivery?.deliveryID ?? ""
-            result["dropId"] = model.lastDelivery?.messageID ?? ""
-            result["inBasketAfter"] = model.basket.items.contains { $0.id == id }
-            result["passed"] = done?.1 == false && model.lastDelivery?.route == .apiary && !model.basket.items.contains { $0.id == id }
-            shot("live-done", both: true)
+            let done = await waitDone(TargetPickerModel.undoSeconds + 40)
+            basket["done"] = done?.0 ?? ""
+            basket["drops"] = mine.sorted().map(drop)
+            basket["passed"] = done?.1 == false && viaApiary(Array(mine)) && !model.basket.items.contains { mine.contains($0.id) }
+            shot("live-basket-done", both: true)
+            result["basket"] = basket
+            try? await Task.sleep(for: .seconds(3))
+
+            model.basket.isOn = false
+            var draft = NoteDraft()
+            draft.text = "Live check: a written note sent from the destination sheet."
+            if let (directory, walkthrough) = try? await NoteBundle.write(draft) {
+                let finished = FinishedWalkthrough(directory: directory, walkthrough: walkthrough, timings: [:])
+                model.openPicker(for: finished, expecting: walkthrough.id, pressedAt: .now)
+                await BasketDrill.waitFor(10) { model.picker.model.targets.contains { $0.key == key } }
+                if let row = model.picker.model.targets.first(where: { $0.key == key }) { model.picker.model.onChoose?(row, .send, .polish, .user) }
+                await BasketDrill.waitFor(30) { model.drops.records.contains { $0.capture == walkthrough.id } || model.unsent.contains { $0.id == walkthrough.id } }
+                result["pickerNote"] = drop(walkthrough.id).merging(["unsent": model.unsent.first { $0.id == walkthrough.id }?.reason ?? "", "passed": viaApiary([walkthrough.id])]) { first, _ in first }
+            } else {
+                result["pickerNote"] = ["error": "note not written", "passed": false]
+            }
+            try? await Task.sleep(for: .seconds(3))
+
+            _ = await record(fixture)
+            model.stopScouting()
+            let queued = model.pickerWalkthroughID ?? ""
+            await BasketDrill.waitFor(10) { model.picker.model.targets.contains { $0.key == key } }
+            let walkthroughJsonAtChoice = FileManager.default.fileExists(atPath: WalkthroughBundle(id: queued, root: WalkthroughBundle.defaultRoot()).directory.appendingPathComponent(WalkthroughBundle.entryName).path)
+            if let row = model.picker.model.targets.first(where: { $0.key == key }) { model.picker.model.onChoose?(row, .send, .polish, .user) }
+            await BasketDrill.waitFor(150) { model.drops.records.contains { $0.capture == queued } || model.unsent.contains { $0.id == queued } }
+            result["pickerVoice"] = drop(queued).merging(["walkthroughJsonAtChoice": walkthroughJsonAtChoice, "unsent": model.unsent.first { $0.id == queued }?.reason ?? "", "passed": viaApiary([queued])]) { first, _ in first }
+            result["passed"] = (result["basket"] as? [String: Any])?["passed"] as? Bool == true && (result["pickerNote"] as? [String: Any])?["passed"] as? Bool == true && (result["pickerVoice"] as? [String: Any])?["passed"] as? Bool == true
             return result
         }
 
