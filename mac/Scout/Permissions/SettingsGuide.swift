@@ -11,6 +11,7 @@ final class SettingsGuide {
     }
 
     private(set) var phase: Phase = .hidden
+    private(set) var offAndOn = false
     private var panel: NSPanel?
     private var tracking: Task<Void, Never>?
 
@@ -18,7 +19,8 @@ final class SettingsGuide {
     private static let panelSize = CGSize(width: 320, height: 236)
     private static let gap: CGFloat = 14
 
-    func show(for permission: Permission) {
+    func show(for permission: Permission, offAndOn: Bool = false) {
+        self.offAndOn = offAndOn
         phase = .guiding(permission)
         ensurePanel()
         startTracking()
@@ -129,7 +131,7 @@ struct SettingsGuideView: View {
         ZStack {
             switch guide.phase {
             case .guiding(let permission):
-                GuidingCard(permission: permission, onClose: guide.hide)
+                GuidingCard(permission: permission, offAndOn: guide.offAndOn, onClose: guide.hide)
                     .transition(.blurReplace)
             case .done(let permission):
                 DoneCard(permission: permission)
@@ -144,6 +146,7 @@ struct SettingsGuideView: View {
 
 struct GuidingCard: View {
     let permission: Permission
+    var offAndOn = false
     var onClose: (() -> Void)?
 
     var body: some View {
@@ -192,7 +195,9 @@ struct GuidingCard: View {
     }
 
     private var instruction: String {
-        "Find Scout in the list and turn it on. Not listed? Drag the icon in."
+        offAndOn
+            ? "macOS kept an old switch for Scout. Switch Scout off, then on again."
+            : "Find Scout in the list and turn it on. Not listed? Drag the icon in."
     }
 
     private var footnote: String {
@@ -235,7 +240,7 @@ private struct AppIconDragTile: View {
             .scaleEffect(hovering ? 1.06 : 1)
             .animation(Motion.snappy, value: hovering)
             .onHover { hovering = $0 }
-            .draggable(Bundle.main.bundleURL)
+            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
             .help("Drag Scout into the list")
     }
 }
