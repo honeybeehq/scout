@@ -173,8 +173,12 @@ struct ScreenProbeAnchor: View {
 private struct ScreenProbe: NSViewRepresentable {
     let id: String
 
+    final class ProbeView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+        let view = ProbeView()
         ScreenProbes.register(id, view)
         return view
     }

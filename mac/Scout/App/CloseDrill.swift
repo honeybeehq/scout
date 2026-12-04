@@ -18,16 +18,23 @@ enum CloseDrill {
     private static var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
 
     private static func click(_ probe: String) async -> [String: Any] {
-        guard let frame = ScreenProbes.screenFrame(probe) else { return ["found": false] }
+        guard let frame = ScreenProbes.screenFrame(probe), let window = ScreenProbes.view(probe)?.window else { return ["found": false] }
         let height = NSScreen.screens.first?.frame.height ?? 0
         let point = CGPoint(x: frame.midX, y: height - frame.midY)
+        let under = NSWindow.windowNumber(at: NSPoint(x: frame.midX, y: frame.midY), belowWindowWithWindowNumber: 0)
+        let local = window.contentView.map { $0.convert(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), from: nil) }
+        let hit = local.flatMap { window.contentView?.hitTest($0) }.map { String(describing: type(of: $0)) } ?? "none"
+        var diagnosis: [String: Any] = ["probeWindow": window.windowNumber, "windowAtPoint": under, "hitView": hit, "key": window.isKeyWindow, "frame": [Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height)]]
+        if under != window.windowNumber, let other = NSApp.windows.first(where: { $0.windowNumber == under }) {
+            diagnosis["coveredBy"] = "\(type(of: other)) alpha \(other.alphaValue) level \(other.level.rawValue)"
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(250))
         CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(70))
         CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-        return ["found": true, "at": [Int(point.x), Int(point.y)]]
+        return ["found": true, "at": [Int(point.x), Int(point.y)], "diagnosis": diagnosis]
     }
 
     private static func shot(_ probe: String, _ name: String, to output: URL) {
