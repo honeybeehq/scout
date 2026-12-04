@@ -716,7 +716,7 @@ struct BasketPanelView: View {
                     .background { ScreenProbeAnchor(id: "basket-notice-action") }
             }
             if closable {
-                CloseButton(label: "Dismiss", showsKey: false) { model.onClose?() }
+                CloseButton(label: "Dismiss", showsKey: false, probe: "basket-notice-close") { model.onClose?() }
             }
         }
         .padding(.horizontal, retry || closable || action != nil ? 14 : 18)

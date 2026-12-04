@@ -896,7 +896,7 @@ final class AppModel {
             basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
             return
         }
-        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable && !basket.items.contains(where: \.isAttempted)) {
+        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable && !basket.items.contains(where: { basketRetryIDs.contains($0.id) })) {
             basketPanel.close()
             review.hide()
         }
@@ -910,6 +910,7 @@ final class AppModel {
     }
 
     @ObservationIgnored private var undoableEmpties: [Basket.Emptied] = []
+    @ObservationIgnored private var basketRetryIDs: Set<String> = []
 
     private func undoEmpty() {
         let empties = undoableEmpties
@@ -1082,6 +1083,7 @@ final class AppModel {
             if stays > 0 { lines.append(stays == 1 ? "1 stays in the basket" : "\(stays) stay in the basket") }
             if lines.isEmpty { lines.append("Nothing was sent") }
             let caution = !result.failed.isEmpty || unfinished > 0 || unsaved > 0 || result.sent.isEmpty
+            basketRetryIDs = result.failed.isEmpty ? [] : Set(basket.items.map(\.id)).intersection(ids)
             model.finish(lines.joined(separator: ". "), caution: caution, retry: !result.failed.isEmpty)
             basketPanel.open(takingKeys: false)
             basketPanel.resize()
