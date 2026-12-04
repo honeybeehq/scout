@@ -9,7 +9,8 @@ if [[ "$bid" != com.trmdy.scout.* || ! -x "$app/Contents/MacOS/Scout" ]]; then e
 mkdir -p "$(dirname "$out")"
 out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
 if [[ -e "$out" && ! -f "$out/.note-drill" ]]; then echo "refusing to replace $out: not an earlier note drill output" >&2; exit 1; fi
-lock="${TMPDIR:-/tmp}/scout-note-drill-$bid.lock"
+if pgrep -x Scout >/dev/null; then echo "quit every running Scout first: the drill presses global shortcuts" >&2; exit 1; fi
+lock="${TMPDIR:-/tmp}/scout-note-drill.lock"
 if ! mkdir "$lock" 2>/dev/null; then echo "another note drill holds $lock" >&2; exit 1; fi
 trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 bridge=""
@@ -26,8 +27,9 @@ if defaults read "$bid" >/dev/null 2>&1; then
   if ! plutil -lint -s "$out/defaults-before.plist"; then echo "couldn't back up $bid defaults" >&2; exit 1; fi
 fi
 restore() {
+  set +e
   defaults delete "$bid" 2>/dev/null || true
-  if [[ "$had_defaults" == 1 ]]; then defaults import "$bid" "$out/defaults-before.plist"; fi
+  if [[ "$had_defaults" == 1 ]] && ! defaults import "$bid" "$out/defaults-before.plist"; then echo "couldn't restore $bid defaults; the backup is $out/defaults-before.plist" >&2; fi
   defaults export "$bid" "$out/defaults-after.plist" 2>/dev/null || true
   if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
   if [[ -n "$front" ]]; then osascript -e "tell application id \"$front\" to activate" 2>/dev/null || true; fi
@@ -63,6 +65,7 @@ for case in fresh default-n stored-n from-x rerun rerun-picked-n custom q-taken 
   python3 -I "$root/script/picker-fixture/serve.py" "$root/script/picker-fixture/note.json" "$out/$case/bridge" > "$out/$case/bridge.log" 2>&1 &
   bridge=$!
   for _ in $(seq 1 50); do [[ -f "$out/$case/bridge/scout-bridge.json" ]] && break; sleep 0.1; done
+  if [[ ! -f "$out/$case/bridge/scout-bridge.json" ]]; then echo "$case: the fixture bridge didn't start (see $out/$case/bridge.log); try a shorter out dir" >&2; exit 1; fi
   HIVE_V2_SOCKET_PATH="$out/$case/bridge/hived.sock" perl -e 'alarm shift; exec @ARGV' 240 "$app/Contents/MacOS/Scout" \
     --data-root="$out/$case/data" --apiary-bridge="$out/$case/bridge/scout-bridge.json" --drill-hive-socket="$out/$case/bridge/hived.sock" \
     --live-delivery --basket=off --note-drill="$out/$case/drill" --note-scenario=keys --note-schemes="$schemes" \
@@ -94,15 +97,17 @@ for case, want in expect.items():
     ok = r.get("hotkey") == want and after.get("shortcut.writtenNote.movedToControlOptionQ") is True and r.get("keys", {}).get("heldModifiersAfter") == []
     for run in runs:
         sent = run.get("send", {})
-        ok = ok and run.get("opened") and run.get("pressed") == want and sent.get("confirmed") and len(sent.get("deliveries", [])) == 1
+        ok = ok and run.get("opened") and run.get("pressed") == want and sent.get("confirmed") and not sent.get("problem") and len(sent.get("deliveries", [])) == 1
         ok = ok and not any(x.get("openedNote") for x in run.get("retired", []))
         ok = ok and run.get("focusBefore", {}).get("frontmost") == run.get("focusAfter", {}).get("frontmost")
     ok = ok and len(runs) > 0
     failed += not ok
     retired = [f"{x['pressed']}→{'OPEN' if x['openedNote'] else 'no note'}" for run in runs for x in run.get("retired", [])]
     print(f"{case}: {'PASS' if ok else 'FAIL'} hotkey={r.get('hotkey')} want={want} stored={r.get('stored') or '-'} runs={[(x.get('scheme'), x.get('opened'), x.get('send', {}).get('confirmation')) for x in runs]} retired={retired} held={r.get('keys', {}).get('heldModifiersAfter')}")
-before = os.path.join(out, "defaults-before.plist")
-same = (not os.path.exists(before) and not os.path.exists(os.path.join(out, "defaults-after.plist"))) or (os.path.exists(before) and plistlib.load(open(before, "rb")) == plistlib.load(open(os.path.join(out, "defaults-after.plist"), "rb")))
+def prefs(name):
+    path = os.path.join(out, name)
+    return plistlib.load(open(path, "rb")) if os.path.exists(path) else {}
+same = prefs("defaults-before.plist") == prefs("defaults-after.plist")
 front = [open(os.path.join(out, f"frontmost-{w}.txt")).read().strip() for w in ("before", "after")]
 print(f"defaults restored: {same}")
 print(f"frontmost before={front[0]} after={front[1]} restored={front[0] == front[1]}")

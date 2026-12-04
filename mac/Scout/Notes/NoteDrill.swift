@@ -264,7 +264,7 @@ enum NoteDrill {
             shotPicker("\(name)-sent")
             _ = await NoteDrill.waitFor(3) { notes.lastTimings["hotkeyToSent"] != nil }
             let lines = Array(NoteDrill.delivered().dropFirst(before))
-            var row: [String: Any] = ["intent": intent, "confirmed": confirmed, "confirmation": picker.model.confirmation ?? picker.model.problem ?? "", "timings": notes.lastTimings, "deliveries": lines]
+            var row: [String: Any] = ["intent": intent, "confirmed": confirmed, "confirmation": picker.model.confirmation ?? picker.model.problem ?? "", "problem": picker.model.problem ?? "", "timings": notes.lastTimings, "deliveries": lines]
             if let payloads = NoteDrill.payloads, let newest = ((try? FileManager.default.contentsOfDirectory(atPath: payloads.path)) ?? []).filter({ $0.hasSuffix(".json") }).sorted().last {
                 row["payload"] = payloads.appendingPathComponent(newest).path
             }
