@@ -299,13 +299,15 @@ enum BasketDrill {
             var result: [String: Any] = ["dogfood": dogfood.label, "review": review.label, "registered": hotkeys.registered.reduce(into: [String: Bool]()) { $0[$1.key.rawValue] = $1.value }, "blockedBy": hotkeys.blockedBy.reduce(into: [String: String]()) { $0[$1.key.rawValue] = $1.value }]
             model.basket.isOn = false
             if !hotkeys.isLive(.dogfood) {
+                guard hotkeys.blockedBy[.dogfood] == "Write a note", model.notes.shortcut == dogfood else {
+                    result["error"] = "Dogfood isn't registered and notes don't own \(dogfood.label); not pressing it"
+                    return result
+                }
                 let fired = await press(dogfood)
                 await BasketDrill.waitFor(2) { model.notes.aim.isActive || model.notes.card.isOpen }
                 result["blocked"] = ["pressed": dogfood.label, "fired": fired, "collecting": model.basket.isOn, "noteOpened": model.notes.aim.isActive || model.notes.card.isOpen, "notice": notice ?? ""]
                 menu("blocked", both: true)
-                NoteDrill.post(.escape)
-                try? await Task.sleep(for: .milliseconds(300))
-                if model.notes.card.isOpen { NoteDrill.post(.escape) }
+                model.notes.close()
                 NoteDrill.releaseModifiers()
                 try? await Task.sleep(for: .milliseconds(200))
                 result["heldModifiersAfter"] = NoteDrill.heldModifiers

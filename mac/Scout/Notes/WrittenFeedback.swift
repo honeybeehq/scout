@@ -220,8 +220,8 @@ final class WrittenFeedback {
         if let data = try? JSONEncoder().encode(newShortcut) { UserDefaults.standard.set(data, forKey: Self.shortcutKey) }
         retry?.cancel()
         retry = nil
-        register()
         onShortcutChange()
+        register()
         if case .taken = hotkeyState { return "\(newShortcut.label) is taken by another app too." }
         return nil
     }

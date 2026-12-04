@@ -221,11 +221,11 @@ final class AppModel {
 
     func updateShortcut(_ newShortcut: KeyShortcut) {
         shortcut = newShortcut
+        slotHotkeys?.refreshBlocked()
         shortcutRegistered = hotkey?.register(newShortcut) ?? false
         if let data = try? JSONEncoder().encode(newShortcut) {
             UserDefaults.standard.set(data, forKey: Self.shortcutKey)
         }
-        slotHotkeys?.refreshBlocked()
     }
 
     func suspendShortcut() {
@@ -1261,7 +1261,7 @@ final class AppModel {
         ])
         hotkeys.reserved = { [weak self] in
             guard let self else { return [] }
-            return [(shortcut, "Start scouting"), (breakShortcut, "Next task"), (widenShortcut, "Widen the capture"), (followShortcut, "Follow the pointer"), (discardShortcut, "Discard the recording"), (notes.shortcut, "Write a note")]
+            return [(shortcut, "Start scouting"), (breakShortcut, "Next task"), (widenShortcut, "Widen the capture"), (followShortcut, "Follow the pointer"), (discardShortcut, "Discard the recording"), (notes.shortcut, "Write a note"), (preferences.immediateShortcut, "Send now")]
         }
         slotHotkeys = hotkeys
         hotkeys.onUpdate = { [weak self, weak hotkeys] in
@@ -1555,8 +1555,9 @@ final class AppModel {
     }
 
     func recordImmediateShortcut() {
-        immediateRecorder.start(rejecting: \.isReservedInPicker) { [preferences] shortcut in
+        immediateRecorder.start(rejecting: \.isReservedInPicker) { [weak self, preferences] shortcut in
             preferences.immediateShortcut = shortcut
+            self?.slotHotkeys?.refreshBlocked()
             NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
         }
     }

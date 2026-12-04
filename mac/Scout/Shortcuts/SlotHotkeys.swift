@@ -77,7 +77,7 @@ final class SlotHotkeys {
     }
 
     func refreshBlocked() {
-        for slot in Slot.basketSlots where registered[slot] != true { register(slot) }
+        for slot in Slot.basketSlots { register(slot) }
     }
 
     func isLive(_ slot: Slot) -> Bool {
@@ -121,6 +121,7 @@ final class SlotHotkeys {
 
     func suspend(_ slot: Slot) {
         hotkeys[slot]?.unregister()
+        registered[slot] = false
     }
 
     func resume(_ slot: Slot) {
