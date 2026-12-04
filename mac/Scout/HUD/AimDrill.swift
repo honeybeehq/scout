@@ -643,11 +643,33 @@ enum AimDrill {
         report["shots"] = shots
         report["modifiersAfter"] = String(CGEventSource.flagsState(.hidSystemState).rawValue, radix: 16)
         report["passed"] = checks.allSatisfy { $0["passed"] as? Bool == true } && pinned == shouldPin.count
-        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+        let safe = jsonSafe(report)
+        if JSONSerialization.isValidJSONObject(safe), let data = try? JSONSerialization.data(withJSONObject: safe, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: out.appendingPathComponent("aim-drill.json"))
         }
         NSLog("[scout-aim-drill] %@: pinned %d of %d", scheme, pinned, shouldPin.count)
         NSApp.terminate(nil)
+    }
+}
+
+private func jsonSafe(_ value: Any) -> Any {
+    switch value {
+    case let dictionary as [String: Any]:
+        return dictionary.mapValues(jsonSafe)
+    case let array as [Any]:
+        return array.map(jsonSafe)
+    case let number as Double:
+        return number.isFinite ? number : String(number)
+    case let number as CGFloat:
+        return number.isFinite ? Double(number) : String(describing: number)
+    case is String, is Bool, is Int:
+        return value
+    default:
+        let mirror = Mirror(reflecting: value)
+        if mirror.displayStyle == .optional {
+            return mirror.children.first.map { jsonSafe($0.value) } ?? NSNull()
+        }
+        return String(describing: value)
     }
 }
 
