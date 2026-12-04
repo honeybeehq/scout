@@ -131,6 +131,8 @@ enum DesignGallery {
             }
             render(CaptureScene().frame(width: 960 * size.scale, height: 560 * size.scale).scaledToUISize().environment(model), scheme: scheme, name: name("capture", scheme, size))
             render(GuidingCard(permission: .microphone, onClose: {}).frame(width: 320, height: 236), scheme: scheme, name: name("settings-guide", scheme, size), background: true)
+            render(GuidingCard(permission: .screenRecording, onClose: {}).frame(width: 320, height: 236), scheme: scheme, name: name("settings-guide-screen-recording", scheme, size), background: true)
+            render(GuidingCard(permission: .screenRecording, offAndOn: true, onClose: {}).frame(width: 320, height: 236), scheme: scheme, name: name("settings-guide-off-and-on", scheme, size), background: true)
         }
         for scheme in schemes {
             let glyphs = HStack(spacing: 24) {
@@ -151,6 +153,13 @@ enum DesignGallery {
                 render(OnboardingView().environment(model), scheme: scheme, name: name("onboarding-\(onboardingStep.rawValue)", scheme, size), background: true)
             }
         }
+        model.onboarding.go(to: .access)
+        model.permissions.preview([.screenRecording: .stale, .microphone: .granted, .accessibility: .stale])
+        try? await Task.sleep(for: .milliseconds(200))
+        await each(model: model) { scheme, size in
+            render(OnboardingView().environment(model), scheme: scheme, name: name("onboarding-access-stale", scheme, size), background: true)
+        }
+        model.permissions.preview(nil)
         model.onboarding.go(to: step)
     }
 

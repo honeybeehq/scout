@@ -48,6 +48,7 @@ nonisolated struct DebugRunRecord: Encodable, Sendable {
         var version: String?
         var build: String?
         var dataRoot: String
+        var strayCopies: [StrayCopy]?
     }
 
     nonisolated struct Audio: Encodable, Sendable {
@@ -126,7 +127,7 @@ final class DebugRun {
             id: sessionID,
             kind: kind,
             startedAt: clock.originDate,
-            app: .init(bundleID: Bundle.main.bundleIdentifier, version: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String, dataRoot: ScoutDataRoot.url.path),
+            app: .init(bundleID: Bundle.main.bundleIdentifier, version: info?["CFBundleShortVersionString"] as? String, build: info?["CFBundleVersion"] as? String, dataRoot: ScoutDataRoot.url.path, strayCopies: StrayCopies.found.isEmpty ? nil : StrayCopies.found),
             input: .init(kind: "microphone"),
             audio: .init(file: File.audio, format: "pcm_s16le", sampleRate: SessionAudioWriter.sampleRate, channels: 1),
             live: .init(engine: "SpeechTranscriber", module: "SpeechTranscriber", contextualStrings: []),

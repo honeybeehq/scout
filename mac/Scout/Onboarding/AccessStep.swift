@@ -100,6 +100,7 @@ private struct PermissionRow: View {
         case .notRequested, .granted: permission.purpose
         case .waiting: "Switch Scout on in System Settings."
         case .needsRelaunch: "Switched it on? Relaunch Scout to finish."
+        case .stale: "Switch Scout off and on in \(permission.title)."
         case .denied: "Turned off for Scout. Switch it on in System Settings."
         }
     }
@@ -133,6 +134,9 @@ private struct PermissionRow: View {
         case .denied:
             Button("Open Settings") { model.permissions.openSettings(for: permission) }
                 .buttonStyle(SecondaryButtonStyle())
+        case .stale:
+            Button("Open \(permission.title)") { model.permissions.openSettings(for: permission) }
+                .buttonStyle(PrimaryButtonStyle(large: false))
         }
     }
 

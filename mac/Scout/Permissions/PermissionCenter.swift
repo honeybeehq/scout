@@ -13,8 +13,12 @@ final class PermissionCenter {
     private var monitoring: Task<Void, Never>?
     private var returnedFromSettings: Set<Permission> = []
     private let defaults = UserDefaults.standard
+    private let grantedInEarlierLaunch: Set<Permission>
+    private var previewing = false
+    private static let launch = UUID().uuidString
 
     init() {
+        grantedInEarlierLaunch = Set(Permission.allCases.filter { UserDefaults.standard.bool(forKey: Self.key("granted", $0)) })
         refresh()
     }
 
@@ -50,16 +54,28 @@ final class PermissionCenter {
     }
 
     func refresh() {
+        guard !previewing else { return }
         for permission in Permission.allCases {
             let previous = states[permission]
             let current = resolveState(of: permission)
             guard previous != current else { continue }
             states[permission] = current
+            if current == .granted {
+                defaults.set(true, forKey: Self.key("granted", permission))
+                defaults.removeObject(forKey: Self.key("switchedOn", permission))
+            }
             if current == .granted, previous != nil {
                 lastGranted = permission
                 guide.complete(permission)
             }
+            NSLog("[scout-permissions] %@: %@", permission.rawValue, "\(current)")
         }
+    }
+
+    func preview(_ preview: [Permission: PermissionState]?) {
+        previewing = preview != nil
+        states = preview ?? [:]
+        refresh()
     }
 
     func request(_ permission: Permission) async {
@@ -93,13 +109,16 @@ final class PermissionCenter {
     func openSettings(for permission: Permission) {
         NSWorkspace.shared.open(permission.settingsURL)
         if permission.usesSystemSettingsToggle {
-            guide.show(for: permission)
+            guide.show(for: permission, offAndOn: state(of: permission) == .stale)
         }
     }
 
     func noteAppBecameActive() {
-        for permission in Permission.allCases where state(of: permission) == .waiting {
+        for permission in Permission.allCases where [.waiting, .stale].contains(state(of: permission)) {
             returnedFromSettings.insert(permission)
+            if defaults.string(forKey: Self.key("switchedOn", permission)) == nil {
+                defaults.set(Self.launch, forKey: Self.key("switchedOn", permission))
+            }
         }
         guide.hideIfIdle()
         refresh()
@@ -115,23 +134,33 @@ final class PermissionCenter {
             }
         case .accessibility:
             if AXIsProcessTrusted() { return .granted }
+            if isStale(permission) { return .stale }
             return wasRequested(permission) ? .waiting : .notRequested
         case .screenRecording:
             if CGPreflightScreenCaptureAccess() { return .granted }
+            if isStale(permission) {
+                return returnedFromSettings.contains(permission) ? .needsRelaunch : .stale
+            }
             guard wasRequested(permission) else { return .notRequested }
             return returnedFromSettings.contains(permission) ? .needsRelaunch : .waiting
         }
     }
 
+    private func isStale(_ permission: Permission) -> Bool {
+        if grantedInEarlierLaunch.contains(permission) { return true }
+        guard let launch = defaults.string(forKey: Self.key("switchedOn", permission)) else { return false }
+        return launch != Self.launch
+    }
+
     private func wasRequested(_ permission: Permission) -> Bool {
-        defaults.bool(forKey: requestedKey(permission))
+        defaults.bool(forKey: Self.key("requested", permission))
     }
 
     private func markRequested(_ permission: Permission) {
-        defaults.set(true, forKey: requestedKey(permission))
+        defaults.set(true, forKey: Self.key("requested", permission))
     }
 
-    private func requestedKey(_ permission: Permission) -> String {
-        "permission.requested.\(permission.rawValue)"
+    private static func key(_ fact: String, _ permission: Permission) -> String {
+        "permission.\(fact).\(permission.rawValue)"
     }
 }

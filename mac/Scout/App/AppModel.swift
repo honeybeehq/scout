@@ -113,6 +113,7 @@ final class AppModel {
         shortcutRegistered = Self.rendersOnly ? false : hotkey.register(shortcut)
         dispatcher.dryRun = SimulationMode.isDryRun
         NSLog("[scout-data] delivery %@ (%@)", dispatcher.dryRun ? "dry-run" : "live", SimulationMode.deliveryReason)
+        StrayCopies.scan()
         dispatcher.onCardChanged = { [weak self] card in self?.cardChanged(card) }
         dispatcher.linearParent = { [weak self] card in try await self?.reviews[card.sessionID]?.ensureLinearParent(for: card) }
         if !Self.rendersOnly { bridge.start() }
