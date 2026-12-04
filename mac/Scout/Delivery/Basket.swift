@@ -274,17 +274,50 @@ final class Basket {
     }
 
     nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String]? {
+        func missing(_ error: Error) -> Bool {
+            let error = error as NSError
+            return (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
+                || ((error.userInfo[NSUnderlyingErrorKey] as? NSError).map { $0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOENT) } ?? false)
+        }
         func paths(_ url: URL) -> [String]? {
-            guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-            guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return nil }
-            return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                return missing(error) ? [] : nil
+            }
+            guard let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [Any] else { return nil }
+            var found: [String] = []
+            for item in items {
+                guard let item = item as? [String: Any], let capture = item["capture"] as? [String: Any] else { return nil }
+                if let bundle = capture["bundlePath"] {
+                    guard let bundle = bundle as? String else { return nil }
+                    found.append(bundle)
+                }
+                if let media = capture["media"] {
+                    guard let media = media as? [Any] else { return nil }
+                    for entry in media {
+                        guard let entry = entry as? [String: Any] else { return nil }
+                        if let path = entry["path"] {
+                            guard let path = path as? String else { return nil }
+                            found.append(path)
+                        }
+                    }
+                }
+            }
+            return found
         }
         return withLock(beside: file) { () -> [String]? in
-            let folder = emptiedFolder(beside: file)
-            var copies: [URL] = []
-            if FileManager.default.fileExists(atPath: folder.path) {
-                guard let listed = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
-                copies = listed.filter { $0.pathExtension == "json" }
+            let copies: [URL]
+            do {
+                copies = try FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }
+            } catch {
+                guard missing(error) else {
+                    NSLog("[scout-basket] couldn't list the emptied copies: %@", error.localizedDescription)
+                    return nil
+                }
+                copies = []
             }
             var all: [String] = []
             for url in [file] + copies {
