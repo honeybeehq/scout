@@ -38,6 +38,10 @@ struct KeyShortcut: Codable, Equatable {
         (keyCode == UInt32(kVK_Delete) || keyCode == UInt32(kVK_ForwardDelete)) && modifierFlags == .option
     }
 
+    var leaveOutLabel: String {
+        keyCode == UInt32(kVK_Delete) && modifierFlags == .option ? "⌥⌦" : "⌥⌫"
+    }
+
     var isReservedInPicker: Bool {
         if isEmptyBasketKey || isLeaveOutKey { return true }
         let flags = modifierFlags

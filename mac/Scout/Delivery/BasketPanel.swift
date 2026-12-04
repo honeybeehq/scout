@@ -67,7 +67,7 @@ final class BasketSendModel {
     }
 
     @ObservationIgnored private var history: [Undo] = []
-    @ObservationIgnored private var slots: [String: (group: Int?, index: Int)] = [:]
+    @ObservationIgnored private var rank: [String: Int] = [:]
     var onNoticeAction: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUndo: ((Set<String>) -> Void)?
@@ -145,14 +145,10 @@ final class BasketSendModel {
         }.filter { !$0.items.isEmpty }
         unsorted.removeAll { $0.id == item.id }
         if let target {
-            if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
-                groups[index].items.append(item)
-            } else {
-                groups.append(BasketGroup(target: target, items: [item]))
-                if !order.contains(target.key) { order.insert(target.key, at: min(groups.count - 1, order.count)) }
-            }
+            if !groups.contains(where: { $0.target.key == target.key }), !order.contains(target.key) { order.insert(target.key, at: min(groups.count, order.count)) }
+            place(item, in: target)
         } else {
-            unsorted.append(item)
+            unsorted.insert(item, at: slot(of: item, in: unsorted))
         }
         if selection == nil { selection = item.id }
     }
@@ -188,7 +184,7 @@ final class BasketSendModel {
         groups = []
         leftOut = []
         history = []
-        slots = [:]
+        rank = [:]
         unsorted = []
         finishing = []
         saved = []
@@ -208,6 +204,7 @@ final class BasketSendModel {
         finishing.removeAll { landed.contains($0.id) }
         var seen = Set<String>()
         order = (groups.map(\.target) + self.targets).map(\.key).filter { seen.insert($0).inserted }
+        rank = Dictionary((groups.flatMap(\.items) + unsorted).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
         selection = (selectable.first { $0.problem != nil } ?? selectable.first)?.id
         phase = .ready
     }
@@ -366,11 +363,6 @@ final class BasketSendModel {
         let ids = selectable.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
         let wasSelected = selection == item.id
-        if let g = groups.firstIndex(where: { $0.items.contains { $0.id == item.id } }), let i = groups[g].items.firstIndex(where: { $0.id == item.id }) {
-            slots[item.id] = (g, i)
-        } else if let i = unsorted.firstIndex(where: { $0.id == item.id }) {
-            slots[item.id] = (nil, i)
-        }
         groups = groups.map { group in
             var group = group
             group.items.removeAll { $0.id == item.id }
@@ -410,18 +402,27 @@ final class BasketSendModel {
     private func put(_ item: BasketItem) {
         guard !selectable.contains(where: { $0.id == item.id }) else { return }
         let key = item.isAttempted ? item.batchKey : item.assignment?.key
-        let slot = slots.removeValue(forKey: item.id)
-        guard let target = destinations.first(where: { $0.key == key }) else {
-            unsorted.insert(item, at: min(slot?.index ?? unsorted.count, unsorted.count))
-            selection = item.id
-            return
-        }
-        if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
-            groups[index].items.insert(item, at: min(slot?.index ?? groups[index].items.count, groups[index].items.count))
+        if let target = destinations.first(where: { $0.key == key }) {
+            place(item, in: target)
         } else {
-            groups.insert(BasketGroup(target: target, items: [item]), at: min(slot?.group ?? groups.count, groups.count))
+            unsorted.insert(item, at: slot(of: item, in: unsorted))
         }
         selection = item.id
+    }
+
+    private func slot(of item: BasketItem, in list: [BasketItem]) -> Int {
+        guard let mine = rank[item.id] else { return list.count }
+        return list.firstIndex { (rank[$0.id] ?? .max) > mine } ?? list.count
+    }
+
+    private func place(_ item: BasketItem, in target: ApiaryTarget) {
+        if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
+            groups[index].items.insert(item, at: slot(of: item, in: groups[index].items))
+        } else {
+            let position = order.firstIndex(of: target.key) ?? .max
+            let at = groups.firstIndex { (order.firstIndex(of: $0.target.key) ?? .max) > position } ?? groups.count
+            groups.insert(BasketGroup(target: target, items: [item]), at: at)
+        }
     }
 
     func send(intent: ScoutEnvelope.Intent = .polish, automatic: Bool = false, seconds: Double = TargetPickerModel.undoSeconds) {
@@ -494,9 +495,8 @@ final class BasketPanelController {
     var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
 
     func reserve(below height: CGFloat) {
-        guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame, panel.frame.minY - height < visible.minY else { return }
-        let y = min(visible.maxY - panel.frame.height, visible.minY + height)
-        panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: max(y, panel.frame.minY)))
+        guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame, panel.frame.minY - height < visible.minY, visible.minY + height + panel.frame.height <= visible.maxY else { return }
+        panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: visible.minY + height))
     }
 
     init(keyable: Bool = true, offset: CGFloat = 0) {
@@ -1062,7 +1062,7 @@ struct BasketPanelView: View {
                     hint("A–Z", "Find")
                     hint("space", "Full text")
                     hint("⌫", "Delete")
-                    hint(model.immediateShortcut().isLeaveOutKey ? "⌥⌦" : "⌥⌫", "Leave out")
+                    hint(model.immediateShortcut().leaveOutLabel, "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -1073,7 +1073,7 @@ struct BasketPanelView: View {
                 HStack(spacing: 12) {
                     hint("1–9", "Move")
                     hint("⌫", "Delete")
-                    hint(model.immediateShortcut().isLeaveOutKey ? "⌥⌦" : "⌥⌫", "Leave out")
+                    hint(model.immediateShortcut().leaveOutLabel, "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move")
@@ -1111,7 +1111,7 @@ struct BasketPanelView: View {
                 Text("\(model.leftOut.count) stay")
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textTertiary)
-                    .help(model.immediateShortcut().isLeaveOutKey ? "Left in the basket for later (⌥⌦). ⌘Z puts the last one back." : "Left in the basket for later (⌥⌫). ⌘Z puts the last one back.")
+                    .help("Left in the basket for later (\(model.immediateShortcut().leaveOutLabel)). ⌘Z puts the last one back.")
             }
             Button { model.send() } label: {
                 HStack(spacing: 6) {
