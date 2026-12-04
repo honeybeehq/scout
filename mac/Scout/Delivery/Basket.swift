@@ -295,15 +295,10 @@ final class Basket {
                     guard let bundle = bundle as? String else { return nil }
                     found.append(bundle)
                 }
-                if let media = capture["media"] {
-                    guard let media = media as? [Any] else { return nil }
-                    for entry in media {
-                        guard let entry = entry as? [String: Any] else { return nil }
-                        if let path = entry["path"] {
-                            guard let path = path as? String else { return nil }
-                            found.append(path)
-                        }
-                    }
+                guard let media = capture["media"] as? [Any] else { return nil }
+                for entry in media {
+                    guard let entry = entry as? [String: Any], let path = entry["path"] as? String else { return nil }
+                    found.append(path)
                 }
             }
             return found
