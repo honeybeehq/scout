@@ -33,7 +33,7 @@ enum CloseDrill {
 
     private static func moveClear(_ probe: String) {
         guard let window = ScreenProbes.view(probe)?.window, let visible = window.screen?.visibleFrame else { return }
-        window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: visible.minY + 40))
+        window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: max(visible.minY, visible.maxY - 10 - window.frame.height)))
     }
 
     private static func click(_ probe: String) async -> [String: Any] {

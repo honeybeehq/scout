@@ -67,6 +67,11 @@ for e in r.get("empty", []):
     ok = bool(ok)
     failed += not ok
     print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} via={e.get('chord', '-')} left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
+shots = ["close-note-dark.png", "close-note-light.png", "close-picker-dark.png", "close-picker-light.png", "close-basket-dark.png", "close-basket-light.png", "close-basket-empty-button-dark.png", "close-basket-empty-button-light.png", "close-basket-emptied-dark.png", "close-basket-emptied-light.png"]
+missing = [name for name in shots if not os.path.exists(os.path.join(out, "drill", name)) or os.path.getsize(os.path.join(out, "drill", name)) == 0]
+if missing:
+    failed += 1
+    print(f"screenshots missing or empty: {missing}")
 steps = len(r.get("steps", []))
 front = [open(os.path.join(out, f"frontmost-{w}.txt")).read().strip() for w in ("before", "after")]
 ok = failed == 0 and steps == 16 and len(r.get("empty", [])) == 2 and r.get("heldModifiersAfter") == [] and front[0] == front[1]
