@@ -234,8 +234,7 @@ final class ScoutingSession {
     private func teardown(refiningTranscript: Bool) async {
         ticker?.cancel()
         follower.stop()
-        aim.stop()
-        await aim.drain()
+        await aim.stop()
         pointing?.stop()
         bridge.onHover = nil
         bridge.onSignal = nil

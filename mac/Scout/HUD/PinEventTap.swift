@@ -10,6 +10,7 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         case press(CGPoint, TimeInterval)
         case drag(CGPoint, TimeInterval)
         case release(CGPoint, TimeInterval)
+        case interrupted
         case passed(PassReason)
         case recovered(CGEventType)
     }
@@ -126,7 +127,7 @@ nonisolated final class PinEventTap: @unchecked Sendable {
             return false
         case .leftMouseDown:
             if swallowingClick.exchange(false, ordering: .acquiringAndReleasing) {
-                onEvent(.release(event.location, ProcessInfo.processInfo.systemUptime))
+                onEvent(.interrupted)
             }
             var flags = event.flags
             if !flags.contains(.maskAlternate), optionSeen.load(ordering: .acquiring) { flags.formUnion(Self.liveFlags) }
@@ -168,7 +169,7 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         }
         guard enabled == true else { return }
         if !CGEventSource.buttonState(.combinedSessionState, button: .left), swallowingClick.exchange(false, ordering: .acquiringAndReleasing) {
-            onEvent(.release(CGEvent(source: nil)?.location ?? .zero, ProcessInfo.processInfo.systemUptime))
+            onEvent(.interrupted)
         }
         let live = Self.liveFlags
         optionSeen.store(live.contains(.maskAlternate), ordering: .releasing)

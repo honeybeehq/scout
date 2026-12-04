@@ -49,6 +49,7 @@ final class AimController {
     private var panelFrames: [CGRect] = []
     private var delivering: Task<Void, Never>?
     private var generation = 0
+    private var stopping = false
     private var hitTests: [Double] = []
     private var counts: [String: Int] = [:]
 
@@ -90,21 +91,25 @@ final class AimController {
         handle(event)
     }
 
-    func stop() {
+    func stop() async {
         logSummary()
-        generation += 1
-        if press != nil {
-            release(at: strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero, input: InteractionTimings.now)
-        }
-        deactivate()
+        stopping = true
         tap?.stop()
         tap = nil
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        generation += 1
+        endInterruptedGesture()
+        deactivate()
         panels.forEach { $0.orderOut(nil) }
         panels = []
+        await delivering?.value
     }
 
-    func drain() async {
-        await delivering?.value
+    private func endInterruptedGesture() {
+        guard let press else { return }
+        release(at: strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? press.point, input: InteractionTimings.now)
     }
 
     private func handle(_ event: PinEventTap.Event) {
@@ -119,12 +124,14 @@ final class AimController {
         case .press(let point, let input):
             optionHeld = true
             suppressedUntilRelease = false
-            activate()
+            if !stopping { activate() }
             begin(at: point, input: input)
         case .drag(let point, let input):
             drag(to: point, input: input)
         case .release(let point, let input):
             release(at: point, input: input)
+        case .interrupted:
+            endInterruptedGesture()
         case .passed(let reason):
             count("passed: \(reason.rawValue)")
             NSLog("[scout-aim] let an ⌥-click through: %@", reason.rawValue)
@@ -197,7 +204,7 @@ final class AimController {
     }
 
     private func activate() {
-        guard !isAiming else { return }
+        guard !isAiming, !stopping else { return }
         pendingActivation?.cancel()
         pendingActivation = nil
         isAiming = true
@@ -264,10 +271,7 @@ final class AimController {
     }
 
     private func deactivate() {
-        if press != nil, !optionHeld {
-            let last = strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero
-            release(at: last, input: InteractionTimings.now)
-        }
+        if !optionHeld { endInterruptedGesture() }
         pendingActivation?.cancel()
         pendingActivation = nil
         guard isAiming else { return }
