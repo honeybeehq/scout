@@ -1555,11 +1555,15 @@ final class AppModel {
     }
 
     func recordImmediateShortcut() {
-        immediateRecorder.start(rejecting: \.isReservedInPicker) { [weak self, preferences] shortcut in
-            preferences.immediateShortcut = shortcut
-            self?.slotHotkeys?.refreshBlocked()
-            NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
+        immediateRecorder.start(rejecting: \.isReservedInPicker) { [weak self] shortcut in
+            self?.setImmediateShortcut(shortcut)
         }
+    }
+
+    func setImmediateShortcut(_ shortcut: KeyShortcut) {
+        preferences.immediateShortcut = shortcut
+        slotHotkeys?.refreshBlocked()
+        NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
     }
 
     private func connectNotes() {

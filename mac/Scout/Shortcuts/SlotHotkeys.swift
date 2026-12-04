@@ -53,6 +53,7 @@ final class SlotHotkeys {
     private(set) var shortcuts: [Slot: KeyShortcut] = [:]
     private(set) var registered: [Slot: Bool] = [:]
     private(set) var blockedBy: [Slot: String] = [:]
+    @ObservationIgnored private var suspended: Set<Slot> = []
     @ObservationIgnored private var hotkeys: [Slot: GlobalHotkey] = [:]
     @ObservationIgnored var reserved: () -> [(shortcut: KeyShortcut, use: String)] = { [] }
     @ObservationIgnored var onUpdate: () -> Void = {}
@@ -77,7 +78,7 @@ final class SlotHotkeys {
     }
 
     func refreshBlocked() {
-        for slot in Slot.basketSlots { register(slot) }
+        for slot in Slot.basketSlots where !suspended.contains(slot) { register(slot) }
     }
 
     func isLive(_ slot: Slot) -> Bool {
@@ -114,17 +115,20 @@ final class SlotHotkeys {
     func update(_ slot: Slot, to shortcut: KeyShortcut) {
         shortcuts[slot] = shortcut
         if let data = try? JSONEncoder().encode(shortcut) { UserDefaults.standard.set(data, forKey: slot.defaultsKey) }
+        suspended.remove(slot)
         register(slot)
         refreshBlocked()
         onUpdate()
     }
 
     func suspend(_ slot: Slot) {
+        suspended.insert(slot)
         hotkeys[slot]?.unregister()
         registered[slot] = false
     }
 
     func resume(_ slot: Slot) {
+        suspended.remove(slot)
         register(slot)
     }
 

@@ -522,7 +522,7 @@ private struct ImmediateShortcutField: View {
             KeyHint(recorder.recording ? "Press keys…" : model.preferences.immediateShortcut.label, large: true)
                 .opacity(recorder.recording ? 0.6 : 1)
             if !recorder.recording, model.preferences.immediateShortcut != .immediateSend {
-                Button("Reset") { model.preferences.immediateShortcut = .immediateSend }
+                Button("Reset") { model.setImmediateShortcut(.immediateSend) }
                     .buttonStyle(QuietButtonStyle())
             }
             Button(recorder.recording ? "Cancel" : "Change") { recorder.recording ? recorder.stop() : model.recordImmediateShortcut() }

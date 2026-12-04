@@ -299,7 +299,7 @@ enum BasketDrill {
             var result: [String: Any] = ["dogfood": dogfood.label, "review": review.label, "registered": hotkeys.registered.reduce(into: [String: Bool]()) { $0[$1.key.rawValue] = $1.value }, "blockedBy": hotkeys.blockedBy.reduce(into: [String: String]()) { $0[$1.key.rawValue] = $1.value }]
             model.basket.isOn = false
             if !hotkeys.isLive(.dogfood) {
-                guard hotkeys.blockedBy[.dogfood] == "Write a note", model.notes.shortcut == dogfood else {
+                guard hotkeys.blockedBy[.dogfood] == "Write a note", model.notes.shortcut == dogfood, model.notes.hotkeyState == .on else {
                     result["error"] = "Dogfood isn't registered and notes don't own \(dogfood.label); not pressing it"
                     return result
                 }
@@ -311,6 +311,10 @@ enum BasketDrill {
                 NoteDrill.releaseModifiers()
                 try? await Task.sleep(for: .milliseconds(200))
                 result["heldModifiersAfter"] = NoteDrill.heldModifiers
+                return result
+            }
+            guard hotkeys.isLive(.dogfood), hotkeys.isLive(.basket) else {
+                result["error"] = "the Dogfood or basket shortcut isn't registered; not pressing them"
                 return result
             }
             func step(_ name: String, _ shortcut: KeyShortcut, scheme: String, until: () -> Bool) async -> [String: Any] {
