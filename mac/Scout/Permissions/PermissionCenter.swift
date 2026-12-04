@@ -12,6 +12,7 @@ final class PermissionCenter {
 
     private var monitoring: Task<Void, Never>?
     private var returnedFromSettings: Set<Permission> = []
+    private var repairing: Set<Permission> = []
     private let defaults = UserDefaults.standard
     private let grantedInEarlierLaunch: Set<Permission>
     private var previewing = false
@@ -109,16 +110,24 @@ final class PermissionCenter {
     func openSettings(for permission: Permission) {
         NSWorkspace.shared.open(permission.settingsURL)
         if permission.usesSystemSettingsToggle {
-            guide.show(for: permission, offAndOn: state(of: permission) == .stale)
+            guide.show(for: permission, offAndOn: isStale(permission))
+        }
+        if state(of: permission) == .stale {
+            repairing.insert(permission)
+            refresh()
         }
     }
 
+    func relaunch() {
+        for permission in Permission.allCases where state(of: permission) == .needsRelaunch {
+            defaults.set(Self.launch, forKey: Self.key("switchedOn", permission))
+        }
+        Relauncher.relaunch()
+    }
+
     func noteAppBecameActive() {
-        for permission in Permission.allCases where [PermissionState.waiting, .stale].contains(state(of: permission)) {
+        for permission in Permission.allCases where state(of: permission) == .waiting {
             returnedFromSettings.insert(permission)
-            if defaults.string(forKey: Self.key("switchedOn", permission)) == nil {
-                defaults.set(Self.launch, forKey: Self.key("switchedOn", permission))
-            }
         }
         guide.hideIfIdle()
         refresh()
@@ -139,7 +148,7 @@ final class PermissionCenter {
         case .screenRecording:
             if CGPreflightScreenCaptureAccess() { return .granted }
             if isStale(permission) {
-                return returnedFromSettings.contains(permission) ? .needsRelaunch : .stale
+                return repairing.contains(permission) ? .needsRelaunch : .stale
             }
             guard wasRequested(permission) else { return .notRequested }
             return returnedFromSettings.contains(permission) ? .needsRelaunch : .waiting
