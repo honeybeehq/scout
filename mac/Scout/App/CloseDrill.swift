@@ -214,11 +214,81 @@ enum CloseDrill {
             row["heldModifiers"] = NoteDrill.heldModifiers
             empties.append(row)
         }
+        var deletes: [[String: Any]] = []
+        func inReview(_ id: String) -> Bool { basket.model.selectable.contains { $0.id == id } }
+        func key(_ code: UInt32, _ modifiers: Int = 0, _ label: String) async -> Bool {
+            guard basket.isOpen, basket.isKey else { return false }
+            NoteDrill.post(KeyShortcut(keyCode: code, carbonModifiers: UInt32(modifiers), key: label))
+            return true
+        }
+        for scheme in ["dark", "light"] {
+            NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+            _ = await waitFor(8) { !model.noticePanel.isOpen }
+            model.basket.remove(Set(model.basket.items.map(\.id)))
+            let formatter = ISO8601DateFormatter()
+            for index in 1...4 {
+                let capture = ScoutEnvelope.Capture.written(id: "delete-\(scheme)-\(index)", capturedAt: formatter.string(from: Date()), typed: "Delete drill note \(index).", images: [], context: ScoutEnvelope.Context(app: "Apiary", bundleId: "com.honeybee.apiary", url: nil, windowTitle: "Apiary"))
+                model.basket.add(captures: [capture], context: BasketContext(source: .written))
+            }
+            let lockedID = "delete-\(scheme)-1"
+            if let first = model.basket.items.first(where: { $0.id == lockedID }) {
+                model.basket.mark([BasketSubmission(target: ApiaryTarget(kind: "champion", id: "scout", sessionID: nil, title: "Scout"), batch: "delete-drill-\(scheme)", items: [first], reason: .user, intent: .polish)])
+            }
+            try? await Task.sleep(for: .milliseconds(1700))
+            let front = frontmost
+            var row: [String: Any] = ["scheme": scheme, "before": model.basket.count, "copiesBefore": copies(), "frontmostBefore": front]
+            row["reviewOpened"] = await openBasket()
+            let a = "delete-\(scheme)-2", b = "delete-\(scheme)-3", c = "delete-\(scheme)-4"
+            basket.model.selection = a
+            try? await Task.sleep(for: .milliseconds(300))
+            row["deleteKey"] = await key(51, 0, "⌫")
+            row["afterDeleteKey"] = await waitFor(3) { model.basket.count == 3 } ? 3 : model.basket.count
+            row["goneFromReview"] = !inReview(a)
+            _ = await waitFor(2) { !noticeText.isEmpty }
+            row["deleteNotice"] = noticeText
+            row["copiesAfterDelete"] = copies()
+            row["undoKey"] = await key(6, cmdKey, "Z")
+            row["afterUndoKey"] = await waitFor(3) { model.basket.count == 4 } ? 4 : model.basket.count
+            row["backInReview"] = await waitFor(2) { inReview(a) }
+            row["copiesAfterUndoKey"] = copies()
+            basket.model.selection = b
+            try? await Task.sleep(for: .milliseconds(400))
+            _ = await waitFor(3) { !model.noticePanel.isOpen }
+            moveClear("basket-delete-\(b)")
+            try? await Task.sleep(for: .milliseconds(200))
+            shot("basket-delete-\(b)", "basket-row-delete-\(scheme)", to: output)
+            row["rowClick"] = await click("basket-delete-\(b)")
+            row["afterRowClick"] = await waitFor(3) { model.basket.count == 3 } ? 3 : model.basket.count
+            _ = await waitFor(2) { !noticeText.isEmpty }
+            shot("basket-notice-action", "basket-deleted-\(scheme)", to: output)
+            row["undoClick"] = await click("basket-notice-action")
+            row["afterUndoClick"] = await waitFor(3) { model.basket.count == 4 } ? 4 : model.basket.count
+            row["backInReviewAfterClick"] = await waitFor(2) { inReview(b) }
+            _ = await waitFor(3) { !model.noticePanel.isOpen }
+            basket.model.selection = lockedID
+            try? await Task.sleep(for: .milliseconds(300))
+            row["lockedKey"] = await key(51, 0, "⌫")
+            _ = await waitFor(2) { !noticeText.isEmpty }
+            row["lockedNotice"] = noticeText
+            row["afterLocked"] = model.basket.count
+            row["lockedInReview"] = inReview(lockedID)
+            _ = await waitFor(5) { !model.noticePanel.isOpen }
+            basket.model.selection = c
+            try? await Task.sleep(for: .milliseconds(300))
+            row["leaveOutKey"] = model.preferences.immediateShortcut.leaveOutLabel == "⌥⌦" ? await key(117, optionKey, "⌦") : await key(51, optionKey, "⌫")
+            row["leftOut"] = await waitFor(2) { basket.model.leftOut.contains { $0.id == c } }
+            row["afterLeaveOut"] = model.basket.count
+            _ = await key(53, 0, "esc")
+            _ = await waitFor(3) { !basket.isOpen }
+            row["frontmostAfter"] = frontmost
+            row["heldModifiers"] = NoteDrill.heldModifiers
+            deletes.append(row)
+        }
         model.basket.remove(Set(model.basket.items.map(\.id)))
         notes.discardDraft()
         NoteDrill.releaseModifiers()
         try? await Task.sleep(for: .milliseconds(200))
-        let report: [String: Any] = ["steps": steps, "empty": empties, "heldModifiersAfter": NoteDrill.heldModifiers]
+        let report: [String: Any] = ["steps": steps, "empty": empties, "delete": deletes, "heldModifiersAfter": NoteDrill.heldModifiers]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: output.appendingPathComponent("close-drill.json"))
         }
