@@ -80,7 +80,7 @@ struct WalkthroughDelivery {
     static let finishingWait: Duration = .seconds(90)
     static let refusalRetryWindow: Duration = .seconds(30)
 
-    static func isBundle(_ directory: URL) -> Bool {
+    nonisolated static func isBundle(_ directory: URL) -> Bool {
         let name = directory.lastPathComponent
         return name.hasPrefix("wt_") && !name.hasSuffix(WalkthroughBundle.partialSuffix)
     }
