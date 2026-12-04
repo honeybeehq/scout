@@ -86,7 +86,7 @@ final class Basket {
         didSet {
             guard isOn != oldValue else { return }
             UserDefaults.standard.set(isOn, forKey: Self.collectingKey)
-            NSLog("[scout-basket] dogfood mode %@", isOn ? "on" : "off")
+            DeliveryLog.note("[scout-basket] dogfood mode %@", isOn ? "on" : "off")
         }
     }
     @ObservationIgnored var onAdd: ((BasketItem) -> Void)?
@@ -100,7 +100,7 @@ final class Basket {
         items = stored.items
         routes = stored.routes
         lastAddedAt = stored.lastAddedAt
-        if !items.isEmpty { NSLog("[scout-basket] %d captures waiting in the basket", items.count) }
+        if !items.isEmpty { DeliveryLog.note("[scout-basket] %d captures waiting in the basket", items.count) }
     }
 
     nonisolated static var file: URL { ScoutPaths.support.appendingPathComponent("basket.json") }
@@ -124,10 +124,10 @@ final class Basket {
         guard save() else {
             items.removeAll { item in added.contains { $0.id == item.id } }
             lastAddedAt = previous
-            NSLog("[scout-basket] couldn't add %d (%@): the basket couldn't be saved", added.count, context.source.rawValue)
+            DeliveryLog.note("[scout-basket] couldn't add %d (%@): the basket couldn't be saved", added.count, context.source.rawValue)
             return false
         }
-        NSLog("[scout-basket] added %d (%@), %d in the basket", added.count, context.source.rawValue, items.count)
+        DeliveryLog.note("[scout-basket] added %d (%@), %d in the basket", added.count, context.source.rawValue, items.count)
         if let last = added.last { onAdd?(last) }
         return true
     }
@@ -211,7 +211,7 @@ final class Basket {
             return true
         } catch {
             saveProblem = "The basket couldn't be saved: \(error.localizedDescription)"
-            NSLog("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
+            DeliveryLog.note("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
             return false
         }
     }

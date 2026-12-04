@@ -38,7 +38,7 @@ enum FinalizeJournal {
             try encoder.encode(state).write(to: file(state.id), options: .atomic)
             return true
         } catch {
-            NSLog("[scout-finalize] couldn't save the finalize state of %@: %@", state.id, String(describing: error))
+            DeliveryLog.note("[scout-finalize] couldn't save the finalize state of %@: %@", state.id, String(describing: error))
             return false
         }
     }
@@ -79,7 +79,7 @@ enum FinalizeJournal {
             try JSONEncoder().encode(kept).write(to: keptMediaFile, options: .atomic)
             return true
         } catch {
-            NSLog("[scout-finalize] couldn't save the kept-media list: %@", String(describing: error))
+            DeliveryLog.note("[scout-finalize] couldn't save the kept-media list: %@", String(describing: error))
             return false
         }
     }
@@ -150,7 +150,7 @@ enum PendingWalkthroughs {
             try JSONEncoder().encode(items).write(to: file, options: .atomic)
             return true
         } catch {
-            NSLog("[scout-finalize] couldn't save the pending walkthroughs: %@", String(describing: error))
+            DeliveryLog.note("[scout-finalize] couldn't save the pending walkthroughs: %@", String(describing: error))
             return false
         }
     }

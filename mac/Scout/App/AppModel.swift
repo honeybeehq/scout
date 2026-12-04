@@ -146,7 +146,7 @@ final class AppModel {
         ScoutAppDelegate.onWillFinishLaunching = { [preferences] in preferences.applyAppearance() }
         if !Self.rendersOnly {
             unsent = UnsentWalkthroughs.load()
-            if !unsent.isEmpty { NSLog("[scout-safe-send] %d recordings were not delivered, listed in the menu", unsent.count) }
+            if !unsent.isEmpty { DeliveryLog.note("[scout-safe-send] %d recordings were not delivered, listed in the menu", unsent.count) }
             pending = Dictionary(PendingWalkthroughs.load().map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
             connectNotes()
             let keptPartials = Set(pending.keys).union(FinalizeJournal.ids()).union(unsent.map(\.id))
@@ -275,7 +275,7 @@ final class AppModel {
     func startScouting(inputFile: URL? = nil, segmentation: Segmentation? = nil, result: SessionResult = .walkthrough, input: TimeInterval = InteractionTimings.now, target: ApiaryTarget? = nil, onInputFinished: (() -> Void)? = nil) {
         guard !isScouting else { return }
         if basketPanel.model.pending?.automatic == true {
-            NSLog("[scout-basket] a recording started, so the quiet send waits")
+            DeliveryLog.note("[scout-basket] a recording started, so the quiet send waits")
             basketPanel.model.undo()
         }
         if !basketPanel.isOpen, isResolving(basketPanel.model.phase) {
@@ -474,6 +474,7 @@ final class AppModel {
                 openBound(target, expecting: walkthrough.bundle.id, pressedAt: pressed)
             } else if basket.isOn {
                 basketing.insert(walkthrough.bundle.id)
+                startFinishing(walkthrough.bundle, of: session)
             } else {
                 let spoken = session.ledger.utterances.map(\.text).joined(separator: " ")
                 openPicker(for: nil, expecting: walkthrough.bundle.id, pressedAt: pressed, feedback: TargetSuggestions.feedback(transcript: spoken, context: session.ledger.contexts.last?.context ?? session.context), debug: session.debug?.directory)
@@ -537,7 +538,7 @@ final class AppModel {
         } catch {
             let id = walkthrough.bundle.id
             if let finished = existingFinal(id) {
-                NSLog("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
+                DeliveryLog.note("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
                 FinalizeJournal.remove(id)
                 lastWalkthrough = finished
                 walkthroughProblem = nil
@@ -551,6 +552,7 @@ final class AppModel {
             }
             track(id, directory: walkthrough.bundle.partialDirectory)
             basketing.remove(id)
+            stopFinishing(id)
             queuedSends.removeValue(forKey: id)
             dismissedWhileFinishing.remove(id)
             lastWalkthrough = nil
@@ -701,7 +703,45 @@ final class AppModel {
     @ObservationIgnored private var basketOpenedAt: ContinuousClock.Instant?
     @ObservationIgnored private var resolveGeneration = 0
     @ObservationIgnored private var basketInFlight: Set<String> = []
+    @ObservationIgnored private(set) var basketFinishing: [BasketItem] = []
     private(set) var basketSent: [String: String] = [:]
+    static let basketFinishingWait: Duration = .seconds(90)
+
+    private struct BasketResult {
+        var sent: [(title: String, count: Int)] = []
+        var failed: [(title: String, reason: String)] = []
+        var tracked = false
+
+        mutating func merge(_ other: BasketResult) {
+            for row in other.sent {
+                if let index = sent.firstIndex(where: { $0.title == row.title }) { sent[index].count += row.count } else { sent.append(row) }
+            }
+            failed += other.failed
+            tracked = tracked || other.tracked
+        }
+    }
+
+    private func startFinishing(_ bundle: WalkthroughBundle, of session: ScoutingSession) {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        let context = session.ledger.contexts.last?.context ?? session.context
+        let spoken = session.ledger.utterances.map(\.text).joined(separator: " ")
+        let capture = ScoutEnvelope.Capture(id: bundle.id, title: nil, capturedAt: formatter.string(from: Date()), transcript: spoken, context: ScoutEnvelope.Context(app: context?.app.name, bundleId: context?.app.bundleID, url: context?.location, windowTitle: context?.windowTitle), media: [], bundlePath: bundle.directory.path)
+        basketFinishing.removeAll { $0.id == bundle.id }
+        basketFinishing.append(BasketItem(id: bundle.id, capture: capture, context: BasketContext(source: .voice), addedAt: Date()))
+        basketPanel.model.setFinishing(basketFinishing)
+        DeliveryLog.note("[scout-basket] %@ is finishing; Review & send shows it as Finishing…", bundle.id)
+    }
+
+    private func stopFinishing(_ id: String) {
+        guard basketFinishing.contains(where: { $0.id == id }) else { return }
+        basketFinishing.removeAll { $0.id == id }
+        basketPanel.model.dropFinishing(id)
+    }
+
+    private func isFinishing(_ id: String) -> Bool {
+        basketFinishing.contains { $0.id == id }
+    }
 
     private func connectBasket() {
         dispatcher.collects = { [weak self] in self?.basket.isOn == true }
@@ -709,12 +749,12 @@ final class AppModel {
         model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         model.onAssign = { [weak self] item, target in
             self?.basket.assign(item.id, to: BasketRouter.destination(target), reason: .user)
-            NSLog("[scout-basket] moved %@ to %@:%@", item.id, target.kind, target.id)
+            DeliveryLog.note("[scout-basket] moved %@ to %@:%@", item.id, target.kind, target.id)
         }
         model.onRelease = { [weak self] groups, intent, automatic in
             guard let self else { return }
             if automatic, preferences.basketQuietMinutes == 0 || quietBusy || Date().timeIntervalSince(basket.lastAddedAt ?? .distantPast) < quietSeconds - 1 {
-                NSLog("[scout-basket] quiet send dropped at release: turned off or Scout is busy")
+                DeliveryLog.note("[scout-basket] quiet send dropped at release: turned off or Scout is busy")
                 model.hide()
                 basketPanel.close()
                 return
@@ -727,7 +767,8 @@ final class AppModel {
             model.undo()
             openBasket()
         }
-        basket.onAdd = { [weak self] _ in self?.basketAdded() }
+        model.onRetry = { [weak self] in self?.openBasket() }
+        basket.onAdd = { [weak self] item in self?.basketAdded(item) }
         if !Self.rendersOnly { scheduleQuietSend(atLaunch: true) }
     }
 
@@ -736,10 +777,13 @@ final class AppModel {
         return ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
     }
 
-    private func basketAdded() {
+    private func basketAdded(_ item: BasketItem) {
         let model = basketPanel.model
+        if basketPanel.isOpen {
+            Task { await adoptIntoPanel(item) }
+        }
         if model.pending?.automatic == true {
-            NSLog("[scout-basket] something new was added, so the quiet send waits")
+            DeliveryLog.note("[scout-basket] something new was added, so the quiet send waits")
             model.undo()
         }
         if !basketPanel.isOpen, isResolving(model.phase) {
@@ -754,6 +798,28 @@ final class AppModel {
         basketPanel.close(after: .milliseconds(1400))
     }
 
+    private func adoptIntoPanel(_ item: BasketItem) async {
+        let model = basketPanel.model
+        guard model.editable, model.pending == nil else {
+            model.markSaved(item.id)
+            return
+        }
+        let assignment = await BasketRouter.resolve([item], among: model.targets, basket: basket, suggestions: suggestions)[item.id]
+        guard model.editable, model.pending == nil, !model.contains(item.id) || model.finishing.contains(where: { $0.id == item.id }), let current = basket.items.first(where: { $0.id == item.id }) else {
+            model.markSaved(item.id)
+            return
+        }
+        var adopted = current
+        if let assignment {
+            basket.assign(item.id, to: assignment.destination, reason: assignment.reason)
+            adopted.assignment = assignment
+        }
+        let target = assignment.map { assignment in model.destinations.first { $0.key == assignment.key } ?? ApiaryTarget(kind: assignment.destination.kind, id: assignment.destination.id, sessionID: nil, title: assignment.destination.title) }
+        model.adopt(adopted, to: target)
+        basketPanel.resize()
+        DeliveryLog.note("[scout-basket] %@ landed while Review & send was open; now %@", item.id, target.map { "to \($0.kind):\($0.id)" } ?? "without a destination")
+    }
+
     private func collect(_ cards: [SnippetCard]) async -> Bool {
         var collected = false
         for card in cards where !card.isLocked && !card.state.isClosed {
@@ -763,7 +829,7 @@ final class AppModel {
                 dispatcher.collected(card)
                 collected = true
             } catch {
-                NSLog("[scout-basket] couldn't add task %@: %@", card.snippet.id, error.localizedDescription)
+                DeliveryLog.note("[scout-basket] couldn't add task %@: %@", card.snippet.id, error.localizedDescription)
             }
         }
         return collected
@@ -779,7 +845,7 @@ final class AppModel {
             basketNotice("Review the basket after scouting", symbol: "tray")
             return
         }
-        guard !basket.items.isEmpty else {
+        guard !basket.items.isEmpty || !basketFinishing.isEmpty else {
             basketNotice("Basket is empty", symbol: "tray")
             return
         }
@@ -796,7 +862,7 @@ final class AppModel {
     func openBasket() {
         let model = basketPanel.model
         if model.pending?.automatic == true { model.undo() }
-        guard !basket.items.isEmpty, model.pending == nil, model.phase != .sending, basketInFlight.isEmpty else {
+        guard !basket.items.isEmpty || !basketFinishing.isEmpty, model.pending == nil, model.phase != .sending, basketInFlight.isEmpty else {
             if !basketInFlight.isEmpty { NSSound.beep() }
             return
         }
@@ -807,6 +873,7 @@ final class AppModel {
         basketOpenedAt = .now
         basketTimings = [:]
         model.begin(basket.count)
+        model.setFinishing(basketFinishing)
         basketPanel.open(takingKeys: true)
         basketPanel.resize()
         Task {
@@ -828,7 +895,7 @@ final class AppModel {
         let directory = await TargetDirectory.load(apiary: apiary, hive: integrations.hiveClient)
         let assignments = await BasketRouter.resolve(basket.items.filter { !basketInFlight.contains($0.id) }, among: directory.targets, basket: basket, suggestions: suggestions)
         guard generation == resolveGeneration, isResolving(model.phase), model.pending == nil else {
-            NSLog("[scout-basket] dropped a stale sort")
+            DeliveryLog.note("[scout-basket] dropped a stale sort")
             return false
         }
         basketViaApiary = directory.source == .apiary
@@ -838,15 +905,15 @@ final class AppModel {
             }
         }
         let groups = BasketRouter.groups(basket.items.filter { assignments[$0.id] != nil }, targets: directory.targets)
+        let unsorted = basket.items.filter { !basketInFlight.contains($0.id) && assignments[$0.id] == nil }
         basketTimings["resolveMs"] = ApiaryBridge.milliseconds(.now - started)
-        NSLog("[scout-basket] sorted %d captures into %d destinations in %.0f ms (%@)", basket.count, groups.count, basketTimings["resolveMs"] ?? 0, groups.map { "\($0.target.title) \($0.items.count)" }.joined(separator: ", "))
-        model.load(groups, targets: directory.targets)
-        let unsorted = basket.items.filter { !basketInFlight.contains($0.id) }.count - assignments.count
-        if groups.isEmpty {
+        DeliveryLog.note("[scout-basket] sorted %d captures into %d destinations in %.0f ms (%@), %d without a destination, %d finishing", basket.count, groups.count, basketTimings["resolveMs"] ?? 0, groups.map { "\($0.target.title) \($0.items.count)" }.joined(separator: ", "), unsorted.count, model.finishing.count)
+        model.load(groups, targets: directory.targets, unsorted: unsorted)
+        if model.targets.isEmpty || groups.isEmpty && model.finishing.isEmpty {
             model.refuse("No destinations: Apiary and hive aren't answering")
             return false
         }
-        if unsorted > 0 { model.refuse(unsorted == 1 ? "1 capture has no destination" : "\(unsorted) captures have no destination") }
+        if !unsorted.isEmpty { model.refuse(unsorted.count == 1 ? "1 capture has no destination. Move it with 1–9" : "\(unsorted.count) captures have no destination. Move them with 1–9") }
         return true
     }
 
@@ -858,52 +925,59 @@ final class AppModel {
             model.refuse(basket.saveProblem ?? "The basket couldn't be saved, so nothing was sent")
             return
         }
-        let ids = Set(submissions.flatMap(\.items).map(\.id))
+        let held = Set(model.finishing.map(\.id))
+        let staying = model.leftOut.count + model.unsorted.count
+        let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
         basketInFlight.formUnion(ids)
         let viaApiary = basketViaApiary
+        let targets = model.targets
         let delivery = WalkthroughDelivery(apiary: apiary, hive: integrations.hiveClient)
         let released = ContinuousClock.now
         deliveryCount += 1
         let number = deliveryCount
-        NSLog("[scout-basket] sending batch %@: %d captures in %d envelopes to %d destinations as %@%@", fresh, ids.count, submissions.count, groups.count, requested.rawValue, automatic ? " (after quiet)" : "")
+        DeliveryLog.note("[scout-basket] sending batch %@: %d captures in %d envelopes to %d destinations as %@%@, %d still finishing", fresh, ids.count - held.count, submissions.count, groups.count, requested.rawValue, automatic ? " (after quiet)" : "", held.count)
         deliveries[number] = Task {
             defer {
                 deliveries[number] = nil
                 basketInFlight.subtract(ids)
             }
-            var sent: [String] = []
-            var failed: [String] = []
-            var tracked = false
+            var result = BasketResult()
             for submission in submissions {
-                let group = submission.target
-                let captures = submission.items.map(\.capture)
-                let intent = submission.intent
-                let destination = BasketRouter.destination(group)
-                let envelope = ScoutEnvelope(intent: intent, batchId: submission.batch, routeReason: submission.reason, destination: destination, captures: captures)
-                do {
-                    let folder = try BasketRouter.folder(batch: submission.batch, target: group, envelope: envelope)
-                    let outcome = try await delivery.deliver(bundle: folder, walkthrough: submission.batch, envelope: envelope, to: group, mode: .send, viaApiary: viaApiary && group.viaApiary, dryRun: SimulationMode.isDryRun)
-                    lastDelivery = outcome
-                    if let route = DropLedger.Route(rawValue: outcome.route.rawValue) {
-                        let tracks = route == .apiary && outcome.tracksDrops
-                        for capture in captures {
-                            drops.dropped(capture: capture.id, dropId: outcome.messageID, route: route, tracked: tracks)
-                        }
-                        tracked = tracked || tracks
-                    }
-                    basket.delivered(submission.items, to: destination)
-                    for capture in captures { basketSent[capture.id] = outcome.title }
-                    for capture in captures { delivered(capture.id) }
-                    sent.append("\(captures.count) to \(outcome.title)")
-                    NSLog("[scout-envelope] batch %@: %d captures to %@:%@ as %@ (%@) via %@", submission.batch, captures.count, group.kind, group.id, intent.rawValue, submission.reason.rawValue, outcome.route.rawValue)
-                } catch {
-                    let reason = Self.failureReason(error)
-                    basket.failed(Set(submission.items.map(\.id)), problem: reason)
-                    failed.append(group.title)
-                    NSLog("[scout-basket] batch %@ to %@:%@ failed, kept in the basket: %@", submission.batch, group.kind, group.id, reason)
-                }
+                result.merge(await deliverSubmission(submission, delivery: delivery, viaApiary: viaApiary))
             }
-            if tracked {
+            var unfinished = 0
+            var unsaved = 0
+            var unsorted = 0
+            if !held.isEmpty {
+                model.waitFor(held.filter(isFinishing).count)
+                let deadline = ContinuousClock.now + Self.basketFinishingWait
+                while ContinuousClock.now < deadline, held.contains(where: isFinishing) {
+                    model.waitFor(held.filter(isFinishing).count)
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                let ready = basket.items.filter { held.contains($0.id) && $0.batchId == nil }
+                unfinished = held.filter(isFinishing).count
+                unsaved = held.count - ready.count - unfinished
+                if !ready.isEmpty {
+                    let assignments = await BasketRouter.resolve(ready, among: targets, basket: basket, suggestions: suggestions)
+                    for item in ready {
+                        if let assignment = assignments[item.id] { basket.assign(item.id, to: assignment.destination, reason: assignment.reason) }
+                    }
+                    unsorted = ready.count - assignments.count
+                    let late = BasketRouter.groups(basket.items.filter { held.contains($0.id) && assignments[$0.id] != nil }, targets: targets)
+                    let lateSubmissions = late.flatMap { basket.submissions(for: $0, fresh: fresh, intent: requested) }
+                    DeliveryLog.note("[scout-basket] batch %@: %d finished while it waited, sending them in %d envelopes", fresh, ready.count, lateSubmissions.count)
+                    if basket.mark(lateSubmissions) {
+                        for submission in lateSubmissions {
+                            result.merge(await deliverSubmission(submission, delivery: delivery, viaApiary: viaApiary))
+                        }
+                    } else {
+                        result.failed.append((title: late.map(\.target.title).joined(separator: ", "), reason: basket.saveProblem ?? "The basket couldn't be saved"))
+                    }
+                }
+                model.waitFor(0)
+            }
+            if result.tracked {
                 Task {
                     try? await Task.sleep(for: .seconds(3))
                     await refreshDrops()
@@ -911,17 +985,73 @@ final class AppModel {
             }
             basketTimings["releaseToDeliveredMs"] = ApiaryBridge.milliseconds(.now - released)
             if let opened = basketOpenedAt { basketTimings["openToDeliveredMs"] = ApiaryBridge.milliseconds(.now - opened) }
-            let prefix = requested == .immediate ? "Immediate · " : ""
             guard model.phase == .sending, basketInFlight.subtracting(ids).isEmpty else { return }
-            if failed.isEmpty {
-                model.finish(prefix + "Sent " + sent.joined(separator: " · "), caution: false)
-            } else {
-                model.finish("Not sent to \(failed.joined(separator: ", ")). Still in the basket", caution: true)
+            var lines: [String] = []
+            if !result.sent.isEmpty {
+                lines.append((requested == .immediate ? "Immediate · " : "") + "Sent " + result.sent.map { "\($0.count) to \($0.title)" }.joined(separator: " · "))
             }
+            lines += result.failed.map { "Not sent to \($0.title): \($0.reason)" }
+            if unfinished > 0 { lines.append(unfinished == 1 ? "1 is still finishing and stays in the basket" : "\(unfinished) are still finishing and stay in the basket") }
+            if unsaved > 0 { lines.append(unsaved == 1 ? "1 couldn't be saved. It's in the menu to try again" : "\(unsaved) couldn't be saved. They're in the menu to try again") }
+            let stays = staying + unsorted
+            if stays > 0 { lines.append(stays == 1 ? "1 stays in the basket" : "\(stays) stay in the basket") }
+            if lines.isEmpty { lines.append("Nothing was sent") }
+            let caution = !result.failed.isEmpty || unfinished > 0 || unsaved > 0 || result.sent.isEmpty
+            model.finish(lines.joined(separator: ". "), caution: caution, retry: !result.failed.isEmpty)
             basketPanel.open(takingKeys: false)
             basketPanel.resize()
-            basketPanel.close(after: failed.isEmpty ? .milliseconds(1600) : .seconds(4))
+            basketPanel.close(after: !result.failed.isEmpty ? .seconds(10) : caution ? .seconds(5) : .milliseconds(1600))
         }
+    }
+
+    private func deliverSubmission(_ submission: BasketSubmission, delivery: WalkthroughDelivery, viaApiary: Bool) async -> BasketResult {
+        let group = submission.target
+        let destination = BasketRouter.destination(group)
+        var loose: [BasketItem] = []
+        var pieces: [(items: [BasketItem], bundle: URL?)] = []
+        for item in submission.items {
+            if let path = item.capture.bundlePath, WalkthroughDelivery.isBundle(URL(fileURLWithPath: path, isDirectory: true)) {
+                pieces.append((items: [item], bundle: URL(fileURLWithPath: path, isDirectory: true)))
+            } else {
+                loose.append(item)
+            }
+        }
+        if !loose.isEmpty { pieces.append((items: loose, bundle: nil)) }
+        var result = BasketResult()
+        for piece in pieces {
+            let captures = piece.items.map(\.capture)
+            let envelope = ScoutEnvelope(intent: submission.intent, batchId: submission.batch, routeReason: submission.reason, destination: destination, captures: captures)
+            do {
+                let outcome: DeliveryOutcome
+                if let bundle = piece.bundle {
+                    outcome = try await delivery.deliver(bundle: bundle, walkthrough: captures[0].id, envelope: envelope, to: group, mode: .send, viaApiary: viaApiary && group.viaApiary, dryRun: SimulationMode.isDryRun)
+                } else {
+                    let folder = try BasketRouter.folder(batch: submission.batch, target: group, envelope: envelope)
+                    outcome = try await delivery.deliver(bundle: folder, walkthrough: submission.batch, envelope: envelope, to: group, mode: .send, viaApiary: false, dryRun: SimulationMode.isDryRun)
+                }
+                lastDelivery = outcome
+                if let route = DropLedger.Route(rawValue: outcome.route.rawValue) {
+                    let tracks = route == .apiary && outcome.tracksDrops
+                    for capture in captures {
+                        drops.dropped(capture: capture.id, dropId: outcome.messageID, route: route, tracked: tracks)
+                    }
+                    result.tracked = result.tracked || tracks
+                }
+                basket.delivered(piece.items, to: destination)
+                for capture in captures {
+                    basketSent[capture.id] = outcome.title
+                    delivered(capture.id)
+                }
+                result.merge(BasketResult(sent: [(title: outcome.title, count: captures.count)]))
+                DeliveryLog.note("[scout-envelope] batch %@: %d captures (%@) to %@:%@ as %@ (%@) via %@, delivery %@", submission.batch, captures.count, piece.bundle == nil ? "text" : captures[0].id, group.kind, group.id, submission.intent.rawValue, submission.reason.rawValue, outcome.route.rawValue, outcome.deliveryID)
+            } catch {
+                let reason = Self.failureReason(error)
+                basket.failed(Set(piece.items.map(\.id)), problem: reason)
+                result.failed.append((title: group.title, reason: reason))
+                DeliveryLog.note("[scout-basket] batch %@ to %@:%@ failed for %@, kept in the basket: %@", submission.batch, group.kind, group.id, piece.items.map(\.id).joined(separator: ","), reason)
+            }
+        }
+        return result
     }
 
     private var quietSeconds: Double {
@@ -937,14 +1067,14 @@ final class AppModel {
         quietTimer = nil
         let minutes = preferences.basketQuietMinutes
         if minutes == 0, basketPanel.model.pending?.automatic == true {
-            NSLog("[scout-basket] quiet send turned off during its notice")
+            DeliveryLog.note("[scout-basket] quiet send turned off during its notice")
             basketPanel.model.undo()
         }
         guard minutes > 0, !basket.items.isEmpty else { return }
         let quiet = quietSeconds
         let since = Date().timeIntervalSince(basket.lastAddedAt ?? Date())
         let wait = max(atLaunch ? min(quiet, 30) : 1, quiet - since)
-        NSLog("[scout-basket] sends by itself in %.0f s unless something is added", wait)
+        DeliveryLog.note("[scout-basket] sends by itself in %.0f s unless something is added", wait)
         quietTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled else { return }
@@ -956,7 +1086,7 @@ final class AppModel {
         quietTimer = nil
         guard preferences.basketQuietMinutes > 0, !basket.items.isEmpty else { return }
         guard !quietBusy, !basketPanel.isOpen, basketInFlight.isEmpty else {
-            NSLog("[scout-basket] quiet send waits: Scout is busy")
+            DeliveryLog.note("[scout-basket] quiet send waits: Scout is busy")
             quietTimer = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(30))
                 guard !Task.isCancelled else { return }
@@ -971,7 +1101,7 @@ final class AppModel {
             if !basketPanel.isOpen { model.hide() }
             return
         }
-        NSLog("[scout-basket] quiet for %d min, sending %d captures after a notice", preferences.basketQuietMinutes, model.count)
+        DeliveryLog.note("[scout-basket] quiet for %d min, sending %d captures after a notice", preferences.basketQuietMinutes, model.count)
         model.send(automatic: true, seconds: max(TargetPickerModel.undoSeconds, 8))
         basketPanel.open(takingKeys: false)
         basketPanel.resize()
@@ -986,7 +1116,7 @@ final class AppModel {
             guard let id = pickerWalkthroughID else { return }
             queuedSends[id] = QueuedSend(target: target, mode: mode, viaApiary: viaApiary, bound: false, intent: intent, reason: reason)
             track(id)
-            NSLog("[scout-safe-send] queued %@ for %@:%@ as %@ until the recording finishes", id, target.kind, target.id, intent.rawValue)
+            DeliveryLog.note("[scout-safe-send] queued %@ for %@:%@ as %@ until the recording finishes", id, target.kind, target.id, intent.rawValue)
             return
         }
         deliver(finished, to: target, mode: mode, viaApiary: viaApiary, bound: false, intent: intent, reason: reason)
@@ -995,9 +1125,11 @@ final class AppModel {
     func walkthroughReady(_ finished: FinishedWalkthrough) {
         let id = finished.walkthrough.id
         if basketing.remove(id) != nil {
+            basketFinishing.removeAll { $0.id == id }
             if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
                 untrack(id)
             } else {
+                basketPanel.model.dropFinishing(id)
                 notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: finished.walkthrough.title ?? "Walkthrough", target: "the basket", reason: basket.saveProblem ?? "The basket couldn't be saved", at: Date()))
             }
             return
@@ -1013,7 +1145,7 @@ final class AppModel {
                 return
             }
             if showing { picker.model.ready(finished) }
-            NSLog("[scout-safe-send] %@ finished, delivering its queued send%@", id, showing ? "" : " in the background")
+            DeliveryLog.note("[scout-safe-send] %@ finished, delivering its queued send%@", id, showing ? "" : " in the background")
             deliver(finished, to: send.target, mode: send.mode, viaApiary: send.viaApiary, bound: send.bound, intent: send.intent, reason: send.reason)
             return
         }
@@ -1032,7 +1164,7 @@ final class AppModel {
         let intent: ScoutEnvelope.Intent = bound ? .polish : ScoutEnvelope.intent(for: captures, requested: requested)
         let envelope = ScoutEnvelope(intent: intent, routeReason: reason, destination: ScoutEnvelope.Destination(kind: target.kind, id: target.id, title: target.title), captures: captures)
         let mode: DeliveryMode = intent == .immediate ? .send : picked
-        NSLog("[scout-envelope] %@ to %@:%@ as %@ (%@, asked %@)", finished.walkthrough.id, target.kind, target.id, intent.rawValue, reason.rawValue, requested.rawValue)
+        DeliveryLog.note("[scout-envelope] %@ to %@:%@ as %@ (%@, asked %@)", finished.walkthrough.id, target.kind, target.id, intent.rawValue, reason.rawValue, requested.rawValue)
         let attached = picker.isOpen && pickerWalkthroughID == finished.walkthrough.id
         if attached { model.began() }
         let delivery = WalkthroughDelivery(apiary: apiary, hive: integrations.hiveClient)
@@ -1055,7 +1187,7 @@ final class AppModel {
                 delivered(finished.walkthrough.id)
                 dropped(outcome, capture: finished.walkthrough.id)
                 guard current else {
-                    NSLog("[scout-safe-send] delivered %@ to %@:%@ (%@) after its picker closed", finished.walkthrough.id, target.kind, target.id, outcome.route.rawValue)
+                    DeliveryLog.note("[scout-safe-send] delivered %@ to %@:%@ (%@) after its picker closed", finished.walkthrough.id, target.kind, target.id, outcome.route.rawValue)
                     return
                 }
                 pickerTimings["deliverRoundTrip"] = ApiaryBridge.milliseconds(.now - started)
@@ -1078,7 +1210,7 @@ final class AppModel {
                 failed.at = Date()
                 notDelivered(failed)
                 guard attached, opening == pickerOpenings else {
-                    NSLog("[scout-safe-send] delivery of %@ to %@:%@ failed after its picker closed: %@", finished.walkthrough.id, target.kind, target.id, failed.reason)
+                    DeliveryLog.note("[scout-safe-send] delivery of %@ to %@:%@ failed after its picker closed: %@", finished.walkthrough.id, target.kind, target.id, failed.reason)
                     return
                 }
                 if bound {
@@ -1168,7 +1300,7 @@ final class AppModel {
         guard !quitForced, !deliveries.isEmpty || !queuedSends.isEmpty || !basketing.isEmpty else { return .terminateNow }
         guard !quitWaiting else { return .terminateCancel }
         quitWaiting = true
-        NSLog("[scout-safe-send] quit waits for %d deliveries in flight and %d waiting for their recording", deliveries.count, queuedSends.count)
+        DeliveryLog.note("[scout-safe-send] quit waits for %d deliveries in flight and %d waiting for their recording", deliveries.count, queuedSends.count)
         Task {
             let started = ContinuousClock.now
             var deadline = started + .seconds(15)
@@ -1178,7 +1310,7 @@ final class AppModel {
             }
             for record in inFlight.values { notDelivered(record, keepingChoice: true) }
             quitForced = true
-            NSLog("[scout-safe-send] quitting after %.0f ms, %d deliveries and %d queued sends left, %d recordings listed as not delivered", (ContinuousClock.now - started).seconds * 1000, deliveries.count, queuedSends.count, unsent.count)
+            DeliveryLog.note("[scout-safe-send] quitting after %.0f ms, %d deliveries and %d queued sends left, %d recordings listed as not delivered", (ContinuousClock.now - started).seconds * 1000, deliveries.count, queuedSends.count, unsent.count)
             NSApp.terminate(nil)
         }
         return .terminateCancel
@@ -1221,7 +1353,7 @@ final class AppModel {
         let saved = UnsentWalkthroughs.save(unsent)
         if saved, record.needsFinalize != true, !keepingChoice { untrack(record.id) }
         if saved { notes.settled(record.id, delivered: false) }
-        NSLog("[scout-safe-send] %@ not delivered, kept in the menu to send again: %@", record.id, record.reason)
+        DeliveryLog.note("[scout-safe-send] %@ not delivered, kept in the menu to send again: %@", record.id, record.reason)
     }
 
     func resend(_ record: UnsentWalkthrough) {
@@ -1352,7 +1484,7 @@ final class AppModel {
         }
         pending[id] = entry
         guard !(0..<3).contains(where: { _ in PendingWalkthroughs.save(Array(pending.values)) }) else { return }
-        NSLog("[scout-finalize] couldn't save the choice for %@", id)
+        DeliveryLog.note("[scout-finalize] couldn't save the choice for %@", id)
         warnUnsaved()
     }
 
@@ -1375,7 +1507,7 @@ final class AppModel {
 
     private func finalizeFailed(_ id: String, error: Error, interactive: Bool = false) {
         if let finished = existingFinal(id) {
-            NSLog("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
+            DeliveryLog.note("[scout-finalize] %@ reported %@ but its walkthrough was saved; carrying on", id, String(describing: error))
             FinalizeJournal.remove(id)
             unsent.removeAll { $0.id == id && $0.needsFinalize == true }
             UnsentWalkthroughs.save(unsent)
@@ -1392,7 +1524,7 @@ final class AppModel {
         }
         let canRetry = FinalizeJournal.load(id) != nil
         let reason = canRetry ? "Couldn't finish saving it: \(error)" : "Couldn't finish saving it, and there's nothing left to rebuild it from: \(error)"
-        NSLog("[scout-finalize] %@ failed to finalize (%@): %@", id, canRetry ? "kept for Retry" : "no state", String(describing: error))
+        DeliveryLog.note("[scout-finalize] %@ failed to finalize (%@): %@", id, canRetry ? "kept for Retry" : "no state", String(describing: error))
         notDelivered(UnsentWalkthrough(id: id, directory: directory, title: entry?.title ?? "Walkthrough", target: target, reason: reason, at: Date(), needsFinalize: canRetry ? true : nil))
     }
 
@@ -1400,7 +1532,7 @@ final class AppModel {
         let failed = Set(unsent.filter { $0.needsFinalize == true }.map(\.id))
         let ids = Set(pending.keys).union(FinalizeJournal.ids()).subtracting(failed)
         guard !ids.isEmpty else { return }
-        NSLog("[scout-finalize] %d recordings were interrupted while finishing or before they were sent; recovering", ids.count)
+        DeliveryLog.note("[scout-finalize] %d recordings were interrupted while finishing or before they were sent; recovering", ids.count)
         for id in ids.sorted() {
             let finalDirectory = WalkthroughBundle(id: id, root: FinalizeJournal.load(id)?.root ?? WalkthroughBundle.defaultRoot()).directory
             if let finished = existingFinal(id) {
@@ -1431,7 +1563,7 @@ final class AppModel {
             pending[id] = PendingWalkthrough(id: id, directory: WalkthroughBundle(id: id, root: state.root).partialDirectory, at: Date())
             PendingWalkthroughs.save(Array(pending.values))
         }
-        NSLog("[scout-finalize] %@ finishing again from its saved state (%@)", id, interactive ? "Retry" : "relaunch")
+        DeliveryLog.note("[scout-finalize] %@ finishing again from its saved state (%@)", id, interactive ? "Retry" : "relaunch")
         if case .segments? = state.media, let session = state.sessionDirectory, !FinalizeJournal.keepMedia(of: session) {
             finalizeFailed(id, error: WalkthroughBundle.WriteError.sync("the kept-media list (\(session.path)) couldn't be saved, so Scout didn't rebuild it yet", 28), interactive: interactive)
             return
@@ -1453,13 +1585,13 @@ final class AppModel {
                         await MainActor.run { FinalizeJournal.releaseMedia(of: session) }
                     }
                 } else {
-                    NSLog("[scout-finalize] kept %@%@: the clip wasn't rebuilt from all %d segments", media.path, FinalizeJournal.keptMedia().contains(session.path) ? " and protected it from pruning" : "", onDisk.count)
+                    DeliveryLog.note("[scout-finalize] kept %@%@: the clip wasn't rebuilt from all %d segments", media.path, FinalizeJournal.keptMedia().contains(session.path) ? " and protected it from pruning" : "", onDisk.count)
                 }
             }
             if lastWalkthrough == nil || interactive { lastWalkthrough = finished }
             unsent.removeAll { $0.id == id }
             UnsentWalkthroughs.save(unsent)
-            NSLog("[scout-finalize] %@ finished after %@", id, interactive ? "Retry" : "relaunch")
+            DeliveryLog.note("[scout-finalize] %@ finished after %@", id, interactive ? "Retry" : "relaunch")
             resume(id, finished: finished, interactive: interactive)
         } catch {
             finalizeFailed(id, error: error, interactive: interactive)
@@ -1472,7 +1604,7 @@ final class AppModel {
         func keep(_ target: String, _ reason: String) {
             notDelivered(UnsentWalkthrough(id: id, directory: finished.directory, title: title, target: target, reason: reason, at: Date()))
         }
-        NSLog("[scout-finalize] %@ resuming its choice: %@", id, entry.choice.rawValue)
+        DeliveryLog.note("[scout-finalize] %@ resuming its choice: %@", id, entry.choice.rawValue)
         switch entry.choice {
         case .send:
             guard let send = entry.queued else {
@@ -1517,7 +1649,7 @@ final class AppModel {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
             segments.append(MediaSegment(sequence: sequence, url: url, range: TimeRange(start: start, end: start + SegmentedScreenRecorder.segmentInterval), byteCount: size))
         }
-        NSLog("[scout-finalize] added %d segments written after the checkpoint", extra.count)
+        DeliveryLog.note("[scout-finalize] added %d segments written after the checkpoint", extra.count)
         return .segments(initSegment: initSegment, segments: segments, displays: displays)
     }
 
@@ -1563,7 +1695,7 @@ final class AppModel {
     func setImmediateShortcut(_ shortcut: KeyShortcut) {
         preferences.immediateShortcut = shortcut
         slotHotkeys?.refreshBlocked()
-        NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
+        DeliveryLog.note("[scout-envelope] immediate shortcut is now %@", shortcut.label)
     }
 
     private func connectNotes() {

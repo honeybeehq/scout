@@ -125,9 +125,9 @@ final class WalkthroughRecorder {
         let started = ContinuousClock.now
         func mark(_ name: String) { timings[name] = (ContinuousClock.now - started).seconds }
         let journaled = checkpoint(at: end, sources: sources, stage: "finishing")
-        NSLog("[scout-finalize] %@ finalizing%@", bundle.id, journaled ? ", state saved" : ", state NOT saved")
+        DeliveryLog.note("[scout-finalize] %@ finalizing%@", bundle.id, journaled ? ", state saved" : ", state NOT saved")
         if let hold = SimulationMode.finalizeHold {
-            NSLog("[scout-finalize] drill: holding %@ for %.1f s", bundle.id, hold)
+            DeliveryLog.note("[scout-finalize] drill: holding %@ for %.1f s", bundle.id, hold)
             try? await Task.sleep(for: .seconds(hold))
         }
         let missing = restored ? builder.uncapturedFrames : []

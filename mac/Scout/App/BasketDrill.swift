@@ -23,6 +23,7 @@ enum BasketDrill {
     }
     private static var deliveryLog: URL? { argument("basket-log").map { URL(fileURLWithPath: $0) } }
     private static var paceMs: Int { Int(argument("basket-pace-ms") ?? "") ?? 120 }
+    private static var bridgeRun: URL? { deliveryLog?.deletingLastPathComponent() }
 
     private static var events: [[String: Any]] = []
     private static let began = Date()
@@ -99,6 +100,10 @@ enum BasketDrill {
             note("basket filled, waiting to be killed", ["count": model.basket.count])
             write()
             try? await Task.sleep(for: .seconds(600))
+        case "finishing":
+            report["finishing"] = await drill.finishing(fixtureURL: fixtureURL)
+        case "live":
+            report["live"] = await drill.live(fixtureURL: fixtureURL, target: argument("basket-target") ?? "")
         case "quiet", "quiet-off":
             for item in notes.prefix(3) { drill.addNote(item) }
             note("added 3 notes", ["quietMinutes": model.preferences.basketQuietMinutes])
@@ -190,6 +195,169 @@ enum BasketDrill {
                 try? await Task.sleep(for: .milliseconds(150))
             }
             note("filled", ["count": model.basket.count])
+        }
+
+        func accepted(_ id: String) -> [Int] {
+            guard let run = BasketDrill.bridgeRun, let text = try? String(contentsOf: run.appendingPathComponent("payloads.jsonl"), encoding: .utf8) else { return [] }
+            return text.split(separator: "\n").compactMap { line -> Int? in
+                guard let row = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any], row["verb"] as? String == "deliver", let params = row["params"] as? [String: Any], (params["bundlePath"] as? String)?.hasSuffix(id) == true else { return nil }
+                return row["at"] as? Int
+            }
+        }
+
+        func refusals(_ id: String) -> Int {
+            delivered().filter { $0.contains(" REFUSED ") && $0.contains(id) }.count
+        }
+
+        func refuse(_ keys: [String], code: String?, message: String = "") {
+            guard let run = BasketDrill.bridgeRun else { return }
+            let rows: [String: Any] = code.map { code in Dictionary(keys.map { ($0, ["code": code, "message": message]) }, uniquingKeysWith: { first, _ in first }) } ?? [:]
+            if let data = try? JSONSerialization.data(withJSONObject: rows) { try? data.write(to: run.appendingPathComponent("refuse.json"), options: .atomic) }
+        }
+
+        func writtenNote(_ text: String) async -> String? {
+            var draft = NoteDraft()
+            draft.text = text
+            guard let (directory, walkthrough) = try? await NoteBundle.write(draft) else { return nil }
+            model.basket.add(captures: [ScoutEnvelope.Capture(walkthrough: walkthrough, bundle: directory)], context: BasketContext(source: .written))
+            return walkthrough.id
+        }
+
+        func pressReturn() async {
+            NoteDrill.post(KeyShortcut(keyCode: 36, carbonModifiers: 0, key: "↩"))
+            try? await Task.sleep(for: .milliseconds(BasketDrill.paceMs))
+        }
+
+        func waitDone(_ seconds: Double) async -> (String, Bool)? {
+            await BasketDrill.waitFor(seconds) {
+                if case .done = send.phase { return true }
+                return false
+            }
+            if case .done(let text, let caution) = send.phase { return (text, caution) }
+            return nil
+        }
+
+        func openWithShortcut() async -> Bool {
+            if let hotkeys = model.slotHotkeys, hotkeys.isLive(.basket) {
+                return await press(hotkeys.shortcut(.basket))
+            }
+            model.reviewBasketFromShortcut()
+            return false
+        }
+
+        func finishing(fixtureURL: URL) async -> [String: Any] {
+            var result: [String: Any] = [:]
+            guard let fixture = try? WalkthroughFixture.load(fixtureURL) else { return ["error": "fixture missing"] }
+            var recorded = false
+            model.startScouting(inputFile: fixture.audio, result: .walkthrough) { recorded = true }
+            await BasketDrill.waitFor(120) { recorded }
+            try? await Task.sleep(for: .milliseconds(800))
+            model.stopScouting()
+            guard let item = model.basketFinishing.last, let bundle = item.capture.bundlePath.map({ URL(fileURLWithPath: $0, isDirectory: true) }) else { return ["error": "the capture didn't show as finishing"] }
+            let id = item.id
+            let entry = bundle.appendingPathComponent(WalkthroughBundle.entryName)
+            note("stopped, finishing", ["id": id])
+            let realKey = await openWithShortcut()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            try? await Task.sleep(for: .milliseconds(250))
+            var review: [String: Any] = ["realShortcut": realKey, "phase": String(describing: send.phase), "finishingRows": send.finishing.map(\.id), "summary": send.summary, "walkthroughJsonAtReview": FileManager.default.fileExists(atPath: entry.path), "stillFinishing": model.basketFinishing.contains { $0.id == id }]
+            shot("finishing-review", both: true)
+            await pressReturn()
+            await BasketDrill.waitFor(2) { send.pending != nil }
+            review["undoStarted"] = send.pending != nil
+            await BasketDrill.waitFor(TargetPickerModel.undoSeconds + 3) { send.phase == .sending }
+            try? await Task.sleep(for: .milliseconds(300))
+            review["waitingWhileSending"] = send.waiting
+            review["walkthroughJsonAtRelease"] = FileManager.default.fileExists(atPath: entry.path)
+            shot("finishing-waiting", both: true)
+            let done = await waitDone(150)
+            let saved = (try? FileManager.default.attributesOfItem(atPath: entry.path)[.modificationDate] as? Date).map { Int(($0.timeIntervalSince1970 * 1000).rounded()) }
+            let landed = accepted(id)
+            review["done"] = done?.0 ?? ""
+            review["caution"] = done?.1 ?? true
+            review["acceptedDeliveries"] = landed.count
+            review["refusals"] = refusals(id)
+            review["walkthroughSavedAtMs"] = saved ?? 0
+            review["firstAcceptedAtMs"] = landed.first ?? 0
+            review["inBasketAfter"] = model.basket.items.contains { $0.id == id }
+            review["passed"] = review["finishingRows"].map { ($0 as? [String])?.contains(id) == true } == true && review["walkthroughJsonAtReview"] as? Bool == false && landed.count == 1 && refusals(id) == 0 && (saved ?? .max) <= (landed.first ?? 0) && done?.1 == false && !model.basket.items.contains { $0.id == id }
+            shot("finishing-done", both: true)
+            result["finishing"] = review
+            try? await Task.sleep(for: .seconds(2))
+
+            guard let refusedID = await writtenNote("The Send button label in the basket should say how many captures go out.") else { return result.merging(["error": "note not written"]) { first, _ in first } }
+            try? await Task.sleep(for: .seconds(2))
+            _ = await openWithShortcut()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            let keys = send.groups.map(\.target.key)
+            refuse(keys, code: "targetGone", message: "That chat is gone.")
+            await pressReturn()
+            let refusedDone = await waitDone(TargetPickerModel.undoSeconds + 15)
+            try? await Task.sleep(for: .milliseconds(300))
+            var permanent: [String: Any] = ["done": refusedDone?.0 ?? "", "caution": refusedDone?.1 ?? false, "sendAgain": send.retryable, "problem": model.basket.items.first { $0.id == refusedID }?.problem ?? "", "acceptedWhileRefused": accepted(refusedID).count]
+            shot("refused-done", both: true)
+            refuse(keys, code: nil)
+            send.onRetry?()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            try? await Task.sleep(for: .milliseconds(300))
+            permanent["retryRowProblem"] = send.items.first { $0.id == refusedID }?.problem ?? ""
+            shot("refused-retry-review", both: true)
+            await pressReturn()
+            let retried = await waitDone(TargetPickerModel.undoSeconds + 15)
+            permanent["retryDone"] = retried?.0 ?? ""
+            permanent["acceptedAfterRetry"] = accepted(refusedID).count
+            permanent["passed"] = (refusedDone?.0.contains("That chat is gone") ?? false) && refusedDone?.1 == true && permanent["sendAgain"] as? Bool == true && (permanent["acceptedWhileRefused"] as? Int) == 0 && accepted(refusedID).count == 1 && retried?.1 == false
+            result["permanent"] = permanent
+            try? await Task.sleep(for: .seconds(2))
+
+            guard let transientID = await writtenNote("The finishing spinner in Review & send should line up with the waveform icons.") else { return result }
+            try? await Task.sleep(for: .seconds(2))
+            _ = await openWithShortcut()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            let transientKeys = send.groups.map(\.target.key)
+            refuse(transientKeys, code: "bundleInvalid", message: "the walkthrough is still being written")
+            await pressReturn()
+            await BasketDrill.waitFor(TargetPickerModel.undoSeconds + 5) { refusals(transientID) > 0 }
+            try? await Task.sleep(for: .milliseconds(1500))
+            let refusedBeforeLift = refusals(transientID)
+            refuse(transientKeys, code: nil)
+            let transientDone = await waitDone(40)
+            result["transient"] = ["refusedBeforeLift": refusedBeforeLift, "done": transientDone?.0 ?? "", "caution": transientDone?.1 ?? true, "accepted": accepted(transientID).count, "problem": model.basket.items.first { $0.id == transientID }?.problem ?? "", "passed": refusedBeforeLift > 0 && accepted(transientID).count == 1 && transientDone?.1 == false]
+            shot("transient-done", both: true)
+            return result
+        }
+
+        func live(fixtureURL: URL, target key: String) async -> [String: Any] {
+            guard let fixture = try? WalkthroughFixture.load(fixtureURL), !key.isEmpty else { return ["error": "needs a fixture and --basket-target=<kind:id>"] }
+            var recorded = false
+            model.startScouting(inputFile: fixture.audio, result: .walkthrough) { recorded = true }
+            await BasketDrill.waitFor(120) { recorded }
+            try? await Task.sleep(for: .milliseconds(800))
+            model.stopScouting()
+            guard let id = model.basketFinishing.last?.id else { return ["error": "the capture didn't show as finishing"] }
+            let realKey = await openWithShortcut()
+            await BasketDrill.waitFor(10) { send.phase == .ready }
+            var result: [String: Any] = ["id": id, "realShortcut": realKey, "finishingAtReview": send.finishing.contains { $0.id == id }]
+            await BasketDrill.waitFor(120) { send.finishing.isEmpty || send.saved.contains(id) }
+            await BasketDrill.waitFor(5) { send.items.contains { $0.id == id } }
+            guard let target = send.destinations.first(where: { $0.key == key }) else {
+                send.onClose?()
+                return result.merging(["error": "\(key) isn't a destination here", "destinations": send.destinations.map(\.key)]) { first, _ in first }
+            }
+            for item in send.items where item.id != id { send.selection = item.id; send.leaveOut() }
+            if let item = send.items.first(where: { $0.id == id }), send.groups.first(where: { $0.items.contains { $0.id == id } })?.target.key != key { send.move(item, to: target) }
+            shot("live-review", both: true)
+            await pressReturn()
+            let done = await waitDone(TargetPickerModel.undoSeconds + 30)
+            result["done"] = done?.0 ?? ""
+            result["caution"] = done?.1 ?? true
+            result["route"] = model.lastDelivery?.route.rawValue ?? ""
+            result["deliveryId"] = model.lastDelivery?.deliveryID ?? ""
+            result["dropId"] = model.lastDelivery?.messageID ?? ""
+            result["inBasketAfter"] = model.basket.items.contains { $0.id == id }
+            result["passed"] = done?.1 == false && model.lastDelivery?.route == .apiary && !model.basket.items.contains { $0.id == id }
+            shot("live-done", both: true)
+            return result
         }
 
         func addNote(_ item: Note) {
