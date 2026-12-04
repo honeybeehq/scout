@@ -68,7 +68,10 @@ nonisolated enum ScoutPaths {
             let trashed = (try? manager.trashItem(at: url, resultingItemURL: nil)) != nil
             NSLog("[scout-prune] %@ %@ age %.1f days size %lld", trashed ? "trashed" : "failed to trash", url.path, age / 86_400, size)
         }
-        let kept = Basket.protectedFolders()
+        guard let kept = Basket.protectedFolders() else {
+            NSLog("[scout-prune] skipped: the basket and its emptied copies couldn't all be read")
+            return
+        }
         let days = (try? manager.contentsOfDirectory(at: sessions, includingPropertiesForKeys: nil)) ?? []
         for day in days {
             let folders = (try? manager.contentsOfDirectory(at: day, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []

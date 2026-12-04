@@ -148,26 +148,32 @@ final class Basket {
         file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true).appendingPathComponent("Emptied", isDirectory: true)
     }
 
-    nonisolated static func withLock<T>(beside file: URL, _ body: () -> T) -> T {
+    nonisolated static func withLock<T>(beside file: URL, _ body: () -> T) -> T? {
         let folder = file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let descriptor = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR, 0o644)
-        guard descriptor >= 0 else { return body() }
+        guard descriptor >= 0 else {
+            NSLog("[scout-basket] couldn't open the basket lock: errno %d", errno)
+            return nil
+        }
         defer { close(descriptor) }
-        flock(descriptor, LOCK_EX)
+        guard flock(descriptor, LOCK_EX) == 0 else {
+            NSLog("[scout-basket] couldn't take the basket lock: errno %d", errno)
+            return nil
+        }
         defer { flock(descriptor, LOCK_UN) }
         return body()
     }
 
     func empty(keeping locked: Set<String>) -> Emptied? {
         guard let file else { return nil }
-        return Self.withLock(beside: file) { emptyLocked(keeping: locked) }
+        return Self.withLock(beside: file) { emptyLocked(keeping: locked) } ?? nil
     }
 
     @discardableResult
     func restore(_ emptied: Emptied) -> Bool {
         guard let file else { return false }
-        return Self.withLock(beside: file) { restoreLocked(emptied) }
+        return Self.withLock(beside: file) { restoreLocked(emptied) } ?? false
     }
 
     private func emptyLocked(keeping locked: Set<String>) -> Emptied? {
@@ -267,15 +273,29 @@ final class Basket {
         return result
     }
 
-    nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
-        func paths(_ url: URL) -> [String] {
-            guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
+    nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String]? {
+        func paths(_ url: URL) -> [String]? {
+            guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+            guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return nil }
             return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
         }
-        return withLock(beside: file) {
-            let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
-            return paths(file) + copies.flatMap(paths)
-        }
+        return withLock(beside: file) { () -> [String]? in
+            let folder = emptiedFolder(beside: file)
+            var copies: [URL] = []
+            if FileManager.default.fileExists(atPath: folder.path) {
+                guard let listed = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return nil }
+                copies = listed.filter { $0.pathExtension == "json" }
+            }
+            var all: [String] = []
+            for url in [file] + copies {
+                guard let found = paths(url) else {
+                    NSLog("[scout-basket] couldn't read %@", url.path)
+                    return nil
+                }
+                all += found
+            }
+            return all
+        } ?? nil
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

@@ -64,7 +64,7 @@ for e in r.get("empty", []):
           and e["emptyClick"].get("found") and e["afterEmptyClick"] == 1 and e["copiesAfterExpiry"] == e["copiesBefore"] + 1
           and e.get("menuClick", {}).get("found") and e["menuWithOnlyLocked"].startswith("Nothing to empty") and e["afterMenu"] == 1 and e["frontmostBefore"] == e["frontmostAfter"] and e["heldModifiers"] == [])
     failed += not ok
-    print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} ⌘⌫ left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
+    print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} via={e.get('chord', '-')} left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
 steps = len(r.get("steps", []))
 front = [open(os.path.join(out, f"frontmost-{w}.txt")).read().strip() for w in ("before", "after")]
 ok = failed == 0 and steps == 16 and len(r.get("empty", [])) == 2 and r.get("heldModifiersAfter") == [] and front[0] == front[1]
