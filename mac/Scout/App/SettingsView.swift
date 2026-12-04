@@ -201,7 +201,7 @@ private struct GeneralSettings: View {
                 NoteShortcutRow()
             }
             .id("notes")
-            if let hotkeys = model.canvasHotkeys { CanvasShortcutsSection(hotkeys: hotkeys) }
+            if let hotkeys = model.slotHotkeys { CanvasShortcutsSection(hotkeys: hotkeys) }
             SplittingSection()
             SettingsSection(title: "App") {
                 SettingRow(title: "Open Scout at login", detail: nil, divider: false) {
@@ -263,6 +263,11 @@ private struct BasketSection: View {
             SettingRow(title: "Send the basket after quiet", detail: preferences.basketQuietMinutes == 0 ? "Off. The basket waits until you send it." : "After \(preferences.basketQuietMinutes) minutes with nothing new, Scout sends it to the sorted destinations. You get a few seconds to undo.") {
                 ChoiceMenu(options: Preferences.basketQuietChoices, selection: $preferences.basketQuietMinutes) { $0 == 0 ? "Off" : "\($0) min" }
                     .onChange(of: preferences.basketQuietMinutes) { model.scheduleQuietSend() }
+            }
+            if let hotkeys = model.slotHotkeys {
+                ForEach(SlotHotkeys.Slot.basketSlots, id: \.self) { slot in
+                    SlotShortcutRow(hotkeys: hotkeys, slot: slot, divider: true)
+                }
             }
         }
     }
@@ -517,7 +522,7 @@ private struct ImmediateShortcutField: View {
             KeyHint(recorder.recording ? "Press keys…" : model.preferences.immediateShortcut.label, large: true)
                 .opacity(recorder.recording ? 0.6 : 1)
             if !recorder.recording, model.preferences.immediateShortcut != .immediateSend {
-                Button("Reset") { model.preferences.immediateShortcut = .immediateSend }
+                Button("Reset") { model.setImmediateShortcut(.immediateSend) }
                     .buttonStyle(QuietButtonStyle())
             }
             Button(recorder.recording ? "Cancel" : "Change") { recorder.recording ? recorder.stop() : model.recordImmediateShortcut() }

@@ -122,8 +122,8 @@ enum CanvasDrill {
         try? await Task.sleep(for: .milliseconds(Int(ms * pace)))
     }
 
-    private static func pressHotkey(_ model: AppModel, _ slot: CanvasHotkeys.Slot) async {
-        let status = model.canvasHotkeys?.press(slot) ?? -1
+    private static func pressHotkey(_ model: AppModel, _ slot: SlotHotkeys.Slot) async {
+        let status = model.slotHotkeys?.press(slot) ?? -1
         if status != noErr { NSLog("[scout-canvas] hotkey press failed %d", status) }
         await pause(120)
     }

@@ -18,10 +18,11 @@ final class AppModel {
     let picker = TargetPickerController()
     let drops = DropLedger(file: AppModel.rendersOnly ? nil : ScoutPaths.support.appendingPathComponent("drops.json"))
     let canvas = CanvasController()
-    @ObservationIgnored private(set) var canvasHotkeys: CanvasHotkeys?
+    @ObservationIgnored private(set) var slotHotkeys: SlotHotkeys?
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
+    let noticePanel = BasketPanelController()
     let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -220,6 +221,7 @@ final class AppModel {
 
     func updateShortcut(_ newShortcut: KeyShortcut) {
         shortcut = newShortcut
+        slotHotkeys?.refreshBlocked()
         shortcutRegistered = hotkey?.register(newShortcut) ?? false
         if let data = try? JSONEncoder().encode(newShortcut) {
             UserDefaults.standard.set(data, forKey: Self.shortcutKey)
@@ -767,6 +769,30 @@ final class AppModel {
         return collected
     }
 
+    func toggleDogfood() {
+        basket.isOn.toggle()
+        basketNotice(basket.isOn ? "Dogfood on · Basket collects" : "Dogfood off", symbol: basket.isOn ? "tray.and.arrow.down.fill" : "tray")
+    }
+
+    func reviewBasketFromShortcut() {
+        guard !isScouting else {
+            basketNotice("Review the basket after scouting", symbol: "tray")
+            return
+        }
+        guard !basket.items.isEmpty else {
+            basketNotice("Basket is empty", symbol: "tray")
+            return
+        }
+        openBasket()
+    }
+
+    private func basketNotice(_ text: String, symbol: String) {
+        noticePanel.model.showNotice(text, symbol: symbol)
+        noticePanel.open(takingKeys: false)
+        noticePanel.resize()
+        noticePanel.close(after: .milliseconds(1400))
+    }
+
     func openBasket() {
         let model = basketPanel.model
         if model.pending?.automatic == true { model.undo() }
@@ -1227,15 +1253,17 @@ final class AppModel {
 
     private func connectCanvas() {
         canvas.app = self
-        let hotkeys = CanvasHotkeys(
-            screen: { [weak self] in self?.canvas.toggle(input: GlobalHotkey.lastPressTime) },
-            board: { [weak self] in self?.canvas.board.toggle(input: GlobalHotkey.lastPressTime) }
-        )
+        let hotkeys = SlotHotkeys(actions: [
+            .screen: { [weak self] in self?.canvas.toggle(input: GlobalHotkey.lastPressTime) },
+            .board: { [weak self] in self?.canvas.board.toggle(input: GlobalHotkey.lastPressTime) },
+            .dogfood: { [weak self] in self?.toggleDogfood() },
+            .basket: { [weak self] in self?.reviewBasketFromShortcut() },
+        ])
         hotkeys.reserved = { [weak self] in
             guard let self else { return [] }
-            return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, notes.shortcut]
+            return [(shortcut, "Start scouting"), (breakShortcut, "Next task"), (widenShortcut, "Widen the capture"), (followShortcut, "Follow the pointer"), (discardShortcut, "Discard the recording"), (notes.shortcut, "Write a note"), (preferences.immediateShortcut, "Send now")]
         }
-        canvasHotkeys = hotkeys
+        slotHotkeys = hotkeys
         hotkeys.onUpdate = { [weak self, weak hotkeys] in
             guard let self, let hotkeys else { return }
             canvas.chrome.drawShortcut = hotkeys.shortcut(.screen).label
@@ -1527,10 +1555,15 @@ final class AppModel {
     }
 
     func recordImmediateShortcut() {
-        immediateRecorder.start(rejecting: \.isReservedInPicker) { [preferences] shortcut in
-            preferences.immediateShortcut = shortcut
-            NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
+        immediateRecorder.start(rejecting: \.isReservedInPicker) { [weak self] shortcut in
+            self?.setImmediateShortcut(shortcut)
         }
+    }
+
+    func setImmediateShortcut(_ shortcut: KeyShortcut) {
+        preferences.immediateShortcut = shortcut
+        slotHotkeys?.refreshBlocked()
+        NSLog("[scout-envelope] immediate shortcut is now %@", shortcut.label)
     }
 
     private func connectNotes() {
@@ -1550,10 +1583,12 @@ final class AppModel {
             self?.requestedSettingsPane = .general
             self?.openSettingsWindow?()
         }
+        notes.onShortcutChange = { [weak self] in self?.slotHotkeys?.refreshBlocked() }
         notes.clashes = { [weak self] candidate in
             guard let self else { return nil }
             if candidate == shortcut { return "\(candidate.label) starts scouting." }
             if [breakShortcut, widenShortcut, followShortcut, discardShortcut].contains(candidate) { return "\(candidate.label) is used while scouting." }
+            if let slot = SlotHotkeys.Slot.allCases.first(where: { slotHotkeys?.shortcut($0) == candidate }) { return "\(candidate.label) is already used for \(slot.title)." }
             return nil
         }
         notes.start(unsent: Set(unsent.map(\.id)))

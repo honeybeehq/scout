@@ -53,6 +53,7 @@ final class WrittenFeedback {
     static let defaultShortcut = KeyShortcut.writtenMode
     private static let shortcutKey = "shortcut.writtenNote"
     private static let movedKey = "shortcut.writtenNote.movedOffOptionCommandX"
+    private static let movedToQKey = "shortcut.writtenNote.movedToControlOptionQ"
 
     let aim = NoteAim()
     @ObservationIgnored let card = NoteCardController()
@@ -72,6 +73,7 @@ final class WrittenFeedback {
     @ObservationIgnored var openScreenRecordingAccess: (() -> Void)?
     @ObservationIgnored var openShortcutSettings: (() -> Void)?
     @ObservationIgnored var clashes: ((KeyShortcut) -> String?)?
+    @ObservationIgnored var onShortcutChange: () -> Void = {}
     @ObservationIgnored var immediateShortcut: () -> KeyShortcut = { .immediateSend }
 
     @ObservationIgnored private var hotkey: GlobalHotkey?
@@ -95,21 +97,23 @@ final class WrittenFeedback {
             a?.keyCode == b.keyCode && a?.carbonModifiers == b.carbonModifiers
         }
         var saved = load(Self.shortcutKey)
-        if !defaults.bool(forKey: Self.movedKey) {
-            let retired = KeyShortcut.retiredWrittenMode
-            if saved == nil || same(saved, retired) {
-                let others = (["shortcut.startScouting"] + CanvasHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
+        if !defaults.bool(forKey: Self.movedToQKey) {
+            let upgrading = saved != nil || defaults.bool(forKey: Self.movedKey)
+            let current = saved ?? (defaults.bool(forKey: Self.movedKey) ? KeyShortcut.previousWrittenMode : KeyShortcut.retiredWrittenMode)
+            if same(current, .previousWrittenMode) || same(current, .retiredWrittenMode) {
+                let others = (["shortcut.startScouting"] + SlotHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
                 if others.contains(where: { same($0, Self.defaultShortcut) }) {
-                    if let data = try? JSONEncoder().encode(retired) { defaults.set(data, forKey: Self.shortcutKey) }
-                    saved = retired
-                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", retired.label, Self.defaultShortcut.label)
-                } else if saved != nil {
+                    if let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: Self.shortcutKey) }
+                    saved = current
+                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", current.label, Self.defaultShortcut.label)
+                } else {
                     defaults.removeObject(forKey: Self.shortcutKey)
                     saved = nil
-                    NSLog("[scout-note] moved written notes from %@ to %@", retired.label, Self.defaultShortcut.label)
+                    if upgrading { NSLog("[scout-note] moved written notes from %@ to %@", current.label, Self.defaultShortcut.label) }
                 }
             }
             defaults.set(true, forKey: Self.movedKey)
+            defaults.set(true, forKey: Self.movedToQKey)
         }
         shortcut = saved ?? Self.defaultShortcut
     }
@@ -216,6 +220,8 @@ final class WrittenFeedback {
         if let data = try? JSONEncoder().encode(newShortcut) { UserDefaults.standard.set(data, forKey: Self.shortcutKey) }
         retry?.cancel()
         retry = nil
+        hotkey?.unregister()
+        onShortcutChange()
         register()
         if case .taken = hotkeyState { return "\(newShortcut.label) is taken by another app too." }
         return nil

@@ -81,6 +81,9 @@ enum BasketDrill {
         UserDefaults.standard.set(collecting, forKey: Basket.collectingKey)
         drill.menu("0-launch")
         switch scenario {
+        case "shortcuts":
+            report["shortcuts"] = await drill.shortcuts()
+            UserDefaults.standard.set(collecting, forKey: Basket.collectingKey)
         case "drops":
             report["ledgerAtLaunch"] = drill.ledger()
             report["tallyAtLaunch"] = drill.tally()
@@ -277,7 +280,87 @@ enum BasketDrill {
             return result
         }
 
-        func shot(_ name: String, both: Bool = false) {
+        var notice: String? {
+            if case .notice(let text, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
+            return nil
+        }
+
+        func press(_ shortcut: KeyShortcut) async -> Bool {
+            let before = GlobalHotkey.lastPressTime
+            NoteDrill.post(shortcut)
+            await BasketDrill.waitFor(2) { GlobalHotkey.lastPressTime != before }
+            return GlobalHotkey.lastPressTime != before
+        }
+
+        func shortcuts() async -> [String: Any] {
+            guard let hotkeys = model.slotHotkeys else { return ["error": "no hotkeys"] }
+            let dogfood = hotkeys.shortcut(.dogfood)
+            let review = hotkeys.shortcut(.basket)
+            var result: [String: Any] = ["dogfood": dogfood.label, "review": review.label, "registered": hotkeys.registered.reduce(into: [String: Bool]()) { $0[$1.key.rawValue] = $1.value }, "blockedBy": hotkeys.blockedBy.reduce(into: [String: String]()) { $0[$1.key.rawValue] = $1.value }]
+            model.basket.isOn = false
+            if !hotkeys.isLive(.dogfood) {
+                guard hotkeys.blockedBy[.dogfood] == "Write a note", model.notes.shortcut == dogfood, model.notes.hotkeyState == .on else {
+                    result["error"] = "Dogfood isn't registered and notes don't own \(dogfood.label); not pressing it"
+                    return result
+                }
+                let fired = await press(dogfood)
+                await BasketDrill.waitFor(2) { model.notes.aim.isActive || model.notes.card.isOpen }
+                result["blocked"] = ["pressed": dogfood.label, "fired": fired, "collecting": model.basket.isOn, "noteOpened": model.notes.aim.isActive || model.notes.card.isOpen, "notice": notice ?? ""]
+                menu("blocked", both: true)
+                model.notes.close()
+                NoteDrill.releaseModifiers()
+                try? await Task.sleep(for: .milliseconds(200))
+                result["heldModifiersAfter"] = NoteDrill.heldModifiers
+                return result
+            }
+            guard hotkeys.isLive(.dogfood), hotkeys.isLive(.basket) else {
+                result["error"] = "the Dogfood or basket shortcut isn't registered; not pressing them"
+                return result
+            }
+            func step(_ name: String, _ shortcut: KeyShortcut, scheme: String, until: () -> Bool) async -> [String: Any] {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+                let fired = await press(shortcut)
+                await BasketDrill.waitFor(3) { until() }
+                try? await Task.sleep(for: .milliseconds(150))
+                var row: [String: Any] = ["step": name, "scheme": scheme, "pressed": shortcut.label, "fired": fired, "collecting": model.basket.isOn, "notice": notice ?? "", "noticeKey": model.noticePanel.isKey, "panelOpen": panel.isOpen, "panelKey": panel.isKey, "phase": String(describing: send.phase), "frontmostBefore": front, "frontmostAfter": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "", "scoutActive": NSApp.isActive]
+                shot("\(name)-\(scheme)", from: notice == nil ? panel : model.noticePanel)
+                menu("\(name)-\(scheme)", both: false)
+                row["heldModifiers"] = NoteDrill.heldModifiers
+                return row
+            }
+            func settle() async {
+                panel.close()
+                send.hide()
+                await BasketDrill.waitFor(3) { !panel.isOpen && !model.noticePanel.isOpen }
+                try? await Task.sleep(for: .milliseconds(400))
+            }
+            var steps: [[String: Any]] = []
+            for scheme in ["dark", "light"] {
+                steps.append(await step("dogfood-on", dogfood, scheme: scheme) { model.basket.isOn && notice != nil })
+                await settle()
+                steps.append(await step("dogfood-off", dogfood, scheme: scheme) { !model.basket.isOn && notice != nil })
+                await settle()
+            }
+            for scheme in ["dark", "light"] {
+                steps.append(await step("review-empty", review, scheme: scheme) { notice != nil })
+                await settle()
+            }
+            for item in BasketDrill.notes { addNote(item) }
+            await settle()
+            for scheme in ["dark", "light"] {
+                steps.append(await step("review-full", review, scheme: scheme) { send.phase == .ready })
+                await settle()
+            }
+            NoteDrill.releaseModifiers()
+            try? await Task.sleep(for: .milliseconds(200))
+            result["steps"] = steps
+            result["heldModifiersAfter"] = NoteDrill.heldModifiers
+            return result
+        }
+
+        func shot(_ name: String, both: Bool = false, from source: BasketPanelController? = nil) {
+            let panel = source ?? panel
             let schemes: [NSAppearance.Name] = both ? [.darkAqua, .aqua] : [NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) ?? .darkAqua]
             let previous = NSApp.appearance
             for scheme in schemes {
@@ -293,7 +376,7 @@ enum BasketDrill {
             for scheme in both ? [ColorScheme.dark, .light] : [.dark] {
                 PanelGallery.render(MenuBarPanel(dropsExpanded: expanded).environment(model), scheme: scheme, to: output.appendingPathComponent("menu-\(name)-\(scheme == .dark ? "dark" : "light").png"))
             }
-            let image = MenuBarIcon.image(scouting: false, basket: model.basket.count)
+            let image = MenuBarIcon.image(scouting: false, basket: model.basket.count, collecting: model.basket.isOn)
             if let tiff = image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                 try? png.write(to: output.appendingPathComponent("menubar-\(name).png"))
             }

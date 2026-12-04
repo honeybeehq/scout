@@ -15,6 +15,7 @@ final class BasketSendModel {
     enum Phase: Equatable {
         case hidden
         case added(Int)
+        case notice(String, symbol: String)
         case resolving(Int)
         case ready
         case sending
@@ -49,7 +50,7 @@ final class BasketSendModel {
 
     var isCompact: Bool {
         switch phase {
-        case .added, .done: true
+        case .added, .notice, .done: true
         default: false
         }
     }
@@ -65,6 +66,11 @@ final class BasketSendModel {
     func showAdded(_ total: Int) {
         guard pending == nil else { return }
         phase = .added(total)
+    }
+
+    func showNotice(_ text: String, symbol: String) {
+        guard pending == nil else { return }
+        phase = .notice(text, symbol: symbol)
     }
 
     func begin(_ count: Int) {
@@ -308,7 +314,7 @@ final class BasketPanelController {
     private var size: CGSize {
         if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
         return switch model.phase {
-        case .added, .done: CGSize(width: 460, height: 52)
+        case .added, .notice, .done: CGSize(width: 460, height: 52)
         default: CGSize(width: 460, height: 580)
         }
     }
@@ -496,6 +502,8 @@ struct BasketPanelView: View {
                 EmptyView()
             case .added(let total):
                 line(total == 1 ? "In the basket · 1 waiting" : "In the basket · \(total) waiting", tone: .positive, symbol: "tray.and.arrow.down.fill")
+            case .notice(let text, let symbol):
+                line(text, tone: .neutral, symbol: symbol)
             case .done(let text, let caution):
                 line(text, tone: caution ? .caution : .positive, symbol: nil)
             case .resolving(let count):
