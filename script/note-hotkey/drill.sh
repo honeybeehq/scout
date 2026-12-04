@@ -148,7 +148,7 @@ else:
         if x["step"] in want:
             good = good and not x["scoutActive"] and x["notice"] == want[x["step"]] and not x["noticeKey"] and not x["panelKey"] and x["collecting"] == (x["step"] == "dogfood-on")
         else:
-            good = good and x["panelOpen"] and x["phase"] == "ready"
+            good = good and x["panelOpen"] and x["panelKey"] and x["phase"] == "ready"
         ok = ok and good
         print(f"  {x['step']} {x['scheme']}: {'ok' if good else 'FAIL'} pressed={x['pressed']} notice={x['notice']!r} collecting={x['collecting']} panelOpen={x['panelOpen']} key={x['panelKey']} phase={x['phase']} front={x['frontmostAfter']}")
     failed += not ok
