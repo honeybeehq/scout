@@ -523,10 +523,13 @@ enum NoteDrill {
                 let colors: ColorScheme = scheme == "light" ? .light : .dark
                 var row: [String: Any] = ["scheme": scheme, "focusBefore": NoteDrill.focus()]
                 let before = GlobalHotkey.lastPressTime
-                NoteDrill.post(.retiredWrittenMode)
-                try? await Task.sleep(for: .milliseconds(1500))
-                row["retiredFiredHotkey"] = GlobalHotkey.lastPressTime != before
-                row["retiredOpenedNote"] = notes.aim.isActive || notes.card.isOpen
+                var retired: [[String: Any]] = []
+                for old in [KeyShortcut.previousWrittenMode, .retiredWrittenMode] where old != notes.shortcut {
+                    NoteDrill.post(old)
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    retired.append(["pressed": old.label, "firedHotkey": GlobalHotkey.lastPressTime != before, "openedNote": notes.aim.isActive || notes.card.isOpen])
+                }
+                row["retired"] = retired
                 NoteDrill.post(notes.shortcut)
                 let opened = await NoteDrill.waitFor(3) { notes.aim.isActive || notes.card.isOpen }
                 row["pressed"] = notes.shortcut.label

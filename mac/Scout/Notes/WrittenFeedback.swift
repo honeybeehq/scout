@@ -53,6 +53,7 @@ final class WrittenFeedback {
     static let defaultShortcut = KeyShortcut.writtenMode
     private static let shortcutKey = "shortcut.writtenNote"
     private static let movedKey = "shortcut.writtenNote.movedOffOptionCommandX"
+    private static let movedToQKey = "shortcut.writtenNote.movedToControlOptionQ"
 
     let aim = NoteAim()
     @ObservationIgnored let card = NoteCardController()
@@ -95,21 +96,23 @@ final class WrittenFeedback {
             a?.keyCode == b.keyCode && a?.carbonModifiers == b.carbonModifiers
         }
         var saved = load(Self.shortcutKey)
-        if !defaults.bool(forKey: Self.movedKey) {
-            let retired = KeyShortcut.retiredWrittenMode
-            if saved == nil || same(saved, retired) {
+        if !defaults.bool(forKey: Self.movedToQKey) {
+            let upgrading = saved != nil || defaults.bool(forKey: Self.movedKey)
+            let current = saved ?? (defaults.bool(forKey: Self.movedKey) ? KeyShortcut.previousWrittenMode : KeyShortcut.retiredWrittenMode)
+            if same(current, .previousWrittenMode) || same(current, .retiredWrittenMode) {
                 let others = (["shortcut.startScouting"] + CanvasHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
                 if others.contains(where: { same($0, Self.defaultShortcut) }) {
-                    if let data = try? JSONEncoder().encode(retired) { defaults.set(data, forKey: Self.shortcutKey) }
-                    saved = retired
-                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", retired.label, Self.defaultShortcut.label)
-                } else if saved != nil {
+                    if let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: Self.shortcutKey) }
+                    saved = current
+                    NSLog("[scout-note] kept written notes on %@: another Scout shortcut uses %@", current.label, Self.defaultShortcut.label)
+                } else {
                     defaults.removeObject(forKey: Self.shortcutKey)
                     saved = nil
-                    NSLog("[scout-note] moved written notes from %@ to %@", retired.label, Self.defaultShortcut.label)
+                    if upgrading { NSLog("[scout-note] moved written notes from %@ to %@", current.label, Self.defaultShortcut.label) }
                 }
             }
             defaults.set(true, forKey: Self.movedKey)
+            defaults.set(true, forKey: Self.movedToQKey)
         }
         shortcut = saved ?? Self.defaultShortcut
     }

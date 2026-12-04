@@ -215,13 +215,13 @@ enum ClipboardDrill {
                 model.copyLastWalkthrough()
                 return ["action": "menu Copy", "ok": true]
             })
-            cases.append(await drill.check("⌃⌥N note", expect: .unchanged) {
+            cases.append(await drill.check("⌃⌥Q note", expect: .unchanged) {
                 var row = await drill.writtenNote()
                 row["ok"] = row["route"] as? String == "apiary" && (row["problem"] as? String ?? "").isEmpty
                 row["wantsSend"] = true
                 return row
             })
-            cases.append(await drill.check("⌃⌥N note to Clipboard only", expect: .drop) {
+            cases.append(await drill.check("⌃⌥Q note to Clipboard only", expect: .drop) {
                 var row = await drill.writtenNote(toClipboard: true)
                 row["ok"] = row["confirmation"] as? String == "On the clipboard"
                 return row
