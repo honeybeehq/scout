@@ -14,6 +14,7 @@ final class AimController {
     private(set) var hovered: Target?
     private(set) var pulses: [Pulse] = []
     private(set) var isAvailable = false
+    private(set) var notice: String?
 
     let ink = CaptureInk()
 
@@ -51,6 +52,12 @@ final class AimController {
         }
         isAvailable = tap.start()
         self.tap = isAvailable ? tap : nil
+    }
+
+    var tapDiagnostics: TapDiagnostics? { tap?.diagnostics }
+
+    func stallTap(for seconds: TimeInterval) {
+        tap?.stall(for: seconds)
     }
 
     func simulate(_ event: PinEventTap.Event) {

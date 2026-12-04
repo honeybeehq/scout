@@ -130,6 +130,9 @@ final class AppModel {
         if let directory = CanvasDrill.directory {
             Task { await CanvasDrill.run(model: self, into: directory) }
         }
+        if let directory = AimDrill.directory {
+            Task { await AimDrill.run(model: self, into: directory) }
+        }
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         picker.model.onCopy = { [weak self] intent in self?.copyFromPicker(intent) }

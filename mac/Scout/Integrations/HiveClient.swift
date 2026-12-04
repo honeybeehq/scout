@@ -64,7 +64,7 @@ nonisolated struct HiveClient: Sendable {
 
     static var defaultSocketPath: String {
         let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains(where: { $0.hasPrefix("--canvas-drill=") }) {
+        if arguments.contains(where: { $0.hasPrefix("--canvas-drill=") || $0.hasPrefix("--aim-drill=") }) {
             return arguments.first { $0.hasPrefix("--drill-hive-socket=") }.map { String($0.dropFirst("--drill-hive-socket=".count)) } ?? "/dev/null/hived.sock"
         }
         let environment = ProcessInfo.processInfo.environment

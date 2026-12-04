@@ -15,6 +15,8 @@ nonisolated final class PinEventTap: @unchecked Sendable {
     private let onEvent: @Sendable (Event) -> Void
     private let aiming = Atomic<Bool>(false)
     private let swallowingClick = Atomic<Bool>(false)
+    private let disabledByTimeout = Atomic<Int>(0)
+    private let disabledByUserInput = Atomic<Int>(0)
     private var tap: CFMachPort?
     private var runLoop: CFRunLoop?
     private var thread: Thread?
@@ -58,6 +60,20 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         thread = nil
     }
 
+    var diagnostics: TapDiagnostics {
+        TapDiagnostics(
+            enabled: tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false,
+            disabledByTimeout: disabledByTimeout.load(ordering: .relaxed),
+            disabledByUserInput: disabledByUserInput.load(ordering: .relaxed)
+        )
+    }
+
+    func stall(for seconds: TimeInterval) {
+        guard let runLoop else { return }
+        CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { Thread.sleep(forTimeInterval: seconds) }
+        CFRunLoopWakeUp(runLoop)
+    }
+
     func setAiming(_ active: Bool) {
         aiming.store(active, ordering: .releasing)
     }
@@ -65,6 +81,11 @@ nonisolated final class PinEventTap: @unchecked Sendable {
     func handle(_ type: CGEventType, _ event: CGEvent) -> Bool {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            if type == .tapDisabledByTimeout {
+                disabledByTimeout.add(1, ordering: .relaxed)
+            } else {
+                disabledByUserInput.add(1, ordering: .relaxed)
+            }
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         case .flagsChanged:
@@ -89,6 +110,16 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         default:
             return false
         }
+    }
+}
+
+nonisolated struct TapDiagnostics: Sendable {
+    var enabled: Bool
+    var disabledByTimeout: Int
+    var disabledByUserInput: Int
+
+    var json: [String: Any] {
+        ["enabled": enabled, "disabledByTimeout": disabledByTimeout, "disabledByUserInput": disabledByUserInput]
     }
 }
 
