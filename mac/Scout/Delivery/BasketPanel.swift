@@ -413,8 +413,11 @@ final class BasketPanelController {
     var onClosed: () -> Void = {}
     private var panel: PickerPanel?
 
-    init(keyable: Bool = true) {
+    let offset: CGFloat
+
+    init(keyable: Bool = true, offset: CGFloat = 0) {
         self.keyable = keyable
+        self.offset = offset
     }
     private var monitor: Any?
     private var closing: Task<Void, Never>?
@@ -459,7 +462,7 @@ final class BasketPanelController {
         closing?.cancel()
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
-        let origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18)
+        let origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()

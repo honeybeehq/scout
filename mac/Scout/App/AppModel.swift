@@ -22,7 +22,7 @@ final class AppModel {
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
-    let noticePanel = BasketPanelController(keyable: false)
+    let noticePanel = BasketPanelController(keyable: false, offset: 60)
     let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -882,16 +882,21 @@ final class AppModel {
             return
         }
         let locked = basketInFlight.union(basket.items.filter(\.isAttempted).map(\.id))
-        let lockedLine = locked.isEmpty ? "" : " · \(locked.count) sending or waiting to retry stay"
+        let stayingLocked = basket.items.filter { locked.contains($0.id) }.count
+        let saving = basketFinishing.count
+        var stay: [String] = []
+        if stayingLocked > 0 { stay.append("\(stayingLocked) sending or waiting to retry") }
+        if saving > 0 { stay.append(saving == 1 ? "1 still saving" : "\(saving) still saving") }
+        let lockedLine = stay.isEmpty ? "" : " · " + stay.joined(separator: ", ") + (stayingLocked + saving == 1 ? " stays" : " stay")
         guard basket.items.contains(where: { !locked.contains($0.id) }) else {
-            basketNotice(basket.items.isEmpty ? "Basket is empty" : "Nothing to empty\(lockedLine)", symbol: "tray", seconds: 3)
+            basketNotice(basket.items.isEmpty && saving == 0 ? "Basket is empty" : "Nothing to empty\(lockedLine)", symbol: "tray", seconds: 3)
             return
         }
         guard let emptied = basket.empty(keeping: locked) else {
             basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
             return
         }
-        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) {
+        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable) {
             basketPanel.close()
             review.hide()
         }
@@ -1006,7 +1011,7 @@ final class AppModel {
                 DeliveryLog.note("[scout-basket] couldn't save the Immediate request for %d still-saving recordings; it holds until Scout quits", held.count)
             }
         }
-        let staying = model.leftOut.count + model.unsorted.count
+        let stayingIDs = Set((model.leftOut + model.unsorted).map(\.id))
         let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
         basketInFlight.formUnion(ids)
         let viaApiary = basketViaApiary
@@ -1073,7 +1078,7 @@ final class AppModel {
             lines += result.failed.map { "Not sent to \($0.title): \($0.reason)" }
             if unfinished > 0 { lines.append(unfinished == 1 ? "1 is still finishing and stays in the basket" : "\(unfinished) are still finishing and stay in the basket") }
             if unsaved > 0 { lines.append(unsaved == 1 ? "1 couldn't be saved. It's in the menu to try again" : "\(unsaved) couldn't be saved. They're in the menu to try again") }
-            let stays = staying + unsorted
+            let stays = basket.items.filter { stayingIDs.contains($0.id) }.count + unsorted
             if stays > 0 { lines.append(stays == 1 ? "1 stays in the basket" : "\(stays) stay in the basket") }
             if lines.isEmpty { lines.append("Nothing was sent") }
             let caution = !result.failed.isEmpty || unfinished > 0 || unsaved > 0 || result.sent.isEmpty
