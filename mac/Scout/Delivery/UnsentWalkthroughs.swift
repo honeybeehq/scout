@@ -34,7 +34,7 @@ enum UnsentWalkthroughs {
             try JSONEncoder().encode(items).write(to: file, options: .atomic)
             return true
         } catch {
-            NSLog("[scout-safe-send] couldn't save the not-delivered list: %@", String(describing: error))
+            DeliveryLog.note("[scout-safe-send] couldn't save the not-delivered list: %@", String(describing: error))
             return false
         }
     }

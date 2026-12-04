@@ -2,16 +2,127 @@ import contextlib
 import fcntl
 import json
 import os
+import re
 import secrets
 import socket
 import sys
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 NAMESPACE = uuid.UUID("e0aaba76-1ff7-5558-a034-b585db29a50a")
-USAGE = "usage: serve.py <fixture.json> <run dir> [--no-context] [--no-handled]\n       serve.py --mark <run dir> <received|working|handled|dismissed> [dropId|last]"
+USAGE = "usage: serve.py <fixture.json> <run dir> [--no-context] [--no-handled] [--walkthroughs=<Scout walkthroughs folder>]\n       serve.py --mark <run dir> <received|working|handled|dismissed> [dropId|last]\n       serve.py --refuse <run dir> <kind:id> <code> <message>\n       serve.py --refuse <run dir> <kind:id> --lift"
+ENTRY = "walkthrough.json"
+TEXT = "walkthrough.md"
+MAX_ENTRY_BYTES = 4 * 1024 * 1024
+MAX_FILES = 1024
+MAX_DEPTH = 4
+ID_RE = re.compile(r"^wt_[0-9A-HJKMNP-TV-Z]{26}$")
+CONTROL = re.compile(r"[\u0000-\u001f\u007f]")
+
+
+class BundleError(Exception):
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
+
+    @property
+    def code(self):
+        return {"notFound": "bundleNotFound", "outsideRoot": "outsideRoot"}.get(self.reason, "bundleInvalid")
+
+
+def walk(folder, depth, count):
+    if depth > MAX_DEPTH:
+        raise BundleError("the bundle is nested too deeply")
+    for entry in os.scandir(folder):
+        if entry.is_symlink():
+            raise BundleError("the bundle contains a symbolic link")
+        count[0] += 1
+        if count[0] > MAX_FILES:
+            raise BundleError("the bundle holds too many files")
+        if entry.is_dir(follow_symlinks=False):
+            walk(entry.path, depth + 1, count)
+        elif not entry.is_file(follow_symlinks=False):
+            raise BundleError("the bundle contains something that is not a file")
+
+
+def bounded(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        info = None
+    if info is None or not os.path.isfile(path) or os.path.islink(path):
+        raise BundleError(f"{os.path.basename(path)} is missing")
+    if info.st_size > MAX_ENTRY_BYTES:
+        raise BundleError(f"{os.path.basename(path)} is too large")
+    return open(path, encoding="utf-8").read()
+
+
+def inside(root, path):
+    relative = os.path.relpath(path, root)
+    return relative != "." and not relative.startswith("..") and not os.path.isabs(relative)
+
+
+def listed(value, field):
+    if not isinstance(value, list):
+        raise BundleError(f"{field} is not a list")
+    return value
+
+
+def read_bundle(given_path, root):
+    if not isinstance(given_path, str) or not os.path.isabs(given_path) or CONTROL.search(given_path):
+        raise BundleError("not an absolute path")
+    found = os.path.exists(given_path)
+    if not found and not os.path.lexists(given_path):
+        raise BundleError("no walkthrough at that path", "notFound")
+    directory = found and os.path.isdir(given_path)
+    if not directory and os.path.basename(given_path) != ENTRY:
+        raise BundleError(f"pick the bundle folder or its {ENTRY}")
+    given = re.sub(r"/+$", "", given_path) if directory else os.path.dirname(given_path)
+    if given.endswith(".partial"):
+        raise BundleError("the walkthrough is still being written")
+    if directory and not os.path.lexists(os.path.join(given, ENTRY)):
+        raise BundleError(f"no {ENTRY} in that folder")
+    if not os.path.lexists(given):
+        raise BundleError("no walkthrough at that path")
+    if os.path.islink(given):
+        raise BundleError("the bundle is a symbolic link")
+    if not os.path.isdir(given):
+        raise BundleError(f"pick the bundle folder or its {ENTRY}")
+    real = os.path.realpath(given)
+    if not inside(os.path.realpath(root) if os.path.exists(root) else root, real):
+        raise BundleError(f"the bundle is outside Scout\u2019s folder ({root})", "outsideRoot")
+    walk(given, 1, [0])
+    try:
+        doc = json.loads(bounded(os.path.join(given, ENTRY)))
+    except BundleError:
+        raise
+    except (ValueError, UnicodeDecodeError):
+        raise BundleError(f"{ENTRY} is not JSON")
+    if not isinstance(doc, dict) or doc.get("schema") != "walkthrough.v1":
+        raise BundleError("not a walkthrough.v1 bundle")
+    walkthrough_id = doc.get("id")
+    if not isinstance(walkthrough_id, str) or not ID_RE.match(walkthrough_id):
+        raise BundleError("the walkthrough id is invalid")
+    if doc.get("status") not in ("ready", "partial"):
+        raise BundleError("the walkthrough is not finished")
+    duration = doc.get("duration")
+    if isinstance(duration, bool) or not isinstance(duration, int) or duration < 0 or duration > 2**53 - 1:
+        raise BundleError("the walkthrough has no duration")
+    listed((doc.get("transcript") if isinstance(doc.get("transcript"), dict) else {}).get("segments"), "transcript.segments")
+    listed(doc.get("frames"), "frames")
+    listed(doc.get("pointers"), "pointers")
+    listed(doc.get("drawings"), "drawings")
+    listed((doc.get("asks") if isinstance(doc.get("asks"), dict) else {}).get("items"), "asks.items")
+    text = bounded(os.path.join(given, TEXT))
+    header = re.match(r"^\[Attached walkthrough: (.+)\]$", text.split("\n", 1)[0])
+    if not header or header.group(1) not in (os.path.join(given, ENTRY), os.path.join(real, ENTRY)):
+        raise BundleError(f"{TEXT} names another folder")
+    if f'<walkthrough id="{walkthrough_id}"' not in text or "</walkthrough>" not in text:
+        raise BundleError(f"{TEXT} is not the walkthrough text form")
+    return {"id": walkthrough_id, "bundle": given}
 
 
 @contextlib.contextmanager
@@ -29,6 +140,21 @@ def ledger(folder):
             os.replace(temporary, path)
 
 
+if len(sys.argv) >= 2 and sys.argv[1] == "--refuse":
+    if len(sys.argv) not in (5, 6) or (len(sys.argv) == 5 and sys.argv[4] != "--lift"):
+        sys.exit(USAGE)
+    path = os.path.join(os.path.abspath(sys.argv[2]), "refuse.json")
+    refusals = json.load(open(path)) if os.path.exists(path) else {}
+    if sys.argv[4] == "--lift":
+        refusals.pop(sys.argv[3], None)
+    else:
+        refusals[sys.argv[3]] = {"code": sys.argv[4], "message": sys.argv[5]}
+    with open(path + ".tmp", "w") as out:
+        json.dump(refusals, out)
+    os.replace(path + ".tmp", path)
+    print(json.dumps(refusals))
+    sys.exit(0)
+
 if len(sys.argv) >= 2 and sys.argv[1] == "--mark":
     if len(sys.argv) not in (4, 5) or sys.argv[3] not in ("received", "working", "handled", "dismissed"):
         sys.exit(USAGE)
@@ -44,12 +170,16 @@ if len(sys.argv) >= 2 and sys.argv[1] == "--mark":
     sys.exit(0)
 
 flags = sys.argv[3:]
-if len(sys.argv) < 3 or any(flag not in ("--no-context", "--no-handled") for flag in flags):
+if len(sys.argv) < 3 or any(flag not in ("--no-context", "--no-handled") and not flag.startswith("--walkthroughs=") for flag in flags):
     sys.exit(USAGE)
 fixture = json.load(open(sys.argv[1]))
 context = "--no-context" not in flags
 handled = "--no-handled" not in flags
 run = os.path.abspath(sys.argv[2])
+scout_root = next((flag.split("=", 1)[1] for flag in flags if flag.startswith("--walkthroughs=")), os.path.join(os.path.dirname(run), "data", "walkthroughs"))
+accepted = OrderedDict()
+KEPT_DELIVERIES = 256
+delivering = threading.Lock()
 os.makedirs(run, exist_ok=True)
 apiary_path = os.path.join(run, "apiary.sock")
 hive_path = os.path.join(run, "hived.sock")
@@ -118,6 +248,61 @@ def payload(params, title):
     return out
 
 
+def deliver(params):
+    params = params if isinstance(params, dict) else {}
+    target = params.get("target", {}) if isinstance(params.get("target"), dict) else {}
+    key = f"{target.get('kind')}:{target.get('id')}"
+    title = next((row["title"] for row in targets if row["kind"] == target.get("kind") and row["id"] == target.get("id")), "")
+    delivery_id = params.get("deliveryId")
+    if not isinstance(delivery_id, str) or not 0 < len(delivery_id) <= 256 or CONTROL.search(delivery_id):
+        return False, {"code": "badRequest", "message": "deliveryId must be a non-empty string of at most 256 characters"}
+    drop_id = str(uuid.uuid5(NAMESPACE, delivery_id))
+    if params.get("dropId", drop_id) != drop_id:
+        return False, {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}
+    if delivery_id in accepted:
+        log.write(f"apiary deliver {key} deduped {delivery_id}\n")
+        deliveries.write(f"{round(time.time() * 1000)} DEDUPED {key} {params.get('mode')} {title} {delivery_id}\n")
+        return True, accepted[delivery_id]
+    if params.get("mode") not in ("paste", "send"):
+        return False, {"code": "badRequest", "message": "mode must be paste or send"}
+    try:
+        read_bundle(params.get("bundlePath"), scout_root)
+    except BundleError as refusal:
+        log.write(f"apiary deliver {key} refused {refusal.code}: {refusal}\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {refusal.code}: {refusal} ({params.get('bundlePath')})\n")
+        return False, {"code": refusal.code, "message": str(refusal)}
+    if target.get("kind") not in ("session", "champion", "project", "proof"):
+        return False, {"code": "badRequest", "message": f"target kind {target.get('kind')} is not supported"}
+    if target.get("kind") == "proof" and params.get("mode") != "paste":
+        return False, {"code": "badRequest", "message": "a walkthrough reaches a proof review with mode paste; the review goes out with Accept or Request changes"}
+    if target.get("kind") != "proof" and not title:
+        return False, {"code": "targetGone", "message": "That chat is gone."}
+    refusals_path = os.path.join(run, "refuse.json")
+    forced = (json.load(open(refusals_path)) if os.path.exists(refusals_path) else {}).get(key)
+    if forced:
+        log.write(f"apiary deliver {key} forced refusal {forced['code']}\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {forced['code']}: {forced['message']} ({params.get('bundlePath')})\n")
+        return False, forced
+    if key in fixture.get("failDeliver", []):
+        log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} refused\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+        return False, {"code": "deliveryFailed", "message": f"Apiary couldn't deliver to {title} right now."}
+    log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+    payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
+    saved = payload(params, title)
+    deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title} {saved}\n")
+    result = {"accepted": True, "deliveryId": delivery_id, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}, "mode": params.get("mode"), "messageId": drop_id}
+    if handled:
+        with ledger(run) as drops:
+            drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
+        result["dropId"] = drop_id
+        log.write(f"apiary drop {drop_id} received\n")
+    accepted[delivery_id] = result
+    while len(accepted) > KEPT_DELIVERIES:
+        accepted.popitem(last=False)
+    return True, result
+
+
 def lines(conn):
     buffer = b""
     while True:
@@ -153,28 +338,12 @@ def apiary(conn):
             stack = fixture.get("pointAt")
             result = {"hit": bool(stack), "stack": stack or [], "staleWindows": False}
         elif verb == "deliver":
-            params = request.get("params", {})
-            target = params.get("target", {})
-            title = next((row["title"] for row in targets if row["kind"] == target.get("kind") and row["id"] == target.get("id")), "")
-            if f"{target.get('kind')}:{target.get('id')}" in fixture.get("failDeliver", []):
-                log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} refused\n")
-                deliveries.write(f"{round(time.time() * 1000)} REFUSED {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "deliveryFailed", "message": f"Apiary couldn't deliver to {title} right now."}})
+            with delivering:
+                ok, value = deliver(request.get("params", {}))
+            if not ok:
+                send(conn, {"id": request["id"], "ok": False, "error": value})
                 continue
-            log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
-            payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
-            saved = payload(params, title)
-            deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title} {saved}\n")
-            result = {"target": {"title": title}} if title else {}
-            if handled and isinstance(params.get("deliveryId"), str):
-                drop_id = str(uuid.uuid5(NAMESPACE, params["deliveryId"]))
-                if params.get("dropId", drop_id) != drop_id:
-                    send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}})
-                    continue
-                with ledger(run) as drops:
-                    drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
-                result["dropId"] = drop_id
-                log.write(f"apiary drop {drop_id} received\n")
+            result = value
         elif verb == "listDrops" and handled:
             ids = request.get("params", {}).get("ids")
             if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):
