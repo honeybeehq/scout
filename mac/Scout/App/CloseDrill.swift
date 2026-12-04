@@ -31,6 +31,11 @@ enum CloseDrill {
         return (CGPoint(x: frame.midX, y: height - frame.midY), diagnosis, under == window.windowNumber)
     }
 
+    private static func moveClear(_ probe: String) {
+        guard let window = ScreenProbes.view(probe)?.window, let visible = window.screen?.visibleFrame else { return }
+        window.setFrameOrigin(NSPoint(x: visible.minX + 40, y: visible.minY + 40))
+    }
+
     private static func click(_ probe: String) async -> [String: Any] {
         guard let first = target(probe) else { return ["found": false, "probe": ScreenProbes.state(probe)] }
         let source = CGEventSource(stateID: .hidSystemState)
@@ -172,7 +177,8 @@ enum CloseDrill {
             }
             if model.preferences.immediateShortcut.isEmptyBasketKey {
                 row["chord"] = "skipped: Send now is ⌘⌫, so the Empty button was clicked"
-                row["firstEmptyClick"] = await click("basket-empty")
+                moveClear("basket-empty")
+            row["firstEmptyClick"] = await click("basket-empty")
             } else {
                 row["chord"] = "⌘⌫"
                 NoteDrill.post(KeyShortcut(keyCode: 51, carbonModifiers: UInt32(cmdKey), key: "⌫"))
@@ -188,6 +194,7 @@ enum CloseDrill {
             row["copiesAfterUndo"] = copies()
             _ = await waitFor(3) { !model.noticePanel.isOpen }
             _ = await openBasket()
+            moveClear("basket-empty")
             row["emptyClick"] = await click("basket-empty")
             row["afterEmptyClick"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
             _ = await waitFor(8) { !model.noticePanel.isOpen }
