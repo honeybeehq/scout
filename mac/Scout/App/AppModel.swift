@@ -1580,6 +1580,10 @@ final class AppModel {
         if !Self.rendersOnly { hotkeys.registerAll() }
         canvas.onSend = { [weak self] output in self?.sendCanvas(output) }
         canvas.openNote = { [weak self] in self?.notes.openDraftID }
+        canvas.onNoteEnter = { [weak self] in self?.notes.yieldToCanvas() }
+        canvas.reserveNote = { [weak self] in self?.notes.reserve() }
+        notes.drawShortcut = { [weak self] in self?.slotHotkeys?.shortcut(.screen).label }
+        canvas.onLeave = { [weak self] in self?.notes.canvasLeft() }
         canvas.onAddToNote = { [weak self] output, items, draftID in
             guard let self else { return false }
             let groups = Dictionary(grouping: output.walkthrough.frames) { $0.display ?? "drawing" }

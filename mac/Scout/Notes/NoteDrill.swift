@@ -80,6 +80,8 @@ enum NoteDrill {
             report["conflict"] = await drill.conflict()
         case "keys":
             report["keys"] = await drill.keys()
+        case "card":
+            report["card"] = await drill.cardLayouts()
         default:
             report["error"] = "unknown scenario"
         }
@@ -337,6 +339,35 @@ enum NoteDrill {
             row["send"] = await sendThroughPicker(name)
             row["focusAfter"] = NoteDrill.focus()
             return row
+        }
+
+        func cardLayouts() async -> [String: Any] {
+            var rows: [String: Any] = [:]
+            let image = output.appendingPathComponent("sample.png")
+            let size = CGSize(width: 320, height: 200)
+            let picture = NSImage(size: size, flipped: false) { rect in
+                NSColor.systemGray.setFill()
+                rect.fill()
+                NSColor.white.setFill()
+                NSBezierPath(roundedRect: rect.insetBy(dx: 60, dy: 60), xRadius: 8, yRadius: 8).fill()
+                return true
+            }
+            if let tiff = picture.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { try? png.write(to: image) }
+            for scheme in NoteDrill.schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                for count in [1, 3, 7] {
+                    notes.discardDraft()
+                    let inputs = (0..<count).map { index in
+                        NoteCaptureInput(image: image, label: "Area \(index + 1)", mark: CGRect(x: 200 + index * 90, y: 300, width: 80, height: 50), kind: .region)
+                    }
+                    notes.compose(inputs, text: count == 7 ? "The spacing between these cards drifts on narrow windows and the last one wraps under the toolbar" : nil)
+                    try? await Task.sleep(for: .milliseconds(700))
+                    shotCard("\(scheme)-\(count)")
+                    rows["\(scheme)-\(count)"] = ["captures": notes.captures.count, "card": notes.card.windowState]
+                }
+                notes.discardDraft()
+            }
+            return rows
         }
 
         func oneLine() async -> [String: Any] {

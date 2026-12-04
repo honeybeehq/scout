@@ -11,10 +11,8 @@ nonisolated final class ContextTracker: @unchecked Sendable {
     private var pending: (context: AppContext, since: SessionTime)?
     private var webAreas: [pid_t: AXElement] = [:]
     private var searchedWindows: [String: Date] = [:]
-    private var enabledManualAccessibility: Set<pid_t> = []
 
     static let ignoredBundleIDs: Set<String> = ["com.apple.loginwindow", "com.apple.ScreenSaver.Engine", "com.apple.dock", "com.apple.controlcenter", "com.apple.notificationcenterui"]
-    static let chromiumBundlePrefixes = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser", "com.vivaldi", "org.chromium", "com.operasoftware"]
 
     init(clock: SessionClock, onChange: @escaping @Sendable (ContextChange) -> Void) {
         self.clock = clock
@@ -82,18 +80,7 @@ nonisolated final class ContextTracker: @unchecked Sendable {
     }
 
     private func enableWebAccessibilityIfNeeded(for app: NSRunningApplication, element: AXElement) {
-        guard !enabledManualAccessibility.contains(app.processIdentifier),
-              let bundleID = app.bundleIdentifier,
-              Self.chromiumBundlePrefixes.contains(where: bundleID.hasPrefix) || isElectron(app)
-        else { return }
-        element.setBool("AXManualAccessibility", true)
-        enabledManualAccessibility.insert(app.processIdentifier)
-    }
-
-    private func isElectron(_ app: NSRunningApplication) -> Bool {
-        guard let bundleURL = app.bundleURL else { return false }
-        let framework = bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework")
-        return FileManager.default.fileExists(atPath: framework.path)
+        WebAccessibility.enable(app.processIdentifier)
     }
 
     static func displayLocation(_ url: URL) -> String? {

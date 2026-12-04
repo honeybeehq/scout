@@ -90,6 +90,10 @@ final class NoteCardController {
         notes?.focusToken += 1
     }
 
+    func setAboveAim(_ above: Bool) {
+        panel?.level = above ? NSWindow.Level(rawValue: NoteAim.level.rawValue + 1) : .floating
+    }
+
     func hide() {
         stopListening()
         panel?.orderOut(nil)
@@ -213,7 +217,7 @@ struct NoteCardView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
             }
-            TextField(notes.captures.isEmpty ? "What should change? One line is enough" : "What's wrong here? One line is enough", text: $notes.text, axis: .vertical)
+            TextField("", text: $notes.text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .foregroundStyle(Palette.text)
@@ -222,6 +226,19 @@ struct NoteCardView: View {
                 .disabled(notes.isSending)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                .overlay(alignment: .topLeading) {
+                    if notes.text.isEmpty {
+                        Text(notes.captures.isEmpty ? "What should change? One line is enough" : "What's wrong here? One line is enough")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Palette.textTertiary)
+                            .lineLimit(1)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(notes.captures.isEmpty ? "What should change?" : "What's wrong here?")
             if let problem = notes.problem {
                 problemLine(problem)
             }
@@ -238,25 +255,59 @@ struct NoteCardView: View {
 
     private var captures: some View {
         HStack(alignment: .center, spacing: 8) {
-            ForEach(Array(notes.captures.enumerated()), id: \.element.id) { index, capture in
-                NoteThumb(capture: capture, number: index + 1, image: notes.thumbnail(capture)) {
-                    notes.remove(capture)
+            ScrollViewReader { reader in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        let order = notes.orderedIDs()
+                        ForEach(Array(order.enumerated()), id: \.element) { index, id in
+                            if let capture = notes.captures.first(where: { $0.id == id }) {
+                                NoteThumb(capture: capture, number: index + 1, image: notes.thumbnail(capture)) {
+                                    notes.remove(capture)
+                                }
+                                .id(id)
+                            } else {
+                                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                                    .fill(Palette.fillRaised)
+                                    .frame(width: 64, height: 42)
+                                    .overlay(ProgressView().controlSize(.small))
+                                    .overlay(alignment: .bottomLeading) {
+                                        Text("\(index + 1)")
+                                            .font(.system(size: 9.5, weight: .heavy).monospacedDigit())
+                                            .foregroundStyle(Palette.onAccent)
+                                            .frame(width: 15, height: 15)
+                                            .background(Palette.accent, in: .rect(cornerRadius: 3, style: .continuous))
+                                            .padding(3)
+                                    }
+                                    .id(id)
+                            }
+                        }
+                        if notes.capturing, order.allSatisfy({ id in notes.captures.contains { $0.id == id } }) {
+                            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                                .fill(Palette.fillRaised)
+                                .frame(width: 64, height: 42)
+                                .overlay(ProgressView().controlSize(.small))
+                                .id("capturing")
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.trailing, 6)
                 }
+                .scrollClipDisabled(false)
+                .frame(maxWidth: 4 * 72 + 6)
+                .fixedSize(horizontal: true, vertical: false)
+                .onChange(of: notes.captures.count) { reader.scrollTo(notes.capturing ? "capturing" : notes.captures.last?.id, anchor: .trailing) }
+                .onChange(of: notes.capturing) { reader.scrollTo(notes.capturing ? "capturing" : notes.captures.last?.id, anchor: .trailing) }
             }
-            if notes.capturing {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(Palette.fillRaised)
-                    .frame(width: 64, height: 42)
-                    .overlay(ProgressView().controlSize(.small))
+            if !notes.aim.isActive {
+                Button { notes.addCapture() } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 30, height: 42)
+                }
+                .buttonStyle(QuietButtonStyle())
+                .help("Add a capture (\(notes.shortcut.label))")
+                .accessibilityLabel("Add a capture")
             }
-            Button { notes.addCapture() } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 30, height: 42)
-            }
-            .buttonStyle(QuietButtonStyle())
-            .help("Add a capture (\(notes.shortcut.label))")
-            .accessibilityLabel("Add a capture")
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 3) {
                 if let proof = notes.proofLine {
@@ -300,10 +351,15 @@ struct NoteCardView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint(notes.immediateShortcut().label, "Immediate")
-                    hint(notes.shortcut.label, "Capture")
+                    hint(notes.shortcut.label, notes.aim.isActive ? "Select" : "Capture")
+                    if let draw = notes.drawShortcut() { hint(draw, "Draw") }
                 }
                 HStack(spacing: 12) {
-                    hint(notes.immediateShortcut().label, "Immediate")
+                    hint(notes.shortcut.label, notes.aim.isActive ? "Select" : "Capture")
+                    if let draw = notes.drawShortcut() { hint(draw, "Draw") }
+                }
+                HStack(spacing: 12) {
+                    hint(notes.shortcut.label, notes.aim.isActive ? "Select" : "Capture")
                 }
             }
             .layoutPriority(1)
@@ -311,12 +367,13 @@ struct NoteCardView: View {
             CloseButton(probe: "note") { notes.close() }
             Button { notes.send(immediate: false) } label: {
                 HStack(spacing: 6) {
-                    Text(notes.basketIsOn() ? "Drop" : "Send…")
+                    Text(notes.queuedSend != nil ? "Sending…" : notes.basketIsOn() ? "Drop" : "Send…")
                     KeyHint("↩", emphasized: true)
                 }
             }
             .buttonStyle(PrimaryButtonStyle(large: false))
-            .disabled(notes.isEmpty || notes.capturing)
+            .disabled(notes.isEmpty && !notes.capturing)
+            .fixedSize()
         }
         .padding(.leading, 16)
         .padding(.trailing, 10)
