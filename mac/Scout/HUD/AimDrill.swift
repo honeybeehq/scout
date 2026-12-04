@@ -15,7 +15,7 @@ enum AimDrill {
     private static var audio: URL? { CanvasDrill.argument("aim-audio").map(URL.init(fileURLWithPath:)) }
 
     enum Pattern: String {
-        case deliberate, quick, quickest, moveWhileHeld, burst, alreadyHeld, chord, stalled, secure, ownWindow, idle
+        case deliberate, quick, quickest, moveWhileHeld, burst, flaglessMouse, alreadyHeld, chord, stalled, secure, ownWindow, idle
     }
 
     private struct Attempt {
@@ -98,6 +98,7 @@ enum AimDrill {
 
         await apps(safari: safari)
         await burst(safari: safari)
+        await flaglessMouse(safari: safari)
         await scoutPanelKey(safari: safari)
         await chords(safari: safari)
         await stalledTap(safari: safari)
@@ -207,6 +208,23 @@ enum AimDrill {
         }
         HID.modifier(kVK_Option, flags: [], down: false)
         await pause(400)
+    }
+
+    private static func flaglessMouse(safari: NSRunningApplication) async {
+        await activate(safari)
+        for (index, point) in targets(in: safari).dropFirst(5).prefix(4).enumerated() {
+            var row = Attempt(scenario: "flaglessMouse", app: "Safari", pattern: .flaglessMouse, point: point, expectPin: true)
+            row.note = "⌥ held, mouse events posted without modifier flags, as remote-control tools do"
+            HID.move(to: point)
+            await pause(150)
+            row.frontBefore = front()
+            HID.modifier(kVK_Option, flags: .maskAlternate, down: true)
+            await pause(index.isMultiple(of: 2) ? 450 : 90)
+            await press(&row, flags: [])
+            HID.modifier(kVK_Option, flags: [], down: false)
+            await settle(&row)
+            attempts.append(row)
+        }
     }
 
     private static func scoutPanelKey(safari: NSRunningApplication) async {
