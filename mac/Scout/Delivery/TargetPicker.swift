@@ -611,9 +611,13 @@ struct PickerKey {
     }
 }
 
-final class PickerPanel: NSPanel {
+class PickerPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+}
+
+final class NoticePanel: PickerPanel {
+    override var canBecomeKey: Bool { false }
 }
 
 struct TargetPickerView: View {
@@ -660,6 +664,10 @@ struct TargetPickerView: View {
                 }
                 Spacer(minLength: 8)
                 badge
+                if model.pending == nil, !model.delivering {
+                    CloseButton(label: isNote ? "Back to note" : "Close", probe: "picker") { model.onDismiss?() }
+                        .padding(.trailing, -8)
+                }
             }
             summary
                 .font(Typography.callout)
@@ -999,11 +1007,9 @@ struct TargetPickerView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("⇥", "Next group")
-                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
-                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
             }
@@ -1066,6 +1072,10 @@ struct TargetPickerView: View {
                 .font(.system(size: 13, weight: .medium))
                 .lineLimit(2)
             Spacer(minLength: 0)
+            if model.confirmation != nil {
+                CloseButton(label: "Dismiss", showsKey: false, probe: "picker-confirmation") { model.onDismiss?() }
+                    .padding(.trailing, -8)
+            }
         }
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

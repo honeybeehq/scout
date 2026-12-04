@@ -20,8 +20,8 @@ bridge=""
 rm -rf "$out"
 mkdir -p "$out"
 touch "$out/.note-drill"
-frontmost() { osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true'; }
-if ! front="$(frontmost)" || [[ -z "$front" ]]; then echo "can't read the frontmost app; allow System Events automation" >&2; exit 1; fi
+frontmost() { lsappinfo info -only bundleid "$(lsappinfo front)" | awk -F'"' '/CFBundleIdentifier/ { print $4 }'; }
+if ! front="$(frontmost)" || [[ -z "$front" ]]; then echo "can't read the frontmost app" >&2; exit 1; fi
 echo "$front" > "$out/frontmost-before.txt"
 had_defaults=0
 if defaults read "$bid" >/dev/null 2>&1; then
@@ -43,7 +43,7 @@ restore() {
   rm -f "$out/defaults-after.plist"
   defaults export "$bid" "$out/defaults-after.plist" 2>/dev/null || true
   if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
-  if [[ -n "$front" ]]; then osascript -e "tell application id \"$front\" to activate" 2>/dev/null || true; fi
+  if [[ -n "$front" ]]; then open -b "$front" 2>/dev/null || true; fi
   sleep 1
   frontmost > "$out/frontmost-after.txt" 2>/dev/null || true
   if [[ -n "$bridge" ]]; then kill "$bridge" 2>/dev/null || true; fi

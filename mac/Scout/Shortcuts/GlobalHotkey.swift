@@ -30,7 +30,12 @@ struct KeyShortcut: Codable, Equatable {
         return flags
     }
 
+    var isEmptyBasketKey: Bool {
+        keyCode == UInt32(kVK_Delete) && modifierFlags == .command
+    }
+
     var isReservedInPicker: Bool {
+        if isEmptyBasketKey { return true }
         let flags = modifierFlags
         let editing = [kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Q, kVK_ANSI_W].contains(Int(keyCode))
         return (flags == .command || flags == [.command, .shift]) && editing || [kVK_Escape, kVK_Tab, kVK_UpArrow, kVK_DownArrow].contains(Int(keyCode))

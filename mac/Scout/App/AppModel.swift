@@ -22,7 +22,7 @@ final class AppModel {
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
-    let noticePanel = BasketPanelController()
+    let noticePanel = BasketPanelController(keyable: false, offset: 60)
     let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -199,6 +199,9 @@ final class AppModel {
         }
         if let output = NoteDrill.output {
             Task { await NoteDrill.run(model: self, output: output) }
+        }
+        if let output = CloseDrill.output {
+            Task { await CloseDrill.run(model: self, output: output) }
         }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
@@ -762,6 +765,8 @@ final class AppModel {
             sendBatch(groups, intent: intent, automatic: automatic)
         }
         model.onClose = { [weak self] in self?.basketPanel.close() }
+        model.onEmpty = { [weak self] in self?.emptyBasket() }
+        noticePanel.onClosed = { [weak self] in self?.undoableEmpties = [] }
         model.onReview = { [weak self] in
             guard let self else { return }
             model.undo()
@@ -858,11 +863,72 @@ final class AppModel {
         openBasket()
     }
 
-    private func basketNotice(_ text: String, symbol: String) {
-        noticePanel.model.showNotice(text, symbol: symbol)
+    private func basketNotice(_ text: String, symbol: String, action: String? = nil, seconds: Double = 1.4, run: (() -> Void)? = nil) {
+        if action == nil, noticePanel.isOpen, noticePanel.model.showsAction {
+            NSLog("[scout-basket] kept the Undo notice up instead of: %@", text)
+            return
+        }
+        noticePanel.model.onClose = { [weak self] in self?.noticePanel.close() }
+        noticePanel.model.showNotice(text, symbol: symbol, action: action, closable: action != nil || seconds > 2, run: run)
         noticePanel.open(takingKeys: false)
         noticePanel.resize()
-        noticePanel.close(after: .milliseconds(1400))
+        noticePanel.close(after: .milliseconds(Int(seconds * 1000)))
+    }
+
+    func emptyBasket() {
+        let review = basketPanel.model
+        guard review.pending == nil else {
+            basketNotice("The basket is about to send. Undo or wait, then empty it.", symbol: "tray.and.arrow.up", seconds: 3)
+            return
+        }
+        let locked = basketInFlight.union(basket.items.filter(\.isAttempted).map(\.id))
+        let stayingLocked = basket.items.filter { locked.contains($0.id) }.count
+        let saving = basketFinishing.count
+        var stay: [String] = []
+        if stayingLocked > 0 { stay.append("\(stayingLocked) sending or waiting to retry") }
+        if saving > 0 { stay.append(saving == 1 ? "1 still saving" : "\(saving) still saving") }
+        let lockedLine = stay.isEmpty ? "" : " · " + stay.joined(separator: ", ") + (stayingLocked + saving == 1 ? " stays" : " stay")
+        guard basket.items.contains(where: { !locked.contains($0.id) }) else {
+            basketNotice(basket.items.isEmpty && saving == 0 ? "Basket is empty" : "Nothing to empty\(lockedLine)", symbol: "tray", seconds: 3)
+            return
+        }
+        guard let emptied = basket.empty(keeping: locked) else {
+            basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
+            return
+        }
+        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable && !basket.items.contains(where: { basketRetryIDs.contains($0.id) })) {
+            basketPanel.close()
+            review.hide()
+        }
+        scheduleQuietSend()
+        undoableEmpties = noticePanel.isOpen && noticePanel.model.showsAction ? undoableEmpties + [emptied] : [emptied]
+        let total = undoableEmpties.reduce(0) { $0 + $1.items.count }
+        let count = total == 1 ? "1 capture" : "\(total) captures"
+        basketNotice("Emptied \(count)\(lockedLine)", symbol: "tray", action: "Undo", seconds: 6) { [weak self] in
+            self?.undoEmpty()
+        }
+    }
+
+    @ObservationIgnored private var undoableEmpties: [Basket.Emptied] = []
+    @ObservationIgnored private var basketRetryIDs: Set<String> = []
+
+    private func undoEmpty() {
+        let empties = undoableEmpties
+        undoableEmpties = []
+        noticePanel.model.hide()
+        let failed = empties.reversed().filter { !basket.restore($0) }
+        scheduleQuietSend()
+        let review = basketPanel.model
+        let reopen = basketPanel.isOpen && review.pending == nil && (review.phase == .ready || isResolving(review.phase))
+        if reopen {
+            basketPanel.close()
+            review.hide()
+        }
+        if let first = failed.first {
+            basketNotice("Scout couldn't put them all back. They're saved in \(first.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
+        } else {
+            basketNotice(reopen ? "Back in the basket · \(basket.count) · open Review again to see them" : "Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill", seconds: reopen ? 4 : 1.4)
+        }
     }
 
     func openBasket() {
@@ -946,7 +1012,7 @@ final class AppModel {
                 DeliveryLog.note("[scout-basket] couldn't save the Immediate request for %d still-saving recordings; it holds until Scout quits", held.count)
             }
         }
-        let staying = model.leftOut.count + model.unsorted.count
+        let stayingIDs = Set((model.leftOut + model.unsorted).map(\.id))
         let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
         basketInFlight.formUnion(ids)
         let viaApiary = basketViaApiary
@@ -1013,10 +1079,11 @@ final class AppModel {
             lines += result.failed.map { "Not sent to \($0.title): \($0.reason)" }
             if unfinished > 0 { lines.append(unfinished == 1 ? "1 is still finishing and stays in the basket" : "\(unfinished) are still finishing and stay in the basket") }
             if unsaved > 0 { lines.append(unsaved == 1 ? "1 couldn't be saved. It's in the menu to try again" : "\(unsaved) couldn't be saved. They're in the menu to try again") }
-            let stays = staying + unsorted
+            let stays = basket.items.filter { stayingIDs.contains($0.id) }.count + unsorted
             if stays > 0 { lines.append(stays == 1 ? "1 stays in the basket" : "\(stays) stay in the basket") }
             if lines.isEmpty { lines.append("Nothing was sent") }
             let caution = !result.failed.isEmpty || unfinished > 0 || unsaved > 0 || result.sent.isEmpty
+            basketRetryIDs = result.failed.isEmpty ? [] : Set(basket.items.map(\.id)).intersection(ids)
             model.finish(lines.joined(separator: ". "), caution: caution, retry: !result.failed.isEmpty)
             basketPanel.open(takingKeys: false)
             basketPanel.resize()

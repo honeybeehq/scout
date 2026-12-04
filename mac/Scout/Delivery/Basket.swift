@@ -152,6 +152,96 @@ final class Basket {
         return true
     }
 
+    struct Emptied {
+        var copy: URL
+        var items: [BasketItem]
+        var kept: Int
+        var order: [String]
+    }
+
+    private struct EmptiedCopy: Codable {
+        var emptiedAt: Date
+        var items: [BasketItem]
+    }
+
+    nonisolated static func emptiedFolder(beside file: URL = Basket.file) -> URL {
+        file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true).appendingPathComponent("Emptied", isDirectory: true)
+    }
+
+    nonisolated static func withLock<T>(beside file: URL, _ body: () -> T) -> T? {
+        let folder = file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let descriptor = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR, 0o644)
+        guard descriptor >= 0 else {
+            NSLog("[scout-basket] couldn't open the basket lock: errno %d", errno)
+            return nil
+        }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX) == 0 else {
+            NSLog("[scout-basket] couldn't take the basket lock: errno %d", errno)
+            return nil
+        }
+        defer { flock(descriptor, LOCK_UN) }
+        return body()
+    }
+
+    func empty(keeping locked: Set<String>) -> Emptied? {
+        guard let file else { return nil }
+        return Self.withLock(beside: file) { emptyLocked(keeping: locked) } ?? nil
+    }
+
+    @discardableResult
+    func restore(_ emptied: Emptied) -> Bool {
+        guard let file else { return false }
+        return Self.withLock(beside: file) { restoreLocked(emptied) } ?? false
+    }
+
+    private func emptyLocked(keeping locked: Set<String>) -> Emptied? {
+        let removed = items.filter { !locked.contains($0.id) }
+        guard !removed.isEmpty, let file else { return nil }
+        let folder = Self.emptiedFolder(beside: file)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime]
+        let copy = folder.appendingPathComponent("\(formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString.prefix(8)).json")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(EmptiedCopy(emptiedAt: Date(), items: removed)).write(to: copy, options: .atomic)
+        } catch {
+            NSLog("[scout-basket] couldn't keep a copy before emptying: %@", error.localizedDescription)
+            return nil
+        }
+        let before = items
+        items.removeAll { item in removed.contains { $0.id == item.id } }
+        guard save() else {
+            items = before
+            try? FileManager.default.removeItem(at: copy)
+            return nil
+        }
+        NSLog("[scout-basket] emptied %d, kept %d sending or waiting to retry, copy at %@", removed.count, items.count, copy.path)
+        return Emptied(copy: copy, items: removed, kept: items.count, order: before.map(\.id))
+    }
+
+    private func restoreLocked(_ emptied: Emptied) -> Bool {
+        let before = items
+        let returning = emptied.items.filter { item in !items.contains { $0.id == item.id } }
+        let rank = Dictionary(emptied.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        items = (items + returning).enumerated().sorted { a, b in
+            let ra = rank[a.element.id] ?? Int.max, rb = rank[b.element.id] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
+        guard save() else {
+            items = before
+            return false
+        }
+        do {
+            try FileManager.default.removeItem(at: emptied.copy)
+        } catch {
+            NSLog("[scout-basket] put them back but couldn't remove the copy %@: %@", emptied.copy.path, error.localizedDescription)
+        }
+        NSLog("[scout-basket] put %d back after emptying", returning.count)
+        return true
+    }
+
     func remove(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
         items.removeAll { ids.contains($0.id) }
@@ -229,9 +319,57 @@ final class Basket {
         return result
     }
 
-    nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
-        guard let data = try? Data(contentsOf: file), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
-        return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
+    nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String]? {
+        func missing(_ error: Error) -> Bool {
+            let error = error as NSError
+            return (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT))
+                || ((error.userInfo[NSUnderlyingErrorKey] as? NSError).map { $0.domain == NSPOSIXErrorDomain && $0.code == Int(ENOENT) } ?? false)
+        }
+        func paths(_ url: URL) -> [String]? {
+            let data: Data
+            do {
+                data = try Data(contentsOf: url)
+            } catch {
+                return missing(error) ? [] : nil
+            }
+            guard let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [Any] else { return nil }
+            var found: [String] = []
+            for item in items {
+                guard let item = item as? [String: Any], let capture = item["capture"] as? [String: Any] else { return nil }
+                if let bundle = capture["bundlePath"] {
+                    guard let bundle = bundle as? String else { return nil }
+                    found.append(bundle)
+                }
+                guard let media = capture["media"] as? [Any] else { return nil }
+                for entry in media {
+                    guard let entry = entry as? [String: Any], let path = entry["path"] as? String else { return nil }
+                    found.append(path)
+                }
+            }
+            return found
+        }
+        return withLock(beside: file) { () -> [String]? in
+            let copies: [URL]
+            do {
+                copies = try FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }
+            } catch {
+                guard missing(error) else {
+                    NSLog("[scout-basket] couldn't list the emptied copies: %@", error.localizedDescription)
+                    return nil
+                }
+                copies = []
+            }
+            var all: [String] = []
+            for url in [file] + copies {
+                guard let found = paths(url) else {
+                    NSLog("[scout-basket] couldn't read %@", url.path)
+                    return nil
+                }
+                all += found
+            }
+            return all
+        } ?? nil
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

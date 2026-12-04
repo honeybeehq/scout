@@ -117,6 +117,100 @@ struct QuietButtonStyle: ButtonStyle {
     }
 }
 
+struct CloseButton: View {
+    var label = "Close"
+    var showsKey = true
+    var probe: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                if showsKey { KeyHint("esc") }
+            }
+        }
+        .buttonStyle(QuietButtonStyle())
+        .help(showsKey ? "\(label) (esc)" : label)
+        .accessibilityLabel(label)
+        .background { if let probe, ScreenProbes.enabled { ScreenProbe(id: probe) } }
+    }
+}
+
+enum ScreenProbes {
+    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") }
+    @MainActor private static var views: [String: WeakView] = [:]
+
+    private final class WeakView {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    @MainActor static func register(_ id: String, _ view: NSView) {
+        views[id] = WeakView(view)
+    }
+
+    @MainActor static func unregister(_ id: String, _ view: NSView) {
+        if views[id]?.view === view { views[id] = nil }
+    }
+
+    @MainActor static func state(_ id: String) -> String {
+        guard let view = views[id]?.view else { return "no live view" }
+        guard let window = view.window else { return "view not in a window" }
+        return window.isVisible ? "visible" : "window not visible"
+    }
+
+    @MainActor static func view(_ id: String) -> NSView? {
+        views[id]?.view
+    }
+
+    @MainActor static func screenFrame(_ id: String) -> CGRect? {
+        guard let view = view(id), let window = view.window, window.isVisible else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+struct ScreenProbeAnchor: View {
+    let id: String
+
+    var body: some View {
+        if ScreenProbes.enabled { ScreenProbe(id: id) }
+    }
+}
+
+private struct ScreenProbe: NSViewRepresentable {
+    let id: String
+
+    final class ProbeView: NSView {
+        var id = ""
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { ScreenProbes.register(id, self) } else { ScreenProbes.unregister(id, self) }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.id = id
+        return view
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        guard view.id != id else { return }
+        ScreenProbes.unregister(view.id, view)
+        view.id = id
+        if view.window != nil { ScreenProbes.register(id, view) }
+    }
+}
+
 struct DangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

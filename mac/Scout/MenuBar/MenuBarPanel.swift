@@ -63,6 +63,7 @@ struct MenuBarPanelActions {
     var toggleScouting: () -> Void = {}
     var setCollecting: (Bool) -> Void = { _ in }
     var sendBasket: () -> Void = {}
+    var emptyBasket: () -> Void = {}
     var writeNote: () -> Void = {}
     var changeNoteShortcut: () -> Void = {}
     var splitIntoTasks: () -> Void = {}
@@ -141,6 +142,7 @@ struct MenuBarPanel: View {
             toggleScouting: { model.toggleScouting() },
             setCollecting: { model.basket.isOn = $0 },
             sendBasket: { model.openBasket() },
+            emptyBasket: { model.emptyBasket() },
             writeNote: { model.notes.openCard() },
             changeNoteShortcut: {
                 model.requestedSettingsPane = .general
@@ -347,6 +349,11 @@ struct MenuBarPanelContent: View {
                     .foregroundStyle(Palette.textSecondary)
                     .contentTransition(.numericText())
                 Spacer(minLength: 8)
+                Button("Empty", action: actions.emptyBasket)
+                    .buttonStyle(QuietButtonStyle())
+                    .background { ScreenProbeAnchor(id: "menu-empty") }
+                    .disabled(state.basketCount == 0)
+                    .help("Empty the basket. Undo brings it back")
                 Button(action: actions.sendBasket) {
                     HStack(spacing: 8) {
                         Text("Review & send…")
