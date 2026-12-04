@@ -623,20 +623,7 @@ struct BasketPanelView: View {
             case .added(let total):
                 line(total == 1 ? "In the basket · 1 waiting" : "In the basket · \(total) waiting", tone: .positive, symbol: "tray.and.arrow.down.fill")
             case .notice(let text, let symbol, let action, let closable):
-                line(text, tone: .neutral, symbol: symbol)
-                    .overlay(alignment: .trailing) {
-                        HStack(spacing: 4) {
-                            if let action {
-                                Button(action) { model.onNoticeAction?() }
-                                    .buttonStyle(SecondaryButtonStyle())
-                                    .background { ScreenProbeAnchor(id: "basket-notice-action") }
-                            }
-                            if closable {
-                                CloseButton(label: "Dismiss", showsKey: false, probe: "basket-notice-close") { model.onClose?() }
-                            }
-                        }
-                        .padding(.trailing, 10)
-                    }
+                line(text, tone: .neutral, symbol: symbol, closable: closable, action: action)
             case .done(let text, let caution):
                 line(text, tone: model.retryable ? .negative : caution ? .caution : .positive, symbol: nil, retry: model.retryable, closable: caution || model.retryable)
             case .resolving(let count):
@@ -702,7 +689,7 @@ struct BasketPanelView: View {
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
     }
 
-    private func line(_ text: String, tone: Tone, symbol: String?, retry: Bool = false, closable: Bool = false) -> some View {
+    private func line(_ text: String, tone: Tone, symbol: String?, retry: Bool = false, closable: Bool = false, action: String? = nil) -> some View {
         HStack(spacing: 8) {
             if let symbol {
                 Image(systemName: symbol)
@@ -722,11 +709,17 @@ struct BasketPanelView: View {
                     .buttonStyle(SecondaryButtonStyle())
                     .fixedSize()
             }
+            if let action {
+                Button(action) { model.onNoticeAction?() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .fixedSize()
+                    .background { ScreenProbeAnchor(id: "basket-notice-action") }
+            }
             if closable {
                 CloseButton(label: "Dismiss", showsKey: false) { model.onClose?() }
             }
         }
-        .padding(.horizontal, retry || closable ? 14 : 18)
+        .padding(.horizontal, retry || closable || action != nil ? 14 : 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 

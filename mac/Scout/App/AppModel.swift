@@ -896,7 +896,7 @@ final class AppModel {
             basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
             return
         }
-        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable) {
+        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) || (review.isCompact && review.retryable && !basket.items.contains(where: \.isAttempted)) {
             basketPanel.close()
             review.hide()
         }
