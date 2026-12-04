@@ -67,6 +67,7 @@ final class BasketSendModel {
     }
 
     @ObservationIgnored private var history: [Undo] = []
+    @ObservationIgnored private var slots: [String: (group: Int?, index: Int)] = [:]
     var onNoticeAction: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUndo: ((Set<String>) -> Void)?
@@ -187,6 +188,7 @@ final class BasketSendModel {
         groups = []
         leftOut = []
         history = []
+        slots = [:]
         unsorted = []
         finishing = []
         saved = []
@@ -364,6 +366,11 @@ final class BasketSendModel {
         let ids = selectable.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
         let wasSelected = selection == item.id
+        if let g = groups.firstIndex(where: { $0.items.contains { $0.id == item.id } }), let i = groups[g].items.firstIndex(where: { $0.id == item.id }) {
+            slots[item.id] = (g, i)
+        } else if let i = unsorted.firstIndex(where: { $0.id == item.id }) {
+            slots[item.id] = (nil, i)
+        }
         groups = groups.map { group in
             var group = group
             group.items.removeAll { $0.id == item.id }
@@ -403,15 +410,16 @@ final class BasketSendModel {
     private func put(_ item: BasketItem) {
         guard !selectable.contains(where: { $0.id == item.id }) else { return }
         let key = item.isAttempted ? item.batchKey : item.assignment?.key
+        let slot = slots.removeValue(forKey: item.id)
         guard let target = destinations.first(where: { $0.key == key }) else {
-            unsorted.append(item)
+            unsorted.insert(item, at: min(slot?.index ?? unsorted.count, unsorted.count))
             selection = item.id
             return
         }
         if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
-            groups[index].items.append(item)
+            groups[index].items.insert(item, at: min(slot?.index ?? groups[index].items.count, groups[index].items.count))
         } else {
-            groups.append(BasketGroup(target: target, items: [item]))
+            groups.insert(BasketGroup(target: target, items: [item]), at: min(slot?.group ?? groups.count, groups.count))
         }
         selection = item.id
     }
@@ -485,6 +493,12 @@ final class BasketPanelController {
 
     var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
 
+    func reserve(below height: CGFloat) {
+        guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame, panel.frame.minY - height < visible.minY else { return }
+        let y = min(visible.maxY - panel.frame.height, visible.minY + height)
+        panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: max(y, panel.frame.minY)))
+    }
+
     init(keyable: Bool = true, offset: CGFloat = 0) {
         self.keyable = keyable
         self.offset = offset
@@ -542,8 +556,10 @@ final class BasketPanelController {
                 origin = CGPoint(x: x, y: anchor.maxY + 8)
             } else if anchor.maxX + 8 + size.width <= home.maxX {
                 origin = CGPoint(x: anchor.maxX + 8, y: anchor.maxY - size.height)
+            } else if anchor.minX - 8 - size.width >= home.minX {
+                origin = CGPoint(x: anchor.minX - 8 - size.width, y: anchor.maxY - size.height)
             } else {
-                origin = CGPoint(x: max(home.minX + 8, anchor.minX - 8 - size.width), y: anchor.maxY - size.height)
+                origin = CGPoint(x: x, y: home.minY + 8)
             }
         }
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
@@ -627,7 +643,7 @@ final class BasketPanelController {
         if model.pending != nil {
             switch event.keyCode {
             case 53: model.undo()
-            case 6 where event.modifierFlags.contains(.command): model.undo()
+            case 6 where event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command: model.undo()
             case _ where model.immediateShortcut().matches(event):
                 if model.pending?.intent == .immediate { model.release() } else { model.upgrade() }
             case 36, 76: model.release()
@@ -679,7 +695,7 @@ final class BasketPanelController {
         case 51 where event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command: model.onEmpty?()
         case 51 where chord == .option, 117 where chord == .option: model.leaveOut()
         case 51 where chord.isEmpty, 117 where chord.isEmpty: model.deleteSelected()
-        case 6 where event.modifierFlags.contains(.command): model.undoLast()
+        case 6 where chord == .command: model.undoLast()
         case 36, 76: model.send()
         case 53: model.onClose?()
         default: model.keystrokes -= 1
@@ -1046,7 +1062,7 @@ struct BasketPanelView: View {
                     hint("A–Z", "Find")
                     hint("space", "Full text")
                     hint("⌫", "Delete")
-                    if !model.immediateShortcut().isLeaveOutKey { hint("⌥⌫", "Leave out") }
+                    hint(model.immediateShortcut().isLeaveOutKey ? "⌥⌦" : "⌥⌫", "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -1057,7 +1073,7 @@ struct BasketPanelView: View {
                 HStack(spacing: 12) {
                     hint("1–9", "Move")
                     hint("⌫", "Delete")
-                    if !model.immediateShortcut().isLeaveOutKey { hint("⌥⌫", "Leave out") }
+                    hint(model.immediateShortcut().isLeaveOutKey ? "⌥⌦" : "⌥⌫", "Leave out")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move")
@@ -1095,7 +1111,7 @@ struct BasketPanelView: View {
                 Text("\(model.leftOut.count) stay")
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textTertiary)
-                    .help("Left in the basket for later (⌥⌫). ⌘Z puts the last one back.")
+                    .help(model.immediateShortcut().isLeaveOutKey ? "Left in the basket for later (⌥⌦). ⌘Z puts the last one back." : "Left in the basket for later (⌥⌫). ⌘Z puts the last one back.")
             }
             Button { model.send() } label: {
                 HStack(spacing: 6) {

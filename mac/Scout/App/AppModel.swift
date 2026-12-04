@@ -771,6 +771,7 @@ final class AppModel {
         model.onRefuse = { [weak self] text in self?.refuseDelete(text) }
         noticePanel.anchor = { [weak self] in
             guard let self, !basketPanel.model.isCompact else { return nil }
+            basketPanel.reserve(below: 68)
             return basketPanel.frame
         }
         noticePanel.onClosed = { [weak self] in self?.undoableEmpties = [] }
@@ -918,7 +919,7 @@ final class AppModel {
 
     private func refuseDelete(_ text: String) {
         if noticePanel.isOpen, noticePanel.model.showsAction, !undoableEmpties.isEmpty {
-            basketNotice(text + " · Undo still brings back the last delete", symbol: "exclamationmark.circle", action: "Undo", seconds: 6) { [weak self] in self?.undoEmpty() }
+            basketNotice(text + " · Undo still brings back what you deleted", symbol: "exclamationmark.circle", action: "Undo", seconds: 6) { [weak self] in self?.undoEmpty() }
         } else {
             basketNotice(text, symbol: "exclamationmark.circle", seconds: 3)
         }

@@ -275,7 +275,7 @@ enum CloseDrill {
             _ = await waitFor(5) { !model.noticePanel.isOpen }
             basket.model.selection = c
             try? await Task.sleep(for: .milliseconds(300))
-            row["leaveOutKey"] = await key(51, optionKey, "⌫")
+            row["leaveOutKey"] = model.preferences.immediateShortcut.isLeaveOutKey ? await key(117, optionKey, "⌦") : await key(51, optionKey, "⌫")
             row["leftOut"] = await waitFor(2) { basket.model.leftOut.contains { $0.id == c } }
             row["afterLeaveOut"] = model.basket.count
             _ = await key(53, 0, "esc")
