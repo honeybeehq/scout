@@ -9,6 +9,7 @@ nonisolated enum TargetResolver {
     private static let containerRoles: Set<String> = ["AXGroup", "AXStaticText", "AXUnknown"]
     private static let anonymousRoles: Set<String> = ["AXGroup", "AXUnknown", "AXSplitGroup", "AXLayoutArea", "AXLayoutItem", "AXList", "AXOutline", "AXTable", "AXWebArea", "AXToolbar"]
     private static let ownProcessID = ProcessInfo.processInfo.processIdentifier
+    private static let popUpMenuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
 
     static func target(at point: CGPoint) -> Target? {
         guard let element = element(at: point), let pid = element.processID else { return nil }
@@ -40,11 +41,8 @@ nonisolated enum TargetResolver {
             let rect = CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
             return rect.contains(point) ? (pid, window[kCGWindowLayer as String] as? Int ?? 0, rect) : nil
         }
-        if !under.contains(where: { $0.pid == ownProcessID }), let hit = AXElement.systemWide.element(at: point), hit.processID != ownProcessID, let found = normalized(hit, point) {
-            return found
-        }
         var tried: Set<pid_t> = []
-        for owner in under where owner.pid != ownProcessID && owner.layer < 25 && tried.count < 4 {
+        for owner in under where owner.pid != ownProcessID && (owner.layer < 25 || owner.layer == popUpMenuLayer) && tried.count < 4 {
             if let found = element(in: owner, at: point, tried: &tried) { return found }
         }
         return nil
