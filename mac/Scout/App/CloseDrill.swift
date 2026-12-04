@@ -18,7 +18,7 @@ enum CloseDrill {
     private static var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
 
     private static func click(_ probe: String) async -> [String: Any] {
-        guard let frame = ScreenProbes.screenFrame(probe), let window = ScreenProbes.view(probe)?.window else { return ["found": false] }
+        guard let frame = ScreenProbes.screenFrame(probe), let window = ScreenProbes.view(probe)?.window else { return ["found": false, "probe": ScreenProbes.state(probe)] }
         let height = NSScreen.screens.first?.frame.height ?? 0
         let point = CGPoint(x: frame.midX, y: height - frame.midY)
         let under = NSWindow.windowNumber(at: NSPoint(x: frame.midX, y: frame.midY), belowWindowWithWindowNumber: 0)

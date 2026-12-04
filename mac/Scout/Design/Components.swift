@@ -150,6 +150,16 @@ enum ScreenProbes {
         views[id] = WeakView(view)
     }
 
+    @MainActor static func unregister(_ id: String, _ view: NSView) {
+        if views[id]?.view === view { views[id] = nil }
+    }
+
+    @MainActor static func state(_ id: String) -> String {
+        guard let view = views[id]?.view else { return "no live view" }
+        guard let window = view.window else { return "view not in a window" }
+        return window.isVisible ? "visible" : "window not visible"
+    }
+
     @MainActor static func view(_ id: String) -> NSView? {
         views[id]?.view
     }
@@ -174,17 +184,27 @@ private struct ScreenProbe: NSViewRepresentable {
     let id: String
 
     final class ProbeView: NSView {
+        var id = ""
+
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { ScreenProbes.register(id, self) } else { ScreenProbes.unregister(id, self) }
+        }
     }
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> ProbeView {
         let view = ProbeView()
-        ScreenProbes.register(id, view)
+        view.id = id
         return view
     }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        ScreenProbes.register(id, view)
+    func updateNSView(_ view: ProbeView, context: Context) {
+        guard view.id != id else { return }
+        ScreenProbes.unregister(view.id, view)
+        view.id = id
+        if view.window != nil { ScreenProbes.register(id, view) }
     }
 }
 
