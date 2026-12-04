@@ -278,7 +278,7 @@ enum CloseDrill {
             row["leaveOutKey"] = await key(51, optionKey, "⌫")
             row["leftOut"] = await waitFor(2) { basket.model.leftOut.contains { $0.id == c } }
             row["afterLeaveOut"] = model.basket.count
-            NoteDrill.post(.escape)
+            _ = await key(53, 0, "esc")
             _ = await waitFor(3) { !basket.isOpen }
             row["frontmostAfter"] = frontmost
             row["heldModifiers"] = NoteDrill.heldModifiers

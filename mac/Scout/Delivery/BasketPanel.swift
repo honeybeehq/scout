@@ -51,10 +51,22 @@ final class BasketSendModel {
     var onClose: (() -> Void)?
     var onReview: (() -> Void)?
     var onEmpty: (() -> Void)?
-    var onDelete: ((BasketItem) -> Bool)?
-    var onUndoDelete: (() -> Void)?
-    @ObservationIgnored private var undoKinds: [Bool] = []
-    @ObservationIgnored private(set) var deleted: [BasketItem] = []
+    var onDelete: ((BasketItem) -> Basket.Emptied?)?
+    var onRestoreDeleted: ((Basket.Emptied) -> Bool)?
+    var onRefuse: ((String) -> Void)?
+
+    enum Undo {
+        case leftOut(BasketItem)
+        case deleted(BasketItem, Basket.Emptied)
+
+        var id: String {
+            switch self {
+            case .leftOut(let item), .deleted(let item, _): item.id
+            }
+        }
+    }
+
+    @ObservationIgnored private var history: [Undo] = []
     var onNoticeAction: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUndo: ((Set<String>) -> Void)?
@@ -174,8 +186,7 @@ final class BasketSendModel {
         findQuery = ""
         groups = []
         leftOut = []
-        deleted = []
-        undoKinds = []
+        history = []
         unsorted = []
         finishing = []
         saved = []
@@ -326,64 +337,71 @@ final class BasketSendModel {
             NSSound.beep()
             return
         }
-        let ids = selectable.map(\.id)
-        let index = ids.firstIndex(of: item.id) ?? 0
-        groups = groups.map { group in
-            var group = group
-            group.items.removeAll { $0.id == item.id }
-            return group
-        }.filter { !$0.items.isEmpty }
-        unsorted.removeAll { $0.id == item.id }
+        take(item)
         leftOut.append(item)
-        undoKinds.append(false)
-        let remaining = selectable.map(\.id)
-        selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+        history.append(.leftOut(item))
     }
 
     func deleteSelected() {
-        guard let item = selectedItem else { return }
+        if phase == .sending || pending != nil {
+            onRefuse?("Can't delete while the basket is sending")
+            return
+        }
+        guard let item = selectedItem else {
+            if !finishing.isEmpty { onRefuse?(finishing.count == 1 ? "Can't delete a recording that's still saving" : "Can't delete recordings that are still saving") }
+            return
+        }
         delete(item)
     }
 
     func delete(_ item: BasketItem) {
-        guard editable, selectable.contains(where: { $0.id == item.id }) else { return }
+        guard editable, selectable.contains(where: { $0.id == item.id }), let emptied = onDelete?(item) else { return }
+        take(item)
+        history.append(.deleted(item, emptied))
+    }
+
+    private func take(_ item: BasketItem) {
         let ids = selectable.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
-        guard onDelete?(item) == true else { return }
+        let wasSelected = selection == item.id
         groups = groups.map { group in
             var group = group
             group.items.removeAll { $0.id == item.id }
             return group
         }.filter { !$0.items.isEmpty }
         unsorted.removeAll { $0.id == item.id }
-        deleted.append(item)
-        undoKinds.append(true)
+        guard wasSelected || selection.map({ id in !selectable.contains { $0.id == id } }) ?? true else { return }
         let remaining = selectable.map(\.id)
         selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
     }
 
     func undoLast() {
-        guard editable, let kind = undoKinds.popLast() else { return }
-        if kind { onUndoDelete?() } else { restoreLast() }
+        guard editable, let last = history.popLast() else { return }
+        switch last {
+        case .leftOut(let item):
+            leftOut.removeAll { $0.id == item.id }
+            put(item)
+        case .deleted(let item, let emptied):
+            if onRestoreDeleted?(emptied) == true { put(item) } else { history.append(last) }
+        }
     }
 
     func wasDeleted(_ id: String) -> Bool {
-        deleted.contains { $0.id == id }
+        history.contains { if case .deleted(let item, _) = $0 { item.id == id } else { false } }
     }
 
-    func reinsert(_ item: BasketItem, fromUndoLast: Bool = false) {
-        guard wasDeleted(item.id) else { return }
-        deleted.removeAll { $0.id == item.id }
-        if !fromUndoLast { undoKinds.removeAll() }
-        put(item)
-    }
-
-    func restoreLast() {
-        guard editable, let item = leftOut.popLast() else { return }
-        put(item)
+    func restored(_ ids: Set<String>) {
+        let back = history.compactMap { entry -> BasketItem? in
+            if case .deleted(let item, _) = entry, ids.contains(item.id) { return item }
+            return nil
+        }
+        history.removeAll { if case .deleted(let item, _) = $0 { ids.contains(item.id) } else { false } }
+        guard editable else { return }
+        back.forEach(put)
     }
 
     private func put(_ item: BasketItem) {
+        guard !selectable.contains(where: { $0.id == item.id }) else { return }
         let key = item.isAttempted ? item.batchKey : item.assignment?.key
         guard let target = destinations.first(where: { $0.key == key }) else {
             unsorted.append(item)
@@ -516,7 +534,17 @@ final class BasketPanelController {
         let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
         var origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
         if let anchor = anchor() {
-            origin = CGPoint(x: anchor.midX - size.width / 2, y: max(visible.minY + 8, anchor.minY - 8 - size.height))
+            let home = (NSScreen.screens.first { $0.frame.intersects(anchor) } ?? screen)?.visibleFrame ?? visible
+            let x = min(max(anchor.midX - size.width / 2, home.minX + 8), home.maxX - size.width - 8)
+            if anchor.minY - 8 - size.height >= home.minY {
+                origin = CGPoint(x: x, y: anchor.minY - 8 - size.height)
+            } else if anchor.maxY + 8 + size.height <= home.maxY {
+                origin = CGPoint(x: x, y: anchor.maxY + 8)
+            } else if anchor.maxX + 8 + size.width <= home.maxX {
+                origin = CGPoint(x: anchor.maxX + 8, y: anchor.maxY - size.height)
+            } else {
+                origin = CGPoint(x: max(home.minX + 8, anchor.minX - 8 - size.width), y: anchor.maxY - size.height)
+            }
         }
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
@@ -603,11 +631,13 @@ final class BasketPanelController {
             case _ where model.immediateShortcut().matches(event):
                 if model.pending?.intent == .immediate { model.release() } else { model.upgrade() }
             case 36, 76: model.release()
+            case 51, 117: model.deleteSelected()
             default: break
             }
             return
         }
         let plain = event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+        let chord = event.modifierFlags.intersection([.command, .shift, .option, .control])
         if model.finding {
             let command = event.modifierFlags.contains(.command)
             switch event.keyCode {
@@ -647,8 +677,8 @@ final class BasketPanelController {
         case 124: model.reassign(1)
         case 123: model.reassign(-1)
         case 51 where event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command: model.onEmpty?()
-        case 51 where event.modifierFlags.contains(.option), 117 where event.modifierFlags.contains(.option): model.leaveOut()
-        case 51, 117: model.deleteSelected()
+        case 51 where chord == .option, 117 where chord == .option: model.leaveOut()
+        case 51 where chord.isEmpty, 117 where chord.isEmpty: model.deleteSelected()
         case 6 where event.modifierFlags.contains(.command): model.undoLast()
         case 36, 76: model.send()
         case 53: model.onClose?()
@@ -1016,13 +1046,18 @@ struct BasketPanelView: View {
                     hint("A–Z", "Find")
                     hint("space", "Full text")
                     hint("⌫", "Delete")
-                    hint("⌥⌫", "Leave out")
+                    if !model.immediateShortcut().isLeaveOutKey { hint("⌥⌫", "Leave out") }
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
                     hint("A–Z", "Find")
                     hint("space", "Full text")
                     hint("⌫", "Delete")
+                }
+                HStack(spacing: 12) {
+                    hint("1–9", "Move")
+                    hint("⌫", "Delete")
+                    if !model.immediateShortcut().isLeaveOutKey { hint("⌥⌫", "Leave out") }
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move")

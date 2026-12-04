@@ -766,8 +766,9 @@ final class AppModel {
         }
         model.onClose = { [weak self] in self?.basketPanel.close() }
         model.onEmpty = { [weak self] in self?.emptyBasket() }
-        model.onDelete = { [weak self] item in self?.deleteBasketItem(item) ?? false }
-        model.onUndoDelete = { [weak self] in self?.undoLastDelete() }
+        model.onDelete = { [weak self] item in self?.deleteBasketItem(item) }
+        model.onRestoreDeleted = { [weak self] emptied in self?.restoreDeleted(emptied) ?? false }
+        model.onRefuse = { [weak self] text in self?.refuseDelete(text) }
         noticePanel.anchor = { [weak self] in
             guard let self, !basketPanel.model.isCompact else { return nil }
             return basketPanel.frame
@@ -915,50 +916,69 @@ final class AppModel {
         }
     }
 
-    func deleteBasketItem(_ item: BasketItem) -> Bool {
+    private func refuseDelete(_ text: String) {
+        if noticePanel.isOpen, noticePanel.model.showsAction, !undoableEmpties.isEmpty {
+            basketNotice(text + " · Undo still brings back the last delete", symbol: "exclamationmark.circle", action: "Undo", seconds: 6) { [weak self] in self?.undoEmpty() }
+        } else {
+            basketNotice(text, symbol: "exclamationmark.circle", seconds: 3)
+        }
+    }
+
+    func deleteBasketItem(_ item: BasketItem) -> Basket.Emptied? {
         let title = WalkthroughText.truncated(item.lead, to: 40)
         if basketInFlight.contains(item.id) {
-            basketNotice("Can't delete “\(title)”: it's sending", symbol: "tray.and.arrow.up", seconds: 3)
-            return false
+            refuseDelete("Can't delete “\(title)”: it's sending")
+            return nil
         }
         if basketFinishing.contains(where: { $0.id == item.id }) {
-            basketNotice("Can't delete “\(title)”: it's still saving", symbol: "tray", seconds: 3)
-            return false
+            refuseDelete("Can't delete “\(title)”: it's still saving")
+            return nil
         }
-        guard let current = basket.items.first(where: { $0.id == item.id }) else { return false }
+        guard let current = basket.items.first(where: { $0.id == item.id }) else { return nil }
         if current.isAttempted {
-            basketNotice("Can't delete “\(title)”: it's waiting to resend under its batch, so the destination can tell it's the same message", symbol: "arrow.clockwise", seconds: 4)
-            return false
+            refuseDelete("Can't delete “\(title)”: it's waiting to resend under its batch")
+            return nil
         }
         guard let emptied = basket.empty(keeping: Set(basket.items.map(\.id)).subtracting([item.id])) else {
-            basketNotice("Scout couldn't keep a copy, so “\(title)” stays.", symbol: "exclamationmark.triangle", seconds: 5)
-            return false
+            refuseDelete("Scout couldn't keep a copy, so “\(title)” stays")
+            return nil
         }
         scheduleQuietSend()
-        reviewDeletes.append(emptied)
         undoableEmpties = noticePanel.isOpen && noticePanel.model.showsAction ? undoableEmpties + [emptied] : [emptied]
-        let total = undoableEmpties.reduce(0) { $0 + $1.items.count }
-        basketNotice(total == 1 ? "Deleted “\(title)”" : "Deleted \(total) captures", symbol: "trash", action: "Undo", seconds: 6) { [weak self] in
+        showDeleteNotice()
+        return emptied
+    }
+
+    private func showDeleteNotice() {
+        let items = undoableEmpties.flatMap(\.items)
+        guard !items.isEmpty else {
+            if noticePanel.model.showsAction { noticePanel.close() }
+            return
+        }
+        let text = items.count == 1 ? "Deleted “\(WalkthroughText.truncated(items[0].lead, to: 40))”" : "Deleted \(items.count) captures"
+        basketNotice(text, symbol: "trash", action: "Undo", seconds: 6) { [weak self] in
             self?.undoEmpty()
+        }
+    }
+
+    private func restoreDeleted(_ emptied: Basket.Emptied) -> Bool {
+        guard basket.restore(emptied) else {
+            refuseDelete("Scout couldn't put it back. It's saved in \(emptied.copy.lastPathComponent)")
+            return false
+        }
+        let live = noticePanel.isOpen && noticePanel.model.showsAction
+        undoableEmpties.removeAll { $0.copy == emptied.copy }
+        scheduleQuietSend()
+        if live, !undoableEmpties.isEmpty {
+            showDeleteNotice()
+        } else {
+            if live { noticePanel.model.hide() }
+            basketNotice("Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill")
         }
         return true
     }
 
     @ObservationIgnored private var undoableEmpties: [Basket.Emptied] = []
-    @ObservationIgnored private var reviewDeletes: [Basket.Emptied] = []
-
-    private func undoLastDelete() {
-        guard let emptied = reviewDeletes.popLast() else { return }
-        undoableEmpties.removeAll { $0.copy == emptied.copy }
-        if undoableEmpties.isEmpty, noticePanel.model.showsAction { noticePanel.model.hide() }
-        guard basket.restore(emptied) else {
-            basketNotice("Scout couldn't put it back. It's saved in \(emptied.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
-            return
-        }
-        scheduleQuietSend()
-        emptied.items.forEach { basketPanel.model.reinsert($0, fromUndoLast: true) }
-        basketNotice("Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill")
-    }
     @ObservationIgnored private var basketRetryIDs: Set<String> = []
 
     private func undoEmpty() {
@@ -971,9 +991,9 @@ final class AppModel {
         let review = basketPanel.model
         let live = basketPanel.isOpen && review.pending == nil && (review.phase == .ready || isResolving(review.phase))
         let restored = empties.filter { emptied in !failed.contains { $0.copy == emptied.copy } }.flatMap(\.items)
-        if live, review.phase == .ready, restored.allSatisfy({ review.wasDeleted($0.id) }) {
-            restored.forEach { review.reinsert($0) }
-            reviewDeletes.removeAll { emptied in empties.contains { $0.copy == emptied.copy } }
+        let fromReview = restored.allSatisfy { review.wasDeleted($0.id) }
+        review.restored(Set(restored.map(\.id)))
+        if live, review.phase == .ready, fromReview {
             if let first = failed.first {
                 basketNotice("Scout couldn't put them all back. They're saved in \(first.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
             } else {
@@ -1006,7 +1026,6 @@ final class AppModel {
         }
         basketOpenedAt = .now
         basketTimings = [:]
-        reviewDeletes = []
         model.begin(basket.count)
         model.setFinishing(basketFinishing)
         basketPanel.open(takingKeys: true)
