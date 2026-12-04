@@ -726,6 +726,7 @@ final class AppModel {
         }
         model.onClose = { [weak self] in self?.basketPanel.close() }
         model.onEmpty = { [weak self] in self?.emptyBasket() }
+        noticePanel.onClosed = { [weak self] in self?.undoableEmpties = [] }
         model.onReview = { [weak self] in
             guard let self else { return }
             model.undo()

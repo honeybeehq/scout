@@ -148,7 +148,29 @@ final class Basket {
         file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true).appendingPathComponent("Emptied", isDirectory: true)
     }
 
+    nonisolated static func withLock<T>(beside file: URL, _ body: () -> T) -> T {
+        let folder = file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let descriptor = open(folder.appendingPathComponent(".lock").path, O_CREAT | O_RDWR, 0o644)
+        guard descriptor >= 0 else { return body() }
+        defer { close(descriptor) }
+        flock(descriptor, LOCK_EX)
+        defer { flock(descriptor, LOCK_UN) }
+        return body()
+    }
+
     func empty(keeping locked: Set<String>) -> Emptied? {
+        guard let file else { return nil }
+        return Self.withLock(beside: file) { emptyLocked(keeping: locked) }
+    }
+
+    @discardableResult
+    func restore(_ emptied: Emptied) -> Bool {
+        guard let file else { return false }
+        return Self.withLock(beside: file) { restoreLocked(emptied) }
+    }
+
+    private func emptyLocked(keeping locked: Set<String>) -> Emptied? {
         let removed = items.filter { !locked.contains($0.id) }
         guard !removed.isEmpty, let file else { return nil }
         let folder = Self.emptiedFolder(beside: file)
@@ -173,8 +195,7 @@ final class Basket {
         return Emptied(copy: copy, items: removed, kept: items.count, order: before.map(\.id))
     }
 
-    @discardableResult
-    func restore(_ emptied: Emptied) -> Bool {
+    private func restoreLocked(_ emptied: Emptied) -> Bool {
         let before = items
         let returning = emptied.items.filter { item in !items.contains { $0.id == item.id } }
         let rank = Dictionary(emptied.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
@@ -251,12 +272,10 @@ final class Basket {
             guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
             return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
         }
-        func copies() -> [String] {
-            ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }.flatMap(paths)
+        return withLock(beside: file) {
+            let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+            return paths(file) + copies.flatMap(paths)
         }
-        let before = copies()
-        let live = paths(file)
-        return before + live + copies()
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

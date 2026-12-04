@@ -66,6 +66,14 @@ enum CloseDrill {
                 shot(probe, "\(surface)-\(scheme)", to: output)
                 row["click"] = await click(probe)
             } else {
+                guard ScreenProbes.view(probe)?.window?.isKeyWindow == true else {
+                    row["closed"] = false
+                    row["error"] = "the panel wasn't key, so esc wasn't pressed"
+                    row["frontmostAfter"] = frontmost
+                    row["heldModifiers"] = NoteDrill.heldModifiers
+                    steps.append(row)
+                    return
+                }
                 NoteDrill.post(.escape)
             }
             row["closed"] = await waitFor(3) { !isOpen() }
@@ -138,12 +146,18 @@ enum CloseDrill {
             row["reviewOpened"] = basket.isOpen && basket.model.phase == .ready
             shot("basket", "basket-empty-button-\(scheme)", to: output)
             row["reviewKey"] = basket.isKey
-            guard basket.isOpen, basket.isKey, basket.model.phase == .ready, !model.preferences.immediateShortcut.isEmptyBasketKey else {
+            guard basket.isOpen, basket.isKey, basket.model.phase == .ready else {
                 row["error"] = "Review & send wasn't open and key, so ⌘⌫ wasn't pressed"
                 empties.append(row)
                 continue
             }
-            NoteDrill.post(KeyShortcut(keyCode: 51, carbonModifiers: UInt32(cmdKey), key: "⌫"))
+            if model.preferences.immediateShortcut.isEmptyBasketKey {
+                row["chord"] = "skipped: Send now is ⌘⌫, so the Empty button was clicked"
+                row["firstEmptyClick"] = await click("basket-empty")
+            } else {
+                row["chord"] = "⌘⌫"
+                NoteDrill.post(KeyShortcut(keyCode: 51, carbonModifiers: UInt32(cmdKey), key: "⌫"))
+            }
             row["afterCommandDelete"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
             _ = await waitFor(2) { !noticeText.isEmpty }
             row["notice"] = noticeText

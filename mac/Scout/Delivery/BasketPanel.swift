@@ -312,6 +312,7 @@ final class BasketSendModel {
 final class BasketPanelController {
     let model = BasketSendModel()
     let keyable: Bool
+    var onClosed: () -> Void = {}
     private var panel: PickerPanel?
 
     init(keyable: Bool = true) {
@@ -387,11 +388,16 @@ final class BasketPanelController {
                     context.duration = 0.18
                     panel.animator().alphaValue = 0
                 }
+                guard !Task.isCancelled else {
+                    panel.alphaValue = 1
+                    return
+                }
             }
             panel.orderOut(nil)
             panel.alphaValue = 1
             self.stopListening()
             if self.model.pending == nil, self.model.phase != .sending { self.model.hide() }
+            self.onClosed()
         }
     }
 
