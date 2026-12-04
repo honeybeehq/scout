@@ -47,6 +47,8 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
 
     var isLegacyAttempt: Bool { batchId != nil && batchFormat == nil }
 
+    var hasBundle: Bool { capture.bundlePath.map { WalkthroughDelivery.isBundle(URL(fileURLWithPath: $0, isDirectory: true)) } ?? false }
+
     mutating func release() {
         batchId = nil
         batchKey = nil
@@ -187,11 +189,11 @@ final class Basket {
         return true
     }
 
-    func failed(_ ids: Set<String>, problem: String, rejected: Bool = false, unreachable: Bool = false) {
+    func failed(_ ids: Set<String>, problem: String, rejected: Bool = false) {
         for index in items.indices where ids.contains(items[index].id) {
             let legacy = items[index].isLegacyAttempt
             items[index].problem = problem
-            if unreachable && legacy || rejected && !legacy && (items[index].attempts ?? 0) <= 1 {
+            if rejected && !legacy && (items[index].attempts ?? 0) <= 1 {
                 items[index].release()
             }
         }
@@ -208,11 +210,17 @@ final class Basket {
         let key = group.target.key
         var rest = group.items
         var result: [BasketSubmission] = []
+        let approved = Set(group.items.map(\.id))
         for batch in Set(group.items.compactMap { $0.batchKey == key ? $0.batchId : nil }).sorted() {
-            let marked = items.filter { $0.batchId == batch && $0.batchKey == key }
-            let ids = Set(marked.map(\.id))
-            result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
+            let members = items.filter { $0.batchId == batch && $0.batchKey == key }
+            let ids = Set(members.map(\.id))
             rest.removeAll { ids.contains($0.id) }
+            if members.contains(where: { $0.isLegacyAttempt || !$0.hasBundle }), !ids.isSubset(of: approved) {
+                DeliveryLog.note("[scout-basket] batch %@ shares one delivery ID, but only part of it was chosen; it stays in the basket", batch)
+                continue
+            }
+            let marked = members.filter { approved.contains($0.id) }
+            result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
         }
         if !rest.isEmpty {
             let requested = rest.contains { $0.requestedIntent == .immediate } ? .immediate : intent

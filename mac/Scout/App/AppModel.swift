@@ -1030,7 +1030,7 @@ final class AppModel {
         var loose: [BasketItem] = []
         var pieces: [(items: [BasketItem], bundle: URL?)] = []
         for item in submission.items {
-            if let path = item.capture.bundlePath, WalkthroughDelivery.isBundle(URL(fileURLWithPath: path, isDirectory: true)) {
+            if item.hasBundle, let path = item.capture.bundlePath {
                 pieces.append((items: [item], bundle: URL(fileURLWithPath: path, isDirectory: true)))
             } else {
                 loose.append(item)
@@ -1071,7 +1071,7 @@ final class AppModel {
             } catch {
                 let reason = Self.failureReason(error)
                 let failure = error as? WalkthroughDelivery.Failure
-                basket.failed(Set(piece.items.map(\.id)), problem: reason, rejected: failure?.rejected == true, unreachable: failure?.code == "noSession")
+                basket.failed(Set(piece.items.map(\.id)), problem: reason, rejected: failure?.rejected == true)
                 result.failed.append((title: group.title, reason: reason))
                 DeliveryLog.note("[scout-basket] batch %@ to %@:%@ failed for %@, kept in the basket: %@", submission.batch, group.kind, group.id, piece.items.map(\.id).joined(separator: ","), reason)
             }

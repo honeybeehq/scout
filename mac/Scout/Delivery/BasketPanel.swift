@@ -327,12 +327,12 @@ final class BasketSendModel {
 
     func restoreLast() {
         guard editable, let item = leftOut.popLast() else { return }
-        guard let assignment = item.assignment else {
+        let key = item.isAttempted ? item.batchKey : item.assignment?.key
+        guard let target = destinations.first(where: { $0.key == key }) else {
             unsorted.append(item)
             selection = item.id
             return
         }
-        let target = destinations.first { $0.key == assignment.key } ?? ApiaryTarget(kind: assignment.destination.kind, id: assignment.destination.id, sessionID: nil, title: assignment.destination.title)
         if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
             groups[index].items.append(item)
         } else {
