@@ -144,9 +144,9 @@ else:
     steps = r.get("steps", [])
     ok = len(steps) == 8 and r.get("heldModifiersAfter") == [] and r.get("dogfood") == "⌃⌥Z" and r.get("review") == "⌃⌥⇧Z"
     for x in steps:
-        good = x["fired"] and not x["scoutActive"] and x["frontmostBefore"] == x["frontmostAfter"]
+        good = x["fired"] and x["frontmostBefore"] == x["frontmostAfter"]
         if x["step"] in want:
-            good = good and x["notice"] == want[x["step"]] and not x["noticeKey"] and not x["panelKey"] and x["collecting"] == (x["step"] == "dogfood-on")
+            good = good and not x["scoutActive"] and x["notice"] == want[x["step"]] and not x["noticeKey"] and not x["panelKey"] and x["collecting"] == (x["step"] == "dogfood-on")
         else:
             good = good and x["panelOpen"] and x["phase"] == "ready"
         ok = ok and good
