@@ -4,6 +4,7 @@ import ScoutCore
 import SwiftUI
 
 struct PendingBatch: Equatable {
+    var held: Set<String> = []
     var intent: ScoutEnvelope.Intent
     var started: Date
     var seconds: Double
@@ -26,6 +27,12 @@ final class BasketSendModel {
     private(set) var targets: [ApiaryTarget] = []
     private(set) var groups: [BasketGroup] = []
     private(set) var leftOut: [BasketItem] = []
+    private(set) var unsorted: [BasketItem] = []
+    private(set) var finishing: [BasketItem] = []
+    private(set) var saved: Set<String> = []
+    private(set) var waiting = 0
+    private(set) var retryable = false
+    private(set) var released: Set<String> = []
     private(set) var pending: PendingBatch?
     private(set) var problem: String?
     private(set) var automaticSending = false
@@ -45,8 +52,16 @@ final class BasketSendModel {
     var onReview: (() -> Void)?
     var onEmpty: (() -> Void)?
     var onNoticeAction: (() -> Void)?
+    var onRetry: (() -> Void)?
+    var onUndo: ((Set<String>) -> Void)?
 
     var items: [BasketItem] { groups.flatMap(\.items) }
+
+    var selectable: [BasketItem] { items + unsorted }
+
+    func contains(_ id: String) -> Bool {
+        selectable.contains { $0.id == id } || leftOut.contains { $0.id == id }
+    }
 
     var count: Int { items.count }
 
@@ -57,12 +72,76 @@ final class BasketSendModel {
         }
     }
 
-    var selectedItem: BasketItem? { items.first { $0.id == selection } }
+    var selectedItem: BasketItem? { selectable.first { $0.id == selection } }
+
+    func isLocked(_ item: BasketItem) -> Bool {
+        item.isAttempted && !unsorted.contains { $0.id == item.id }
+    }
+
+    var sendCount: Int { count + finishing.count }
 
     var summary: String {
         let captures = count == 1 ? "1 capture" : "\(count) captures"
         let places = groups.count == 1 ? "1 destination" : "\(groups.count) destinations"
-        return "\(captures) to \(places)"
+        var parts = groups.isEmpty ? [] : ["\(captures) to \(places)"]
+        let held = finishing.filter { isHeld($0.id) }.count
+        if held > 0 { parts.append(groups.isEmpty ? (held == 1 ? "1 recording is still saving" : "\(held) recordings are still saving") : "\(held) still saving") }
+        if finishing.count > held { parts.append("\(finishing.count - held) for the next send") }
+        if !unsorted.isEmpty { parts.append("\(unsorted.count) without a destination") }
+        return parts.isEmpty ? "Nothing to send" : parts.joined(separator: " · ")
+    }
+
+    func isHeld(_ id: String) -> Bool {
+        if let pending { return pending.held.contains(id) }
+        if phase == .sending { return released.contains(id) }
+        return true
+    }
+
+    func setFinishing(_ items: [BasketItem]) {
+        let listed = Set(items.map(\.id))
+        let kept = finishing.filter { saved.contains($0.id) && !listed.contains($0.id) }
+        finishing = kept + items.filter { !contains($0.id) }
+        saved.formIntersection(finishing.map(\.id))
+    }
+
+    func dropFinishing(_ id: String) {
+        finishing.removeAll { $0.id == id }
+        saved.remove(id)
+    }
+
+    func markSaved(_ id: String) {
+        guard finishing.contains(where: { $0.id == id }) else { return }
+        saved.insert(id)
+    }
+
+    func adopt(_ item: BasketItem, to target: ApiaryTarget?) {
+        guard editable else {
+            markSaved(item.id)
+            return
+        }
+        finishing.removeAll { $0.id == item.id }
+        saved.remove(item.id)
+        groups = groups.map { group in
+            var group = group
+            group.items.removeAll { $0.id == item.id }
+            return group
+        }.filter { !$0.items.isEmpty }
+        unsorted.removeAll { $0.id == item.id }
+        if let target {
+            if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
+                groups[index].items.append(item)
+            } else {
+                groups.append(BasketGroup(target: target, items: [item]))
+                if !order.contains(target.key) { order.insert(target.key, at: min(groups.count - 1, order.count)) }
+            }
+        } else {
+            unsorted.append(item)
+        }
+        if selection == nil { selection = item.id }
+    }
+
+    func waitFor(_ count: Int) {
+        waiting = count
     }
 
     func showAdded(_ total: Int) {
@@ -91,17 +170,26 @@ final class BasketSendModel {
         findQuery = ""
         groups = []
         leftOut = []
+        unsorted = []
+        finishing = []
+        saved = []
+        waiting = 0
+        retryable = false
+        released = []
         selection = nil
         keystrokes = 0
         phase = .resolving(count)
     }
 
-    func load(_ groups: [BasketGroup], targets: [ApiaryTarget]) {
+    func load(_ groups: [BasketGroup], targets: [ApiaryTarget], unsorted: [BasketItem] = []) {
         self.targets = targets.filter { $0.kind != TargetPickerModel.clipboardKind }
         self.groups = groups
+        self.unsorted = unsorted
+        let landed = Set((groups.flatMap(\.items) + unsorted).map(\.id))
+        finishing.removeAll { landed.contains($0.id) }
         var seen = Set<String>()
         order = (groups.map(\.target) + self.targets).map(\.key).filter { seen.insert($0).inserted }
-        selection = items.first?.id
+        selection = (selectable.first { $0.problem != nil } ?? selectable.first)?.id
         phase = .ready
     }
 
@@ -118,7 +206,7 @@ final class BasketSendModel {
     }
 
     func moveSelection(_ delta: Int) {
-        let ids = items.map(\.id)
+        let ids = selectable.map(\.id)
         guard !ids.isEmpty, editable else { return }
         let index = selection.flatMap { ids.firstIndex(of: $0) } ?? 0
         selection = ids[(index + delta + ids.count) % ids.count]
@@ -126,7 +214,7 @@ final class BasketSendModel {
 
     func moveSelected(to number: Int) {
         guard editable, let item = selectedItem, number >= 1, number <= min(9, destinations.count) else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -146,7 +234,7 @@ final class BasketSendModel {
 
     func startFind(_ text: String = "") {
         guard editable, let item = selectedItem else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -194,19 +282,21 @@ final class BasketSendModel {
     }
 
     func reassign(_ delta: Int) {
-        guard editable, let item = selectedItem, !item.isAttempted, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
+        guard editable, let item = selectedItem, !isLocked(item), let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
         let rows = destinations
         guard rows.count > 1, let index = rows.firstIndex(where: { $0.key == current.target.key }) else { return }
         move(item, to: rows[(index + delta + rows.count) % rows.count])
     }
 
     func move(_ item: BasketItem, to target: ApiaryTarget) {
-        guard editable, !item.isAttempted else {
+        guard editable, !isLocked(item) else {
             NSSound.beep()
             return
         }
         let frozen = destinations
+        unsorted.removeAll { $0.id == item.id }
         var moved = item
+        if moved.isAttempted { moved.release() }
         moved.assignment = .init(destination: BasketRouter.destination(target), reason: .user)
         var next = groups.map { group in
             var group = group
@@ -226,25 +316,31 @@ final class BasketSendModel {
 
     func leaveOut() {
         guard editable, let item = selectedItem else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
-        let ids = items.map(\.id)
+        let ids = selectable.map(\.id)
         let index = ids.firstIndex(of: item.id) ?? 0
         groups = groups.map { group in
             var group = group
             group.items.removeAll { $0.id == item.id }
             return group
         }.filter { !$0.items.isEmpty }
+        unsorted.removeAll { $0.id == item.id }
         leftOut.append(item)
-        let remaining = items.map(\.id)
+        let remaining = selectable.map(\.id)
         selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
     }
 
     func restoreLast() {
-        guard editable, let item = leftOut.popLast(), let assignment = item.assignment else { return }
-        let target = destinations.first { $0.key == assignment.key } ?? ApiaryTarget(kind: assignment.destination.kind, id: assignment.destination.id, sessionID: nil, title: assignment.destination.title)
+        guard editable, let item = leftOut.popLast() else { return }
+        let key = item.isAttempted ? item.batchKey : item.assignment?.key
+        guard let target = destinations.first(where: { $0.key == key }) else {
+            unsorted.append(item)
+            selection = item.id
+            return
+        }
         if let index = groups.firstIndex(where: { $0.target.key == target.key }) {
             groups[index].items.append(item)
         } else {
@@ -254,8 +350,8 @@ final class BasketSendModel {
     }
 
     func send(intent: ScoutEnvelope.Intent = .polish, automatic: Bool = false, seconds: Double = TargetPickerModel.undoSeconds) {
-        guard phase == .ready, pending == nil, !groups.isEmpty else { return }
-        pending = PendingBatch(intent: intent, started: Date(), seconds: seconds, automatic: automatic)
+        guard phase == .ready, pending == nil, !groups.isEmpty || !finishing.isEmpty else { return }
+        pending = PendingBatch(held: Set(finishing.map(\.id)), intent: intent, started: Date(), seconds: seconds, automatic: automatic)
         problem = nil
         hold(seconds)
     }
@@ -282,6 +378,7 @@ final class BasketSendModel {
         holding?.cancel()
         holding = nil
         self.pending = nil
+        released = pending.held
         automaticSending = pending.automatic
         phase = .sending
         onRelease?(groups, pending.intent, pending.automatic)
@@ -292,10 +389,11 @@ final class BasketSendModel {
         holding?.cancel()
         holding = nil
         self.pending = nil
-        if pending.automatic { onClose?() }
+        if pending.automatic { onClose?() } else { onUndo?(saved) }
     }
 
-    func finish(_ text: String, caution: Bool) {
+    func finish(_ text: String, caution: Bool, retry: Bool = false) {
+        retryable = retry
         phase = .done(text, caution: caution)
     }
 
@@ -537,13 +635,7 @@ struct BasketPanelView: View {
                         .padding(.trailing, 10)
                     }
             case .done(let text, let caution):
-                line(text, tone: caution ? .caution : .positive, symbol: nil)
-                    .overlay(alignment: .trailing) {
-                        if caution {
-                            CloseButton(label: "Dismiss", showsKey: false) { model.onClose?() }
-                                .padding(.trailing, 10)
-                        }
-                    }
+                line(text, tone: model.retryable ? .negative : caution ? .caution : .positive, symbol: nil, retry: model.retryable, closable: caution || model.retryable)
             case .resolving(let count):
                 header(resolving: count)
                 Spacer()
@@ -560,7 +652,17 @@ struct BasketPanelView: View {
                             ForEach(model.groups) { group in
                                 groupView(group)
                             }
-                            if !model.others.isEmpty, model.pending == nil {
+                            if !model.unsorted.isEmpty {
+                                section("No destination", detail: "Move with 1–9 or type to find") {
+                                    ForEach(model.unsorted) { item in itemRow(item) }
+                                }
+                            }
+                            if !model.finishing.isEmpty {
+                                section("Finishing", detail: model.phase == .sending || model.pending != nil ? "Goes out as soon as it's saved" : "Send now to include it when it's ready") {
+                                    ForEach(model.finishing) { item in finishingRow(item) }
+                                }
+                            }
+                            if !model.others.isEmpty, model.pending == nil, !model.selectable.isEmpty {
                                 othersView
                             }
                         }
@@ -597,7 +699,7 @@ struct BasketPanelView: View {
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
     }
 
-    private func line(_ text: String, tone: Tone, symbol: String?) -> some View {
+    private func line(_ text: String, tone: Tone, symbol: String?, retry: Bool = false, closable: Bool = false) -> some View {
         HStack(spacing: 8) {
             if let symbol {
                 Image(systemName: symbol)
@@ -610,9 +712,18 @@ struct BasketPanelView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.text)
                 .lineLimit(2)
+                .help(text)
             Spacer(minLength: 0)
+            if retry {
+                Button("Send again") { model.onRetry?() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .fixedSize()
+            }
+            if closable {
+                CloseButton(label: "Dismiss", showsKey: false) { model.onClose?() }
+            }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, retry || closable ? 14 : 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -642,7 +753,7 @@ struct BasketPanelView: View {
                         .padding(.trailing, -8)
                 }
             }
-            Text(resolving.map { "Sorting \($0) \($0 == 1 ? "capture" : "captures")…" } ?? model.summary)
+            Text(resolving.map { "Sorting \($0) \($0 == 1 ? "capture" : "captures")…" } ?? (model.waiting > 0 ? (model.waiting == 1 ? "Waiting for 1 recording to finish saving…" : "Waiting for \(model.waiting) recordings to finish saving…") : model.summary))
                 .font(Typography.callout)
                 .monospacedDigit()
                 .foregroundStyle(Palette.textSecondary)
@@ -716,6 +827,13 @@ struct BasketPanelView: View {
                         .foregroundStyle(muted)
                         .lineLimit(1)
                 }
+                if let problem = item.problem {
+                    Text("Not sent last time: \(problem)")
+                        .font(Typography.caption)
+                        .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 4)
             if item.assignment?.reason == .user, !item.isAttempted {
@@ -741,6 +859,55 @@ struct BasketPanelView: View {
         .contentShape(.rect)
         .onTapGesture { model.selection = item.id }
         .help(item.excerpt)
+        .id(item.id)
+    }
+
+    private func section(_ title: String, detail: String, @ViewBuilder rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(title).eyebrowStyle(Palette.textTertiary)
+                Text(detail)
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            rows()
+        }
+    }
+
+    private func finishingRow(_ item: BasketItem) -> some View {
+        let saved = model.saved.contains(item.id)
+        let held = model.isHeld(item.id)
+        return HStack(alignment: .top, spacing: 8) {
+            Group {
+                if saved {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.textTertiary)
+                } else {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .frame(width: 14, height: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.excerpt.isEmpty ? "Recording" : item.excerpt)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Palette.text)
+                    .lineLimit(2)
+                Text([saved ? "Saved" : "Finishing…", held ? nil : "Stays for the next send", item.place].compactMap { $0 }.joined(separator: " · "))
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .padding(.leading, 24)
+        .help(!held ? "Recorded after you pressed Send, so it stays in the basket for the next send." : saved ? "Saved. It goes out with this batch." : "Still saving. It goes out with this batch as soon as it's saved.")
         .id(item.id)
     }
 
@@ -771,6 +938,9 @@ struct BasketPanelView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
+            if model.selectable.isEmpty {
+                hint(model.immediateShortcut().label, "Immediate")
+            } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -800,6 +970,7 @@ struct BasketPanelView: View {
                 }
             }
             .layoutPriority(1)
+            }
             Spacer(minLength: 6)
             if let problem = model.problem {
                 HStack(spacing: 6) {
@@ -817,13 +988,13 @@ struct BasketPanelView: View {
             }
             Button { model.send() } label: {
                 HStack(spacing: 6) {
-                    Text("Send \(model.count)")
+                    Text("Send \(model.sendCount)")
                     KeyHint("↩", emphasized: true)
                 }
             }
             .buttonStyle(PrimaryButtonStyle(large: false))
             .fixedSize()
-            .disabled(model.groups.isEmpty || model.phase != .ready)
+            .disabled(model.groups.isEmpty && model.finishing.isEmpty || model.phase != .ready)
         }
         .padding(.horizontal, 14)
         .frame(height: 48)

@@ -36,9 +36,26 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
     var batchId: String?
     var batchKey: String?
     var batchIntent: ScoutEnvelope.Intent?
+    var batchFormat: Int?
+    var requestedIntent: ScoutEnvelope.Intent?
+    var attempts: Int?
     var problem: String?
 
+    static let currentBatchFormat = 2
+
     var isAttempted: Bool { batchId != nil }
+
+    var isLegacyAttempt: Bool { batchId != nil && batchFormat == nil }
+
+    var hasBundle: Bool { capture.bundlePath.map { WalkthroughDelivery.isBundle(URL(fileURLWithPath: $0, isDirectory: true)) } ?? false }
+
+    mutating func release() {
+        batchId = nil
+        batchKey = nil
+        batchIntent = nil
+        batchFormat = nil
+        attempts = nil
+    }
 
     var title: String {
         let words = capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -86,7 +103,7 @@ final class Basket {
         didSet {
             guard isOn != oldValue else { return }
             UserDefaults.standard.set(isOn, forKey: Self.collectingKey)
-            NSLog("[scout-basket] dogfood mode %@", isOn ? "on" : "off")
+            DeliveryLog.note("[scout-basket] dogfood mode %@", isOn ? "on" : "off")
         }
     }
     @ObservationIgnored var onAdd: ((BasketItem) -> Void)?
@@ -100,7 +117,9 @@ final class Basket {
         items = stored.items
         routes = stored.routes
         lastAddedAt = stored.lastAddedAt
-        if !items.isEmpty { NSLog("[scout-basket] %d captures waiting in the basket", items.count) }
+        let legacy = items.filter(\.isLegacyAttempt).map(\.id)
+        if !legacy.isEmpty { DeliveryLog.note("[scout-basket] %@ may have reached hive under the old delivery ID, so it is resent the old way", legacy.joined(separator: ", ")) }
+        if !items.isEmpty { DeliveryLog.note("[scout-basket] %d captures waiting in the basket", items.count) }
     }
 
     nonisolated static var file: URL { ScoutPaths.support.appendingPathComponent("basket.json") }
@@ -108,11 +127,12 @@ final class Basket {
     var count: Int { items.count }
 
     @discardableResult
-    func add(captures: [ScoutEnvelope.Capture], context: BasketContext) -> Bool {
+    func add(captures: [ScoutEnvelope.Capture], context: BasketContext, intent: ScoutEnvelope.Intent? = nil) -> Bool {
         let now = Date()
         var added: [BasketItem] = []
         for capture in captures where !items.contains(where: { $0.id == capture.id }) {
             var item = BasketItem(id: capture.id, capture: capture, context: context, addedAt: now)
+            item.requestedIntent = intent == .immediate ? .immediate : nil
             if let destination = context.destination {
                 item.assignment = .init(destination: destination, reason: .user)
             }
@@ -124,10 +144,10 @@ final class Basket {
         guard save() else {
             items.removeAll { item in added.contains { $0.id == item.id } }
             lastAddedAt = previous
-            NSLog("[scout-basket] couldn't add %d (%@): the basket couldn't be saved", added.count, context.source.rawValue)
+            DeliveryLog.note("[scout-basket] couldn't add %d (%@): the basket couldn't be saved", added.count, context.source.rawValue)
             return false
         }
-        NSLog("[scout-basket] added %d (%@), %d in the basket", added.count, context.source.rawValue, items.count)
+        DeliveryLog.note("[scout-basket] added %d (%@), %d in the basket", added.count, context.source.rawValue, items.count)
         if let last = added.last { onAdd?(last) }
         return true
     }
@@ -230,7 +250,12 @@ final class Basket {
 
     func assign(_ id: String, to destination: ScoutEnvelope.Destination, reason: ScoutEnvelope.RouteReason) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].assignment = .init(destination: destination, reason: reason)
+        let assignment = BasketItem.Assignment(destination: destination, reason: reason)
+        if items[index].isAttempted, let pinned = items[index].batchKey, pinned != assignment.key {
+            DeliveryLog.note("[scout-basket] %@ moved off %@, whose destination is gone; it sends as new to %@", id, pinned, assignment.key)
+            items[index].release()
+        }
+        items[index].assignment = assignment
         save()
     }
 
@@ -240,6 +265,8 @@ final class Basket {
         for submission in submissions {
             let ids = Set(submission.items.map(\.id))
             for index in items.indices where ids.contains(items[index].id) {
+                if items[index].batchId == nil { items[index].batchFormat = BasketItem.currentBatchFormat }
+                items[index].attempts = (items[index].attempts ?? 0) + 1
                 items[index].batchId = submission.batch
                 items[index].batchKey = submission.target.key
                 items[index].batchIntent = submission.intent
@@ -252,10 +279,20 @@ final class Basket {
         return true
     }
 
-    func failed(_ ids: Set<String>, problem: String) {
+    func failed(_ ids: Set<String>, problem: String, rejected: Bool = false) {
         for index in items.indices where ids.contains(items[index].id) {
+            let legacy = items[index].isLegacyAttempt
             items[index].problem = problem
+            if rejected && !legacy && (items[index].attempts ?? 0) <= 1 {
+                items[index].release()
+            }
         }
+        save()
+    }
+
+    func request(_ id: String, intent: ScoutEnvelope.Intent) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].requestedIntent = intent
         save()
     }
 
@@ -263,13 +300,22 @@ final class Basket {
         let key = group.target.key
         var rest = group.items
         var result: [BasketSubmission] = []
+        let approved = Set(group.items.map(\.id))
         for batch in Set(group.items.compactMap { $0.batchKey == key ? $0.batchId : nil }).sorted() {
-            let marked = items.filter { $0.batchId == batch && $0.batchKey == key }
-            let ids = Set(marked.map(\.id))
-            result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
+            let members = items.filter { $0.batchId == batch && $0.batchKey == key }
+            let ids = Set(members.map(\.id))
             rest.removeAll { ids.contains($0.id) }
+            if members.contains(where: { $0.isLegacyAttempt || !$0.hasBundle }), !ids.isSubset(of: approved) {
+                DeliveryLog.note("[scout-basket] batch %@ shares one delivery ID, but only part of it was chosen; it stays in the basket", batch)
+                continue
+            }
+            let marked = members.filter { approved.contains($0.id) }
+            result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
         }
-        if !rest.isEmpty { result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason, intent: ScoutEnvelope.intent(for: rest.map(\.capture), requested: intent))) }
+        if !rest.isEmpty {
+            let requested = rest.contains { $0.requestedIntent == .immediate } ? .immediate : intent
+            result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason, intent: ScoutEnvelope.intent(for: rest.map(\.capture), requested: requested)))
+        }
         return result
     }
 
@@ -349,7 +395,7 @@ final class Basket {
             return true
         } catch {
             saveProblem = "The basket couldn't be saved: \(error.localizedDescription)"
-            NSLog("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
+            DeliveryLog.note("[scout-basket] couldn't save the basket: %@", error.localizedDescription)
             return false
         }
     }

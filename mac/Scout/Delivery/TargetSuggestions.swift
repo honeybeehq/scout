@@ -240,7 +240,7 @@ final class TargetSuggestions {
         let started = ContinuousClock.now
         let ranking = try? await Self.rank(ranker, feedback, rows, now: Date())
         let pick = ranking?.suggestion()
-        NSLog("[scout-basket] suggestion in %.0f ms: %@", (ContinuousClock.now - started).seconds * 1000, ranking == nil ? "failed" : pick == nil ? "not confident" : "confident")
+        DeliveryLog.note("[scout-basket] suggestion in %.0f ms: %@", (ContinuousClock.now - started).seconds * 1000, ranking == nil ? "failed" : pick == nil ? "not confident" : "confident")
         return pick?.key
     }
 

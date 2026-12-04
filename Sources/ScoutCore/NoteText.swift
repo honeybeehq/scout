@@ -9,9 +9,9 @@ public enum NoteText {
 
     public static func render(_ walkthrough: Walkthrough, bundle: URL) -> String {
         let entry = bundle.appendingPathComponent(WalkthroughBundle.entryName).path
-        var attributes = ["id=\"\(walkthrough.id)\"", "written=\"\(walkthrough.createdAt)\""]
+        var attributes = ["id=\"\(walkthrough.id)\"", "kind=\"note\"", "written=\"\(walkthrough.createdAt)\""]
         if let place = WalkthroughText.place(of: walkthrough) { attributes.append("where=\"\(WalkthroughText.attribute(place))\"") }
-        var lines = ["[Attached note: \(entry)]", "<note \(attributes.joined(separator: " "))>"]
+        var lines = ["[Attached walkthrough: \(entry)]", "<walkthrough \(attributes.joined(separator: " "))>"]
         let text = walkthrough.transcript.segments.map(\.text).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         lines.append(text.isEmpty ? (walkthrough.asks.items.first?.text ?? "(No note.)") : text)
         lines.append("")
@@ -34,7 +34,7 @@ public enum NoteText {
                 lines.append(parts.joined(separator: " · "))
             }
         }
-        lines.append("</note>")
+        lines.append("</walkthrough>")
         return lines.joined(separator: "\n") + "\n"
     }
 

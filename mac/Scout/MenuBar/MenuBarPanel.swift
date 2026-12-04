@@ -104,7 +104,7 @@ struct MenuBarPanel: View {
     private var state: MenuBarPanelState {
         MenuBarPanelState(
             collecting: model.basket.isOn,
-            basketCount: model.basket.count,
+            basketCount: model.basket.count + model.basketFinishing.count,
             basketProblem: model.basket.saveProblem ?? model.basket.items.compactMap(\.problem).first.map { "Not delivered last time: \($0)" },
             isScouting: model.isScouting,
             shortcut: model.shortcut.symbols.joined(),
