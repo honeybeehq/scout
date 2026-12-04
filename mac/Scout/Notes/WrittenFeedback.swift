@@ -100,7 +100,7 @@ final class WrittenFeedback {
             let upgrading = saved != nil || defaults.bool(forKey: Self.movedKey)
             let current = saved ?? (defaults.bool(forKey: Self.movedKey) ? KeyShortcut.previousWrittenMode : KeyShortcut.retiredWrittenMode)
             if same(current, .previousWrittenMode) || same(current, .retiredWrittenMode) {
-                let others = (["shortcut.startScouting"] + CanvasHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
+                let others = (["shortcut.startScouting"] + SlotHotkeys.Slot.allCases.map(\.defaultsKey)).map(load)
                 if others.contains(where: { same($0, Self.defaultShortcut) }) {
                     if let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: Self.shortcutKey) }
                     saved = current

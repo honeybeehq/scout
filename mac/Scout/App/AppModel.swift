@@ -18,7 +18,7 @@ final class AppModel {
     let picker = TargetPickerController()
     let drops = DropLedger(file: AppModel.rendersOnly ? nil : ScoutPaths.support.appendingPathComponent("drops.json"))
     let canvas = CanvasController()
-    @ObservationIgnored private(set) var canvasHotkeys: CanvasHotkeys?
+    @ObservationIgnored private(set) var slotHotkeys: SlotHotkeys?
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
@@ -767,6 +767,28 @@ final class AppModel {
         return collected
     }
 
+    func toggleDogfood() {
+        basket.isOn.toggle()
+        basketNotice(basket.isOn ? "Dogfood on · Basket collects" : "Dogfood off", symbol: basket.isOn ? "tray.and.arrow.down.fill" : "tray")
+    }
+
+    func reviewBasketFromShortcut() {
+        guard !basket.items.isEmpty else {
+            basketNotice("Basket is empty", symbol: "tray")
+            return
+        }
+        openBasket()
+    }
+
+    private func basketNotice(_ text: String, symbol: String) {
+        let model = basketPanel.model
+        guard !basketPanel.isOpen || model.isCompact, model.pending == nil, basketInFlight.isEmpty else { return }
+        model.showNotice(text, symbol: symbol)
+        basketPanel.open(takingKeys: false)
+        basketPanel.resize()
+        basketPanel.close(after: .milliseconds(1400))
+    }
+
     func openBasket() {
         let model = basketPanel.model
         if model.pending?.automatic == true { model.undo() }
@@ -1227,15 +1249,17 @@ final class AppModel {
 
     private func connectCanvas() {
         canvas.app = self
-        let hotkeys = CanvasHotkeys(
-            screen: { [weak self] in self?.canvas.toggle(input: GlobalHotkey.lastPressTime) },
-            board: { [weak self] in self?.canvas.board.toggle(input: GlobalHotkey.lastPressTime) }
-        )
+        let hotkeys = SlotHotkeys(actions: [
+            .screen: { [weak self] in self?.canvas.toggle(input: GlobalHotkey.lastPressTime) },
+            .board: { [weak self] in self?.canvas.board.toggle(input: GlobalHotkey.lastPressTime) },
+            .dogfood: { [weak self] in self?.toggleDogfood() },
+            .basket: { [weak self] in self?.reviewBasketFromShortcut() },
+        ])
         hotkeys.reserved = { [weak self] in
             guard let self else { return [] }
             return [shortcut, breakShortcut, widenShortcut, followShortcut, discardShortcut, notes.shortcut]
         }
-        canvasHotkeys = hotkeys
+        slotHotkeys = hotkeys
         hotkeys.onUpdate = { [weak self, weak hotkeys] in
             guard let self, let hotkeys else { return }
             canvas.chrome.drawShortcut = hotkeys.shortcut(.screen).label
@@ -1554,6 +1578,7 @@ final class AppModel {
             guard let self else { return nil }
             if candidate == shortcut { return "\(candidate.label) starts scouting." }
             if [breakShortcut, widenShortcut, followShortcut, discardShortcut].contains(candidate) { return "\(candidate.label) is used while scouting." }
+            if let slot = SlotHotkeys.Slot.allCases.first(where: { slotHotkeys?.shortcut($0) == candidate }) { return "\(candidate.label) is already used for \(slot.title)." }
             return nil
         }
         notes.start(unsent: Set(unsent.map(\.id)))

@@ -16,6 +16,8 @@ struct KeyShortcut: Codable, Equatable {
     static let retiredWrittenMode = KeyShortcut(keyCode: UInt32(kVK_ANSI_X), carbonModifiers: UInt32(cmdKey | optionKey), key: "X")
     static let canvas = KeyShortcut(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(controlKey | optionKey), key: "D")
     static let whiteboard = KeyShortcut(keyCode: UInt32(kVK_ANSI_D), carbonModifiers: UInt32(controlKey | optionKey | shiftKey), key: "D")
+    static let dogfood = KeyShortcut(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: UInt32(controlKey | optionKey), key: "Z")
+    static let reviewBasket = KeyShortcut(keyCode: UInt32(kVK_ANSI_Z), carbonModifiers: UInt32(controlKey | optionKey | shiftKey), key: "Z")
     static let escape = KeyShortcut(keyCode: UInt32(kVK_Escape), carbonModifiers: 0, key: "esc")
     static let immediateSend = KeyShortcut(keyCode: UInt32(kVK_Return), carbonModifiers: UInt32(cmdKey), key: "↩")
 

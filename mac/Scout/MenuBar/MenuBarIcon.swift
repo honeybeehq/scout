@@ -2,9 +2,14 @@ import AppKit
 import SwiftUI
 
 enum MenuBarIcon {
-    static func image(scouting: Bool, updateReady: Bool = false, basket: Int = 0) -> NSImage {
+    static func image(scouting: Bool, updateReady: Bool = false, basket: Int = 0, collecting: Bool = false) -> NSImage {
         let renderer = ImageRenderer(content: HStack(spacing: 3) {
             MenuBarGlyph(scouting: scouting, updateReady: updateReady)
+            if collecting {
+                Image(systemName: "tray.and.arrow.down.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(scouting ? Color(hex: 0xFF5A3C) : Color.black)
+            }
             if basket > 0 {
                 Text("\(basket)")
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
@@ -15,7 +20,7 @@ enum MenuBarIcon {
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage(systemSymbolName: "record.circle", accessibilityDescription: "Scout")!
         image.isTemplate = !scouting
-        image.accessibilityDescription = (scouting ? "Scout is scouting" : "Scout") + (updateReady ? ", update available" : "") + (basket > 0 ? ", \(basket) in the basket" : "")
+        image.accessibilityDescription = (scouting ? "Scout is scouting" : "Scout") + (updateReady ? ", update available" : "") + (collecting ? ", Dogfood mode on" : "") + (basket > 0 ? ", \(basket) in the basket" : "")
         return image
     }
 }

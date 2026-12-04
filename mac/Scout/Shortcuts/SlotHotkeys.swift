@@ -4,18 +4,49 @@ import Observation
 import SwiftUI
 
 @Observable
-final class CanvasHotkeys {
+final class SlotHotkeys {
     enum Slot: String, CaseIterable {
         case screen
         case board
+        case dogfood
+        case basket
 
-        var fallback: KeyShortcut { self == .screen ? .canvas : .whiteboard }
-        var defaultsKey: String { "shortcut.canvas.\(rawValue)" }
-        var title: String { self == .screen ? "Draw on screen" : "Whiteboard" }
+        static let canvas: [Slot] = [.screen, .board]
+        static let basketSlots: [Slot] = [.dogfood, .basket]
+
+        var fallback: KeyShortcut {
+            switch self {
+            case .screen: .canvas
+            case .board: .whiteboard
+            case .dogfood: .dogfood
+            case .basket: .reviewBasket
+            }
+        }
+
+        var defaultsKey: String {
+            switch self {
+            case .screen, .board: "shortcut.canvas.\(rawValue)"
+            case .dogfood: "shortcut.basket.dogfood"
+            case .basket: "shortcut.basket.review"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .screen: "Draw on screen"
+            case .board: "Whiteboard"
+            case .dogfood: "Turn Dogfood mode on or off"
+            case .basket: "Review & send the basket"
+            }
+        }
+
         var detail: String {
-            self == .screen
-                ? "Draw over any app. Press again to keep the drawing on screen and use the app. Esc puts it away."
-                : "A blank board for sketching layouts and flows. Space-drag pans."
+            switch self {
+            case .screen: "Draw over any app. Press again to keep the drawing on screen and use the app. Esc puts it away."
+            case .board: "A blank board for sketching layouts and flows. Space-drag pans."
+            case .dogfood: "Works in any app. Scout shows whether it's on, without taking focus."
+            case .basket: "Works in any app. Says so if the basket is empty."
+            }
         }
     }
 
@@ -25,14 +56,14 @@ final class CanvasHotkeys {
     @ObservationIgnored var reserved: () -> [KeyShortcut] = { [] }
     @ObservationIgnored var onUpdate: () -> Void = {}
 
-    init(screen: @escaping () -> Void, board: @escaping () -> Void) {
+    init(actions: [Slot: () -> Void]) {
         for slot in Slot.allCases {
             if let data = UserDefaults.standard.data(forKey: slot.defaultsKey), let saved = try? JSONDecoder().decode(KeyShortcut.self, from: data) {
                 shortcuts[slot] = saved
             } else {
                 shortcuts[slot] = slot.fallback
             }
-            hotkeys[slot] = GlobalHotkey(action: slot == .screen ? screen : board)
+            hotkeys[slot] = GlobalHotkey(action: actions[slot] ?? {})
         }
     }
 
@@ -48,12 +79,11 @@ final class CanvasHotkeys {
         let shortcut = shortcut(slot)
         let ok = hotkeys[slot]?.register(shortcut) ?? false
         registered[slot] = ok
-        if !ok { NSLog("[scout-canvas] couldn't register %@ for %@; another app may own it", shortcut.label, slot.rawValue) }
+        if !ok { NSLog("[scout-hotkeys] couldn't register %@ for %@; another app may own it", shortcut.label, slot.rawValue) }
     }
 
     func conflict(for shortcut: KeyShortcut, in slot: Slot) -> String? {
-        let others = Slot.allCases.filter { $0 != slot }.map { self.shortcut($0) }
-        if others.contains(where: { $0.keyCode == shortcut.keyCode && $0.carbonModifiers == shortcut.carbonModifiers }) { return "The other canvas shortcut already uses \(shortcut.label)." }
+        if let other = Slot.allCases.first(where: { $0 != slot && self.shortcut($0).keyCode == shortcut.keyCode && self.shortcut($0).carbonModifiers == shortcut.carbonModifiers }) { return "\(shortcut.label) is already used for \(other.title)." }
         if reserved().contains(where: { $0.keyCode == shortcut.keyCode && $0.carbonModifiers == shortcut.carbonModifiers }) { return "Scout already uses \(shortcut.label)." }
         return nil
     }
@@ -79,20 +109,20 @@ final class CanvasHotkeys {
 }
 
 struct CanvasShortcutsSection: View {
-    let hotkeys: CanvasHotkeys
+    let hotkeys: SlotHotkeys
 
     var body: some View {
         SettingsSection(title: "Canvas") {
-            ForEach(Array(CanvasHotkeys.Slot.allCases.enumerated()), id: \.element) { index, slot in
-                CanvasShortcutRow(hotkeys: hotkeys, slot: slot, divider: index > 0)
+            ForEach(Array(SlotHotkeys.Slot.canvas.enumerated()), id: \.element) { index, slot in
+                SlotShortcutRow(hotkeys: hotkeys, slot: slot, divider: index > 0)
             }
         }
     }
 }
 
-private struct CanvasShortcutRow: View {
-    let hotkeys: CanvasHotkeys
-    let slot: CanvasHotkeys.Slot
+struct SlotShortcutRow: View {
+    let hotkeys: SlotHotkeys
+    let slot: SlotHotkeys.Slot
     let divider: Bool
     @State private var recording = false
     @State private var problem: String?

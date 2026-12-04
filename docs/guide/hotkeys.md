@@ -1,6 +1,6 @@
 # Hotkeys
 
-Scout's shortcuts are global: they work in any app and need no permission. Apart from the start, drawing and note shortcuts, they are registered only while you record, so they never take a key combination away from other apps otherwise. Scout takes no bare letter keys while recording, so typing in the app you are recording is never affected.
+Scout's shortcuts are global: they work in any app and need no permission. Apart from the start, drawing, note, Dogfood and basket shortcuts, they are registered only while you record, so they never take a key combination away from other apps otherwise. Scout takes no bare letter keys while recording, so typing in the app you are recording is never affected.
 
 ## While not recording
 
@@ -10,8 +10,10 @@ Scout's shortcuts are global: they work in any app and need no permission. Apart
 | `⌃⌥D` | [Draw on the screen](canvas.md); press again to keep the drawing and use your app |
 | `⌃⌥⇧D` | Open the whiteboard |
 | `⌃⌥Q` | Write a note: point at something, type, press `↩` |
+| `⌃⌥Z` | Turn Dogfood mode on or off |
+| `⌃⌥⇧Z` | Review & send the basket |
 
-You can change the drawing shortcuts in Settings → General → Canvas, the note shortcut in Settings → General → Notes (it was `⌃⌥N` through 0.2.10 and `⌥⌘X` before 0.2.8; Scout moves either to `⌃⌥Q` once, but keeps a shortcut you picked yourself and keeps the old one if you already gave `⌃⌥Q` to another Scout shortcut), and the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
+You can change the drawing shortcuts in Settings → General → Canvas, the Dogfood and basket shortcuts in Settings → General → Basket, the note shortcut in Settings → General → Notes (it was `⌃⌥N` through 0.2.10 and `⌥⌘X` before 0.2.8; Scout moves either to `⌃⌥Q` once, but keeps a shortcut you picked yourself and keeps the old one if you already gave `⌃⌥Q` to another Scout shortcut), and the start shortcut in the *Point* step of the setup guide (menu bar panel → *Setup guide*).
 
 ## While recording
 
