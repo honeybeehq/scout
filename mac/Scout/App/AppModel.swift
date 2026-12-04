@@ -725,6 +725,7 @@ final class AppModel {
             sendBatch(groups, intent: intent, automatic: automatic)
         }
         model.onClose = { [weak self] in self?.basketPanel.close() }
+        model.onEmpty = { [weak self] in self?.emptyBasket() }
         model.onReview = { [weak self] in
             guard let self else { return }
             model.undo()
@@ -789,11 +790,45 @@ final class AppModel {
         openBasket()
     }
 
-    private func basketNotice(_ text: String, symbol: String) {
-        noticePanel.model.showNotice(text, symbol: symbol)
+    private func basketNotice(_ text: String, symbol: String, action: String? = nil, seconds: Double = 1.4, run: (() -> Void)? = nil) {
+        noticePanel.model.showNotice(text, symbol: symbol, action: action, run: run)
         noticePanel.open(takingKeys: false)
         noticePanel.resize()
-        noticePanel.close(after: .milliseconds(1400))
+        noticePanel.close(after: .milliseconds(Int(seconds * 1000)))
+    }
+
+    func emptyBasket() {
+        let review = basketPanel.model
+        guard review.pending == nil, review.phase != .sending else {
+            basketNotice("The basket is sending. Undo or wait, then empty it.", symbol: "tray.and.arrow.up", seconds: 3)
+            return
+        }
+        let locked = basketInFlight.union(basket.items.filter(\.isAttempted).map(\.id))
+        let lockedLine = locked.isEmpty ? "" : " · \(locked.count) sending or waiting to retry stay"
+        guard basket.items.contains(where: { !locked.contains($0.id) }) else {
+            basketNotice(basket.items.isEmpty ? "Basket is empty" : "Nothing to empty\(lockedLine)", symbol: "tray", seconds: 3)
+            return
+        }
+        guard let emptied = basket.empty(keeping: locked) else {
+            basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
+            return
+        }
+        if basketPanel.isOpen, !review.isCompact {
+            basketPanel.close()
+            review.hide()
+        }
+        scheduleQuietSend()
+        let count = emptied.items.count == 1 ? "1 capture" : "\(emptied.items.count) captures"
+        basketNotice("Emptied \(count)\(lockedLine)", symbol: "tray", action: "Undo", seconds: 6) { [weak self] in
+            guard let self else { return }
+            noticePanel.close()
+            if basket.restore(emptied) {
+                scheduleQuietSend()
+                basketNotice("Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill")
+            } else {
+                basketNotice("Scout couldn't put them back. They're saved in \(emptied.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
+            }
+        }
     }
 
     func openBasket() {

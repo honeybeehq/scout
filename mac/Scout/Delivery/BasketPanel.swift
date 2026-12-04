@@ -15,7 +15,7 @@ final class BasketSendModel {
     enum Phase: Equatable {
         case hidden
         case added(Int)
-        case notice(String, symbol: String)
+        case notice(String, symbol: String, action: String?)
         case resolving(Int)
         case ready
         case sending
@@ -43,6 +43,8 @@ final class BasketSendModel {
     var onRelease: (([BasketGroup], ScoutEnvelope.Intent, Bool) -> Void)?
     var onClose: (() -> Void)?
     var onReview: (() -> Void)?
+    var onEmpty: (() -> Void)?
+    var onNoticeAction: (() -> Void)?
 
     var items: [BasketItem] { groups.flatMap(\.items) }
 
@@ -68,9 +70,10 @@ final class BasketSendModel {
         phase = .added(total)
     }
 
-    func showNotice(_ text: String, symbol: String) {
+    func showNotice(_ text: String, symbol: String, action: String? = nil, run: (() -> Void)? = nil) {
         guard pending == nil else { return }
-        phase = .notice(text, symbol: symbol)
+        onNoticeAction = run
+        phase = .notice(text, symbol: symbol, action: action)
     }
 
     func begin(_ count: Int) {
@@ -336,7 +339,7 @@ final class BasketPanelController {
         panel.becomesKeyOnlyIfNeeded = false
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-        let host = NSHostingView(rootView: BasketPanelView().environment(model))
+        let host = FirstMouseHostingView(rootView: BasketPanelView().environment(model))
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -472,6 +475,7 @@ final class BasketPanelController {
         case 48: model.reassign(shift ? -1 : 1)
         case 124: model.reassign(1)
         case 123: model.reassign(-1)
+        case 51 where event.modifierFlags.contains(.command): model.onEmpty?()
         case 51, 117: model.leaveOut()
         case 6 where event.modifierFlags.contains(.command): model.restoreLast()
         case 36, 76: model.send()
@@ -502,8 +506,16 @@ struct BasketPanelView: View {
                 EmptyView()
             case .added(let total):
                 line(total == 1 ? "In the basket · 1 waiting" : "In the basket · \(total) waiting", tone: .positive, symbol: "tray.and.arrow.down.fill")
-            case .notice(let text, let symbol):
+            case .notice(let text, let symbol, let action):
                 line(text, tone: .neutral, symbol: symbol)
+                    .overlay(alignment: .trailing) {
+                        if let action {
+                            Button(action) { model.onNoticeAction?() }
+                                .buttonStyle(SecondaryButtonStyle())
+                                .background { ScreenProbeAnchor(id: "basket-notice-action") }
+                                .padding(.trailing, 12)
+                        }
+                    }
             case .done(let text, let caution):
                 line(text, tone: caution ? .caution : .positive, symbol: nil)
             case .resolving(let count):
@@ -589,6 +601,15 @@ struct BasketPanelView: View {
                     ProgressView().controlSize(.mini)
                 }
                 if model.pending == nil, model.phase != .sending {
+                    Button { model.onEmpty?() } label: {
+                        HStack(spacing: 5) {
+                            Text("Empty")
+                            KeyHint("⌘⌫")
+                        }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .help("Empty the basket. Undo brings it back")
+                    .background { ScreenProbeAnchor(id: "basket-empty") }
                     CloseButton(probe: "basket") { model.onClose?() }
                         .padding(.trailing, -8)
                 }

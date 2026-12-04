@@ -132,6 +132,60 @@ final class Basket {
         return true
     }
 
+    struct Emptied {
+        var copy: URL
+        var items: [BasketItem]
+        var kept: Int
+    }
+
+    private struct EmptiedCopy: Codable {
+        var emptiedAt: Date
+        var items: [BasketItem]
+    }
+
+    nonisolated static func emptiedFolder(beside file: URL = Basket.file) -> URL {
+        file.deletingLastPathComponent().appendingPathComponent("Basket", isDirectory: true).appendingPathComponent("Emptied", isDirectory: true)
+    }
+
+    func empty(keeping locked: Set<String>) -> Emptied? {
+        let removed = items.filter { !locked.contains($0.id) }
+        guard !removed.isEmpty, let file else { return nil }
+        let folder = Self.emptiedFolder(beside: file)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withFullDate, .withTime, .withColonSeparatorInTime]
+        let copy = folder.appendingPathComponent("\(formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-"))-\(UUID().uuidString.prefix(8)).json")
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(EmptiedCopy(emptiedAt: Date(), items: removed)).write(to: copy, options: .atomic)
+        } catch {
+            NSLog("[scout-basket] couldn't keep a copy before emptying: %@", error.localizedDescription)
+            return nil
+        }
+        let before = items
+        items.removeAll { item in removed.contains { $0.id == item.id } }
+        guard save() else {
+            items = before
+            try? FileManager.default.removeItem(at: copy)
+            return nil
+        }
+        NSLog("[scout-basket] emptied %d, kept %d sending or waiting to retry, copy at %@", removed.count, items.count, copy.path)
+        return Emptied(copy: copy, items: removed, kept: items.count)
+    }
+
+    @discardableResult
+    func restore(_ emptied: Emptied) -> Bool {
+        let before = items
+        let returning = emptied.items.filter { item in !items.contains { $0.id == item.id } }
+        items.append(contentsOf: returning)
+        guard save() else {
+            items = before
+            return false
+        }
+        try? FileManager.default.removeItem(at: emptied.copy)
+        NSLog("[scout-basket] put %d back after emptying", returning.count)
+        return true
+    }
+
     func remove(_ ids: Set<String>) {
         guard !ids.isEmpty else { return }
         items.removeAll { ids.contains($0.id) }
@@ -184,8 +238,11 @@ final class Basket {
     }
 
     nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
-        guard let data = try? Data(contentsOf: file), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
-        return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
+        let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        return ([file] + copies).flatMap { url -> [String] in
+            guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
+            return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
+        }
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

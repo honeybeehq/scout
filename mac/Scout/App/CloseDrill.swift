@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import ScoutCore
 
 enum CloseDrill {
@@ -98,10 +99,60 @@ enum CloseDrill {
                 await step("basket", scheme, via: via, probe: "basket", open: openBasket, isOpen: { basket.isOpen })
             }
         }
+        var empties: [[String: Any]] = []
+        let emptied = Basket.emptiedFolder()
+        func copies() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: emptied.path)) ?? []).filter { $0.hasSuffix(".json") }.count }
+        var noticeText: String {
+            if case .notice(let text, _, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
+            return ""
+        }
+        for scheme in ["dark", "light"] {
+            NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+            model.basket.remove(Set(model.basket.items.map(\.id)))
+            let formatter = ISO8601DateFormatter()
+            for index in 1...4 {
+                let capture = ScoutEnvelope.Capture.written(id: "empty-\(scheme)-\(index)", capturedAt: formatter.string(from: Date()), typed: "Empty drill note \(index).", images: [], context: ScoutEnvelope.Context(app: "Apiary", bundleId: "com.honeybee.apiary", url: nil, windowTitle: "Apiary"))
+                model.basket.add(captures: [capture], context: BasketContext(source: .written))
+            }
+            if let first = model.basket.items.first {
+                model.basket.mark([BasketSubmission(target: ApiaryTarget(kind: "champion", id: "scout", sessionID: nil, title: "Scout"), batch: "close-drill-\(scheme)", items: [first], reason: .user, intent: .polish)])
+            }
+            try? await Task.sleep(for: .milliseconds(1700))
+            let front = frontmost
+            var row: [String: Any] = ["scheme": scheme, "before": model.basket.count, "copiesBefore": copies(), "frontmostBefore": front]
+            _ = await openBasket()
+            row["reviewOpened"] = basket.isOpen && basket.model.phase == .ready
+            shot("basket", "basket-empty-button-\(scheme)", to: output)
+            NoteDrill.post(KeyShortcut(keyCode: 51, carbonModifiers: UInt32(cmdKey), key: "⌫"))
+            row["afterCommandDelete"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
+            _ = await waitFor(2) { !noticeText.isEmpty }
+            row["notice"] = noticeText
+            row["reviewClosed"] = !basket.isOpen
+            row["copiesAfterEmpty"] = copies()
+            shot("basket-notice-action", "basket-emptied-\(scheme)", to: output)
+            row["undoClick"] = await click("basket-notice-action")
+            row["afterUndo"] = await waitFor(3) { model.basket.count == 4 } ? 4 : model.basket.count
+            row["copiesAfterUndo"] = copies()
+            _ = await waitFor(3) { !model.noticePanel.isOpen }
+            _ = await openBasket()
+            row["emptyClick"] = await click("basket-empty")
+            row["afterEmptyClick"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
+            _ = await waitFor(8) { !model.noticePanel.isOpen }
+            row["copiesAfterExpiry"] = copies()
+            model.emptyBasket()
+            _ = await waitFor(2) { !noticeText.isEmpty }
+            row["menuWithOnlyLocked"] = noticeText
+            row["afterMenu"] = model.basket.count
+            _ = await waitFor(4) { !model.noticePanel.isOpen }
+            row["frontmostAfter"] = frontmost
+            row["heldModifiers"] = NoteDrill.heldModifiers
+            empties.append(row)
+        }
+        model.basket.remove(Set(model.basket.items.map(\.id)))
         notes.discardDraft()
         NoteDrill.releaseModifiers()
         try? await Task.sleep(for: .milliseconds(200))
-        let report: [String: Any] = ["steps": steps, "heldModifiersAfter": NoteDrill.heldModifiers]
+        let report: [String: Any] = ["steps": steps, "empty": empties, "heldModifiersAfter": NoteDrill.heldModifiers]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: output.appendingPathComponent("close-drill.json"))
         }

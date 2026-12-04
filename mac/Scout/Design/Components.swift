@@ -160,6 +160,16 @@ enum ScreenProbes {
     }
 }
 
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+struct ScreenProbeAnchor: View {
+    let id: String
+
+    var body: some View { ScreenProbe(id: id) }
+}
+
 private struct ScreenProbe: NSViewRepresentable {
     let id: String
 
