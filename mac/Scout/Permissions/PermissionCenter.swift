@@ -114,7 +114,7 @@ final class PermissionCenter {
     }
 
     func noteAppBecameActive() {
-        for permission in Permission.allCases where [.waiting, .stale].contains(state(of: permission)) {
+        for permission in Permission.allCases where [PermissionState.waiting, .stale].contains(state(of: permission)) {
             returnedFromSettings.insert(permission)
             if defaults.string(forKey: Self.key("switchedOn", permission)) == nil {
                 defaults.set(Self.launch, forKey: Self.key("switchedOn", permission))
