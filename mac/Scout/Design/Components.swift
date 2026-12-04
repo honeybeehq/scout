@@ -134,11 +134,12 @@ struct CloseButton: View {
         .buttonStyle(QuietButtonStyle())
         .help(showsKey ? "\(label) (esc)" : label)
         .accessibilityLabel(label)
-        .background { if let probe { ScreenProbe(id: probe) } }
+        .background { if let probe, ScreenProbes.enabled { ScreenProbe(id: probe) } }
     }
 }
 
 enum ScreenProbes {
+    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") }
     @MainActor private static var views: [String: WeakView] = [:]
 
     private final class WeakView {
@@ -177,7 +178,9 @@ final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
 struct ScreenProbeAnchor: View {
     let id: String
 
-    var body: some View { ScreenProbe(id: id) }
+    var body: some View {
+        if ScreenProbes.enabled { ScreenProbe(id: id) }
+    }
 }
 
 private struct ScreenProbe: NSViewRepresentable {

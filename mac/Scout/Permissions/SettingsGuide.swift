@@ -155,7 +155,6 @@ struct GuidingCard: View {
                     .font(.system(size: 14, weight: .heavy))
                 Spacer()
                 StateTag(text: permission.title, tone: .active)
-                if let onClose { CloseButton(label: "Hide this guide", showsKey: false, probe: "guide", action: onClose).padding(.trailing, -8) }
             }
 
             HStack(spacing: 14) {
@@ -175,6 +174,11 @@ struct GuidingCard: View {
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if let onClose {
+                    CloseButton(label: "Hide this guide", showsKey: false, action: onClose)
+                        .padding(.trailing, -8)
+                }
             }
         }
         .padding(16)
