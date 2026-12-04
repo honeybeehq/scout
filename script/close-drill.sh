@@ -67,7 +67,7 @@ for e in r.get("empty", []):
     ok = bool(ok)
     failed += not ok
     print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} via={e.get('chord', '-')} left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
-shots = ["close-note-dark.png", "close-note-light.png", "close-picker-dark.png", "close-picker-light.png", "close-basket-dark.png", "close-basket-light.png", "close-basket-empty-button-dark.png", "close-basket-empty-button-light.png", "close-basket-emptied-dark.png", "close-basket-emptied-light.png"]
+shots = ["close-note-dark.png", "close-note-light.png", "close-note-after-picker-dark.png", "close-note-after-picker-light.png", "close-picker-dark.png", "close-picker-light.png", "close-basket-dark.png", "close-basket-light.png", "close-basket-empty-button-dark.png", "close-basket-empty-button-light.png", "close-basket-emptied-dark.png", "close-basket-emptied-light.png"]
 missing = [name for name in shots if not os.path.exists(os.path.join(out, "drill", name)) or os.path.getsize(os.path.join(out, "drill", name)) == 0]
 if missing:
     failed += 1
