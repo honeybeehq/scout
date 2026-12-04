@@ -351,6 +351,7 @@ struct MenuBarPanelContent: View {
                 Spacer(minLength: 8)
                 Button("Empty", action: actions.emptyBasket)
                     .buttonStyle(QuietButtonStyle())
+                    .background { ScreenProbeAnchor(id: "menu-empty") }
                     .disabled(state.basketCount == 0)
                     .help("Empty the basket. Undo brings it back")
                 Button(action: actions.sendBasket) {

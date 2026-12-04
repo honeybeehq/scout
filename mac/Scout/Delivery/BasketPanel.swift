@@ -15,7 +15,7 @@ final class BasketSendModel {
     enum Phase: Equatable {
         case hidden
         case added(Int)
-        case notice(String, symbol: String, action: String?)
+        case notice(String, symbol: String, action: String?, closable: Bool)
         case resolving(Int)
         case ready
         case sending
@@ -70,10 +70,15 @@ final class BasketSendModel {
         phase = .added(total)
     }
 
-    func showNotice(_ text: String, symbol: String, action: String? = nil, run: (() -> Void)? = nil) {
+    func showNotice(_ text: String, symbol: String, action: String? = nil, closable: Bool = false, run: (() -> Void)? = nil) {
         guard pending == nil else { return }
         onNoticeAction = run
-        phase = .notice(text, symbol: symbol, action: action)
+        phase = .notice(text, symbol: symbol, action: action, closable: closable)
+    }
+
+    var showsAction: Bool {
+        if case .notice(_, _, let action, _) = phase { return action != nil }
+        return false
     }
 
     func begin(_ count: Int) {
@@ -306,7 +311,12 @@ final class BasketSendModel {
 
 final class BasketPanelController {
     let model = BasketSendModel()
+    let keyable: Bool
     private var panel: PickerPanel?
+
+    init(keyable: Bool = true) {
+        self.keyable = keyable
+    }
     private var monitor: Any?
     private var closing: Task<Void, Never>?
 
@@ -317,19 +327,18 @@ final class BasketPanelController {
     private var size: CGSize {
         if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
         return switch model.phase {
-        case .added, .notice, .done: CGSize(width: 460, height: 52)
+        case .added, .notice, .done: CGSize(width: 480, height: 52)
         default: CGSize(width: 460, height: 580)
         }
     }
 
     private func prepare() {
         guard panel == nil else { return }
-        let panel = PickerPanel(
-            contentRect: CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size),
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
+        let frame = CGRect(origin: CGPoint(x: -10_000, y: -10_000), size: size)
+        let style: NSWindow.StyleMask = [.nonactivatingPanel, .borderless, .fullSizeContentView]
+        let panel = keyable
+            ? PickerPanel(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
+            : NoticePanel(contentRect: frame, styleMask: style, backing: .buffered, defer: false)
         panel.level = .floating
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -355,7 +364,7 @@ final class BasketPanelController {
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
-        if takingKeys { panel.makeKey() }
+        if takingKeys, keyable { panel.makeKey() }
         listen()
     }
 
@@ -506,15 +515,20 @@ struct BasketPanelView: View {
                 EmptyView()
             case .added(let total):
                 line(total == 1 ? "In the basket · 1 waiting" : "In the basket · \(total) waiting", tone: .positive, symbol: "tray.and.arrow.down.fill")
-            case .notice(let text, let symbol, let action):
+            case .notice(let text, let symbol, let action, let closable):
                 line(text, tone: .neutral, symbol: symbol)
                     .overlay(alignment: .trailing) {
-                        if let action {
-                            Button(action) { model.onNoticeAction?() }
-                                .buttonStyle(SecondaryButtonStyle())
-                                .background { ScreenProbeAnchor(id: "basket-notice-action") }
-                                .padding(.trailing, 12)
+                        HStack(spacing: 4) {
+                            if let action {
+                                Button(action) { model.onNoticeAction?() }
+                                    .buttonStyle(SecondaryButtonStyle())
+                                    .background { ScreenProbeAnchor(id: "basket-notice-action") }
+                            }
+                            if closable {
+                                CloseButton(label: "Dismiss", showsKey: false, probe: "basket-notice-close") { model.onClose?() }
+                            }
                         }
+                        .padding(.trailing, 10)
                     }
             case .done(let text, let caution):
                 line(text, tone: caution ? .caution : .positive, symbol: nil)
@@ -600,16 +614,18 @@ struct BasketPanelView: View {
                 if resolving != nil {
                     ProgressView().controlSize(.mini)
                 }
-                if model.pending == nil, model.phase != .sending {
-                    Button { model.onEmpty?() } label: {
-                        HStack(spacing: 5) {
-                            Text("Empty")
-                            KeyHint("⌘⌫")
+                if model.pending == nil, !model.finding {
+                    if model.phase != .sending {
+                        Button { model.onEmpty?() } label: {
+                            HStack(spacing: 5) {
+                                Text("Empty")
+                                if !model.immediateShortcut().isEmptyBasketKey { KeyHint("⌘⌫") }
+                            }
                         }
+                        .buttonStyle(QuietButtonStyle())
+                        .help("Empty the basket. Undo brings it back")
+                        .background { ScreenProbeAnchor(id: "basket-empty") }
                     }
-                    .buttonStyle(QuietButtonStyle())
-                    .help("Empty the basket. Undo brings it back")
-                    .background { ScreenProbeAnchor(id: "basket-empty") }
                     CloseButton(probe: "basket") { model.onClose?() }
                         .padding(.trailing, -8)
                 }

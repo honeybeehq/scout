@@ -281,7 +281,7 @@ enum BasketDrill {
         }
 
         var notice: String? {
-            if case .notice(let text, _, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
+            if case .notice(let text, _, _, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
             return nil
         }
 

@@ -75,7 +75,7 @@ System fonts only (SF Pro, SF Mono). Numbers that change use monospaced digits s
 
 - Radii (`Radius`): tag 3, key 4, control 6, card 8, panel 10. The recording bar uses 12 on its bottom corners only.
 - Controls are 28 pt high in the bar and 24–28 pt elsewhere.
-- Every panel Scout leaves on screen has a visible one-click way out. Panels that take keys show `CloseButton`, an × with an `esc` keycap, at the trailing end of the header (the note card puts it beside *Send*). Floating cards that don't take keys show the × alone. The canvas toolbar keeps *Done esc*, and the recording bar keeps Discard and Finish. Toasts that close themselves within two seconds need none.
+- Every panel Scout leaves on screen has a visible one-click way out. Panels that take keys show `CloseButton`, an × with an `esc` keycap, at the trailing end of the header (the note card puts it beside *Send*). Cards that don't take keys show the × alone: the permission guide, the destination sheet's confirmation line, and basket notices that stay longer than two seconds or offer Undo. Those notices never take keys. The canvas toolbar keeps *Done esc*, and the recording bar keeps Discard and Finish. Notices that close themselves within two seconds need none. While *Find* is open in *Review & send*, its header hides Empty and ×, because `esc` leaves Find first. Send now can't be set to ⌘⌫, which empties the basket.
 - Every surface scales with the UI size setting (`scaledToUISize()`): Small 0.86, Default 1, Large 1.15, Extra large 1.25. Small keeps controls at 24 pt or more.
 
 ## The recording bar

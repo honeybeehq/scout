@@ -38,6 +38,13 @@ enum CloseDrill {
     static func run(model: AppModel, output: URL) async {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try? await Task.sleep(for: .seconds(1.5))
+        let freshRoot = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--data-root=") }
+        guard freshRoot, model.basket.items.isEmpty, model.notes.waitingDraft == nil else {
+            let report: [String: Any] = ["error": "refusing: the close drill needs a fresh --data-root with an empty basket and no draft"]
+            if let data = try? JSONSerialization.data(withJSONObject: report) { try? data.write(to: output.appendingPathComponent("close-drill.json")) }
+            NSApp.terminate(nil)
+            return
+        }
         let notes = model.notes
         let picker = model.picker
         let basket = model.basketPanel
@@ -103,7 +110,7 @@ enum CloseDrill {
         let emptied = Basket.emptiedFolder()
         func copies() -> Int { ((try? FileManager.default.contentsOfDirectory(atPath: emptied.path)) ?? []).filter { $0.hasSuffix(".json") }.count }
         var noticeText: String {
-            if case .notice(let text, _, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
+            if case .notice(let text, _, _, _) = model.noticePanel.model.phase, model.noticePanel.isOpen { return text }
             return ""
         }
         for scheme in ["dark", "light"] {
@@ -123,6 +130,12 @@ enum CloseDrill {
             _ = await openBasket()
             row["reviewOpened"] = basket.isOpen && basket.model.phase == .ready
             shot("basket", "basket-empty-button-\(scheme)", to: output)
+            row["reviewKey"] = basket.isKey
+            guard basket.isOpen, basket.isKey, basket.model.phase == .ready else {
+                row["error"] = "Review & send wasn't open and key, so ⌘⌫ wasn't pressed"
+                empties.append(row)
+                continue
+            }
             NoteDrill.post(KeyShortcut(keyCode: 51, carbonModifiers: UInt32(cmdKey), key: "⌫"))
             row["afterCommandDelete"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
             _ = await waitFor(2) { !noticeText.isEmpty }
@@ -139,7 +152,13 @@ enum CloseDrill {
             row["afterEmptyClick"] = await waitFor(3) { model.basket.count == 1 } ? 1 : model.basket.count
             _ = await waitFor(8) { !model.noticePanel.isOpen }
             row["copiesAfterExpiry"] = copies()
-            model.emptyBasket()
+            let menu = NSPanel(contentRect: CGRect(x: 80, y: 80, width: 340, height: 520), styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: false)
+            menu.level = .floating
+            menu.contentView = FirstMouseHostingView(rootView: MenuBarPanel().environment(model).frame(width: 340))
+            menu.orderFrontRegardless()
+            try? await Task.sleep(for: .milliseconds(500))
+            row["menuClick"] = await click("menu-empty")
+            menu.orderOut(nil)
             _ = await waitFor(2) { !noticeText.isEmpty }
             row["menuWithOnlyLocked"] = noticeText
             row["afterMenu"] = model.basket.count

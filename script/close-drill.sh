@@ -45,6 +45,8 @@ path = os.path.join(out, "drill", "close-drill.json")
 if not os.path.exists(path):
     print("close drill: missing"); sys.exit(1)
 r = json.load(open(path))
+if "error" in r:
+    print(f"close drill: FAIL {r['error']}"); sys.exit(1)
 failed = 0
 for s in r.get("steps", []):
     ok = s["opened"] and s["closed"] and s.get("after", True) and s["frontmostBefore"] == s["frontmostAfter"] and s["heldModifiers"] == []
@@ -53,10 +55,14 @@ for s in r.get("steps", []):
     failed += not ok
     print(f"{s['surface']} {s['scheme']} {s['via']}: {'ok' if ok else 'FAIL'} opened={s['opened']} closed={s['closed']} after={s.get('after', '-')} front={s['frontmostAfter']}")
 for e in r.get("empty", []):
+    if "error" in e:
+        failed += 1
+        print(f"empty basket {e['scheme']}: FAIL {e['error']}")
+        continue
     ok = (e["before"] == 4 and e["reviewOpened"] and e["afterCommandDelete"] == 1 and e["reviewClosed"] and e["notice"].startswith("Emptied 3 captures") and "1 sending or waiting to retry stay" in e["notice"]
           and e["copiesAfterEmpty"] == e["copiesBefore"] + 1 and e["undoClick"].get("found") and e["afterUndo"] == 4 and e["copiesAfterUndo"] == e["copiesBefore"]
           and e["emptyClick"].get("found") and e["afterEmptyClick"] == 1 and e["copiesAfterExpiry"] == e["copiesBefore"] + 1
-          and e["menuWithOnlyLocked"].startswith("Nothing to empty") and e["afterMenu"] == 1 and e["frontmostBefore"] == e["frontmostAfter"] and e["heldModifiers"] == [])
+          and e.get("menuClick", {}).get("found") and e["menuWithOnlyLocked"].startswith("Nothing to empty") and e["afterMenu"] == 1 and e["frontmostBefore"] == e["frontmostAfter"] and e["heldModifiers"] == [])
     failed += not ok
     print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} ⌘⌫ left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
 steps = len(r.get("steps", []))

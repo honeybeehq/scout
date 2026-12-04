@@ -136,6 +136,7 @@ final class Basket {
         var copy: URL
         var items: [BasketItem]
         var kept: Int
+        var order: [String]
     }
 
     private struct EmptiedCopy: Codable {
@@ -169,19 +170,27 @@ final class Basket {
             return nil
         }
         NSLog("[scout-basket] emptied %d, kept %d sending or waiting to retry, copy at %@", removed.count, items.count, copy.path)
-        return Emptied(copy: copy, items: removed, kept: items.count)
+        return Emptied(copy: copy, items: removed, kept: items.count, order: before.map(\.id))
     }
 
     @discardableResult
     func restore(_ emptied: Emptied) -> Bool {
         let before = items
         let returning = emptied.items.filter { item in !items.contains { $0.id == item.id } }
-        items.append(contentsOf: returning)
+        let rank = Dictionary(emptied.order.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        items = (items + returning).enumerated().sorted { a, b in
+            let ra = rank[a.element.id] ?? Int.max, rb = rank[b.element.id] ?? Int.max
+            return ra != rb ? ra < rb : a.offset < b.offset
+        }.map(\.element)
         guard save() else {
             items = before
             return false
         }
-        try? FileManager.default.removeItem(at: emptied.copy)
+        do {
+            try FileManager.default.removeItem(at: emptied.copy)
+        } catch {
+            NSLog("[scout-basket] put them back but couldn't remove the copy %@: %@", emptied.copy.path, error.localizedDescription)
+        }
         NSLog("[scout-basket] put %d back after emptying", returning.count)
         return true
     }
@@ -238,11 +247,13 @@ final class Basket {
     }
 
     nonisolated static func protectedFolders(in file: URL = Basket.file) -> [String] {
-        let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
-        return ([file] + copies).flatMap { url -> [String] in
+        func paths(_ url: URL) -> [String] {
             guard let data = try? Data(contentsOf: url), let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let items = stored["items"] as? [[String: Any]] else { return [] }
             return items.compactMap { ($0["capture"] as? [String: Any])?["bundlePath"] as? String }
         }
+        let live = paths(file)
+        let copies = ((try? FileManager.default.contentsOfDirectory(at: emptiedFolder(beside: file), includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        return live + copies.flatMap(paths)
     }
 
     func delivered(_ sent: [BasketItem], to destination: ScoutEnvelope.Destination) {

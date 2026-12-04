@@ -22,7 +22,7 @@ final class AppModel {
     let suggestions = TargetSuggestions()
     let basket = Basket(file: AppModel.rendersOnly ? nil : Basket.file)
     let basketPanel = BasketPanelController()
-    let noticePanel = BasketPanelController()
+    let noticePanel = BasketPanelController(keyable: false)
     let notes = WrittenFeedback()
     @ObservationIgnored let suggestTelemetry = SuggestionTelemetry()
     let updates = Updates(starts: !AppModel.rendersOnly && !SimulationMode.isRunning)
@@ -791,7 +791,12 @@ final class AppModel {
     }
 
     private func basketNotice(_ text: String, symbol: String, action: String? = nil, seconds: Double = 1.4, run: (() -> Void)? = nil) {
-        noticePanel.model.showNotice(text, symbol: symbol, action: action, run: run)
+        if action == nil, noticePanel.isOpen, noticePanel.model.showsAction {
+            NSLog("[scout-basket] kept the Undo notice up instead of: %@", text)
+            return
+        }
+        noticePanel.model.onClose = { [weak self] in self?.noticePanel.close() }
+        noticePanel.model.showNotice(text, symbol: symbol, action: action, closable: action != nil || seconds > 2, run: run)
         noticePanel.open(takingKeys: false)
         noticePanel.resize()
         noticePanel.close(after: .milliseconds(Int(seconds * 1000)))
@@ -799,8 +804,8 @@ final class AppModel {
 
     func emptyBasket() {
         let review = basketPanel.model
-        guard review.pending == nil, review.phase != .sending else {
-            basketNotice("The basket is sending. Undo or wait, then empty it.", symbol: "tray.and.arrow.up", seconds: 3)
+        guard review.pending == nil else {
+            basketNotice("The basket is about to send. Undo or wait, then empty it.", symbol: "tray.and.arrow.up", seconds: 3)
             return
         }
         let locked = basketInFlight.union(basket.items.filter(\.isAttempted).map(\.id))
@@ -813,7 +818,7 @@ final class AppModel {
             basketNotice("Scout couldn't keep a copy, so the basket stays.", symbol: "exclamationmark.triangle", seconds: 5)
             return
         }
-        if basketPanel.isOpen, !review.isCompact {
+        if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) {
             basketPanel.close()
             review.hide()
         }
@@ -821,9 +826,14 @@ final class AppModel {
         let count = emptied.items.count == 1 ? "1 capture" : "\(emptied.items.count) captures"
         basketNotice("Emptied \(count)\(lockedLine)", symbol: "tray", action: "Undo", seconds: 6) { [weak self] in
             guard let self else { return }
-            noticePanel.close()
+            noticePanel.model.hide()
             if basket.restore(emptied) {
                 scheduleQuietSend()
+                if basketPanel.isOpen, review.phase == .ready || isResolving(review.phase) {
+                    basketPanel.close()
+                    review.hide()
+                    openBasket()
+                }
                 basketNotice("Back in the basket · \(basket.count)", symbol: "tray.and.arrow.down.fill")
             } else {
                 basketNotice("Scout couldn't put them back. They're saved in \(emptied.copy.lastPathComponent).", symbol: "exclamationmark.triangle", seconds: 5)
