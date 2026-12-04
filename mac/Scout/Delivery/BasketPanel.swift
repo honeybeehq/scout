@@ -4,6 +4,7 @@ import ScoutCore
 import SwiftUI
 
 struct PendingBatch: Equatable {
+    var held: Set<String> = []
     var intent: ScoutEnvelope.Intent
     var started: Date
     var seconds: Double
@@ -31,6 +32,7 @@ final class BasketSendModel {
     private(set) var saved: Set<String> = []
     private(set) var waiting = 0
     private(set) var retryable = false
+    private(set) var released: Set<String> = []
     private(set) var pending: PendingBatch?
     private(set) var problem: String?
     private(set) var automaticSending = false
@@ -157,6 +159,7 @@ final class BasketSendModel {
         saved = []
         waiting = 0
         retryable = false
+        released = []
         selection = nil
         keystrokes = 0
         phase = .resolving(count)
@@ -277,6 +280,7 @@ final class BasketSendModel {
         let frozen = destinations
         unsorted.removeAll { $0.id == item.id }
         var moved = item
+        if moved.isAttempted { moved.release() }
         moved.assignment = .init(destination: BasketRouter.destination(target), reason: .user)
         var next = groups.map { group in
             var group = group
@@ -331,7 +335,7 @@ final class BasketSendModel {
 
     func send(intent: ScoutEnvelope.Intent = .polish, automatic: Bool = false, seconds: Double = TargetPickerModel.undoSeconds) {
         guard phase == .ready, pending == nil, !groups.isEmpty || !finishing.isEmpty else { return }
-        pending = PendingBatch(intent: intent, started: Date(), seconds: seconds, automatic: automatic)
+        pending = PendingBatch(held: Set(finishing.map(\.id)), intent: intent, started: Date(), seconds: seconds, automatic: automatic)
         problem = nil
         hold(seconds)
     }
@@ -358,6 +362,7 @@ final class BasketSendModel {
         holding?.cancel()
         holding = nil
         self.pending = nil
+        released = pending.held
         automaticSending = pending.automatic
         phase = .sending
         onRelease?(groups, pending.intent, pending.automatic)
@@ -368,8 +373,7 @@ final class BasketSendModel {
         holding?.cancel()
         holding = nil
         self.pending = nil
-        if pending.automatic { onClose?() }
-        if !saved.isEmpty { onUndo?(saved) }
+        if pending.automatic { onClose?() } else { onUndo?(saved) }
     }
 
     func finish(_ text: String, caution: Bool, retry: Bool = false) {

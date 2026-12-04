@@ -256,13 +256,13 @@ def deliver(params):
     delivery_id = params.get("deliveryId")
     if not isinstance(delivery_id, str) or not 0 < len(delivery_id) <= 256 or CONTROL.search(delivery_id):
         return False, {"code": "badRequest", "message": "deliveryId must be a non-empty string of at most 256 characters"}
+    drop_id = str(uuid.uuid5(NAMESPACE, delivery_id))
+    if params.get("dropId", drop_id) != drop_id:
+        return False, {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}
     if delivery_id in accepted:
         log.write(f"apiary deliver {key} deduped {delivery_id}\n")
         deliveries.write(f"{round(time.time() * 1000)} DEDUPED {key} {params.get('mode')} {title} {delivery_id}\n")
         return True, accepted[delivery_id]
-    drop_id = str(uuid.uuid5(NAMESPACE, delivery_id))
-    if params.get("dropId", drop_id) != drop_id:
-        return False, {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}
     if params.get("mode") not in ("paste", "send"):
         return False, {"code": "badRequest", "message": "mode must be paste or send"}
     try:

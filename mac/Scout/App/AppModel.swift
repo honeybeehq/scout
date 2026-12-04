@@ -769,9 +769,9 @@ final class AppModel {
             openBasket()
         }
         model.onRetry = { [weak self] in self?.openBasket() }
-        model.onUndo = { [weak self] saved in
+        model.onUndo = { [weak self] _ in
             guard let self else { return }
-            for item in basket.items where saved.contains(item.id) {
+            for item in basket.items where !model.contains(item.id) && !basketInFlight.contains(item.id) {
                 Task { await adoptIntoPanel(item) }
             }
         }
@@ -925,19 +925,26 @@ final class AppModel {
         return true
     }
 
-    private func sendBatch(_ groups: [BasketGroup], intent requested: ScoutEnvelope.Intent, automatic: Bool) {
+    private func sendBatch(_ approved: [BasketGroup], intent requested: ScoutEnvelope.Intent, automatic: Bool) {
         let model = basketPanel.model
         let fresh = "basket-" + UUID().uuidString.lowercased()
+        let groups = approved.map { group in
+            var group = group
+            group.items = group.items.compactMap { item in basket.items.first { $0.id == item.id } }
+            return group
+        }.filter { !$0.items.isEmpty }
         let submissions = groups.flatMap { basket.submissions(for: $0, fresh: fresh, intent: requested) }
         guard basket.mark(submissions) else {
             model.refuse(basket.saveProblem ?? "The basket couldn't be saved, so nothing was sent")
             return
         }
-        let held = Set(model.finishing.map(\.id))
-        for id in held where pending[id] != nil && !model.saved.contains(id) {
-            pending[id]?.intent = requested
+        let held = model.released
+        if requested == .immediate {
+            for id in held {
+                if pending[id] != nil { pending[id]?.intent = .immediate } else { basket.request(id, intent: .immediate) }
+            }
+            if held.contains(where: { pending[$0] != nil }) { PendingWalkthroughs.save(Array(pending.values)) }
         }
-        if held.contains(where: { pending[$0] != nil }) { PendingWalkthroughs.save(Array(pending.values)) }
         let staying = model.leftOut.count + model.unsorted.count
         let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
         basketInFlight.formUnion(ids)
@@ -1062,8 +1069,8 @@ final class AppModel {
                 DeliveryLog.note("[scout-envelope] batch %@: %d captures (%@) to %@:%@ as %@ (%@) via %@, delivery %@", submission.batch, captures.count, piece.bundle == nil ? "text" : captures[0].id, group.kind, group.id, submission.intent.rawValue, submission.reason.rawValue, outcome.route.rawValue, outcome.deliveryID)
             } catch {
                 let reason = Self.failureReason(error)
-                let rejected = (error as? WalkthroughDelivery.Failure)?.rejected == true && !piece.items.contains(where: \.isLegacyAttempt)
-                basket.failed(Set(piece.items.map(\.id)), problem: reason, rejected: rejected)
+                let failure = error as? WalkthroughDelivery.Failure
+                basket.failed(Set(piece.items.map(\.id)), problem: reason, rejected: failure?.rejected == true, unreachable: failure?.code == "noSession")
                 result.failed.append((title: group.title, reason: reason))
                 DeliveryLog.note("[scout-basket] batch %@ to %@:%@ failed for %@, kept in the basket: %@", submission.batch, group.kind, group.id, piece.items.map(\.id).joined(separator: ","), reason)
             }
@@ -1114,7 +1121,7 @@ final class AppModel {
         let model = basketPanel.model
         basketOpenedAt = .now
         model.begin(basket.count)
-        guard await resolveBasket(), preferences.basketQuietMinutes > 0, !quietBusy, !basketPanel.isOpen else {
+        guard await resolveBasket(), !model.groups.isEmpty, preferences.basketQuietMinutes > 0, !quietBusy, !basketPanel.isOpen else {
             if !basketPanel.isOpen { model.hide() }
             return
         }
@@ -1144,6 +1151,7 @@ final class AppModel {
         if basketing.remove(id) != nil {
             basketFinishing.removeAll { $0.id == id }
             if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
+                if pending[id]?.intent == .immediate { basket.request(id, intent: .immediate) }
                 untrack(id)
             } else {
                 basketPanel.model.dropFinishing(id)

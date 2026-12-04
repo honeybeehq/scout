@@ -192,11 +192,15 @@ struct WalkthroughDelivery {
         while true {
             do {
                 return try await apiary.deliver(params)
-            } catch let error as ApiaryBridgeError where Self.isTransient(error) && ContinuousClock.now < deadline && !Task.isCancelled {
+            } catch let error as ApiaryBridgeError where Self.isTransient(error) && !Task.isCancelled {
                 attempt += 1
+                guard deadline - ContinuousClock.now > .zero else { throw error }
                 DeliveryLog.note("[scout-delivery] Apiary isn't ready to read %@ yet (%@); retry %d once it's saved", deliveryID, error.errorDescription ?? error.code, attempt)
-                _ = await Self.waitUntilReady(directory, within: max(.zero, deadline - ContinuousClock.now))
-                try? await Task.sleep(for: .milliseconds(min(4000, 250 << min(attempt, 4))))
+                _ = await Self.waitUntilReady(directory, within: deadline - ContinuousClock.now)
+                let pause = min(Duration.milliseconds(min(4000, 250 << min(attempt, 4))), deadline - ContinuousClock.now)
+                guard pause > .zero else { throw error }
+                try? await Task.sleep(for: pause)
+                guard ContinuousClock.now < deadline else { throw error }
             }
         }
     }
