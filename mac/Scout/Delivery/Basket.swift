@@ -36,9 +36,23 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
     var batchId: String?
     var batchKey: String?
     var batchIntent: ScoutEnvelope.Intent?
+    var batchFormat: Int?
+    var requestedIntent: ScoutEnvelope.Intent?
     var problem: String?
 
+    static let currentBatchFormat = 2
+    static let apiaryRejections = ["walkthrough.json", "walkthrough.md", "no walkthrough at that path", "the bundle", "Scout’s folder", "still being written", "is not finished", "not a walkthrough.v1", "walkthrough id is invalid", "has no duration", "is not a list", "not an absolute path", "That chat is gone"]
+
     var isAttempted: Bool { batchId != nil }
+
+    var isLegacyAttempt: Bool { batchId != nil && batchFormat == nil }
+
+    mutating func release() {
+        batchId = nil
+        batchKey = nil
+        batchIntent = nil
+        batchFormat = nil
+    }
 
     var title: String {
         let words = capture.words.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -100,6 +114,18 @@ final class Basket {
         items = stored.items
         routes = stored.routes
         lastAddedAt = stored.lastAddedAt
+        var released: [String] = []
+        for index in items.indices where items[index].isLegacyAttempt {
+            guard let problem = items[index].problem, BasketItem.apiaryRejections.contains(where: { problem.contains($0) }) else { continue }
+            items[index].release()
+            released.append(items[index].id)
+        }
+        if !released.isEmpty {
+            DeliveryLog.note("[scout-basket] Apiary refused %@ before accepting it, so it sends as new", released.joined(separator: ", "))
+            save()
+        }
+        let legacy = items.filter(\.isLegacyAttempt).map(\.id)
+        if !legacy.isEmpty { DeliveryLog.note("[scout-basket] %@ may have reached hive under the old delivery ID, so it is resent the old way", legacy.joined(separator: ", ")) }
         if !items.isEmpty { DeliveryLog.note("[scout-basket] %d captures waiting in the basket", items.count) }
     }
 
@@ -150,6 +176,7 @@ final class Basket {
         for submission in submissions {
             let ids = Set(submission.items.map(\.id))
             for index in items.indices where ids.contains(items[index].id) {
+                if items[index].batchId == nil { items[index].batchFormat = BasketItem.currentBatchFormat }
                 items[index].batchId = submission.batch
                 items[index].batchKey = submission.target.key
                 items[index].batchIntent = submission.intent
@@ -162,10 +189,24 @@ final class Basket {
         return true
     }
 
-    func failed(_ ids: Set<String>, problem: String) {
+    func failed(_ ids: Set<String>, problem: String, rejected: Bool = false) {
         for index in items.indices where ids.contains(items[index].id) {
             items[index].problem = problem
+            if rejected { items[index].release() }
         }
+        save()
+    }
+
+    func unpin(_ id: String) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        DeliveryLog.note("[scout-basket] %@ moved off %@, whose destination is gone; it sends as new", id, items[index].batchKey ?? "")
+        items[index].release()
+        save()
+    }
+
+        func request(_ id: String, intent: ScoutEnvelope.Intent) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].requestedIntent = intent
         save()
     }
 
@@ -179,7 +220,10 @@ final class Basket {
             result.append(BasketSubmission(target: group.target, batch: batch, items: marked, reason: group.reason, intent: marked.first?.batchIntent ?? intent))
             rest.removeAll { ids.contains($0.id) }
         }
-        if !rest.isEmpty { result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason, intent: ScoutEnvelope.intent(for: rest.map(\.capture), requested: intent))) }
+        if !rest.isEmpty {
+            let requested = rest.contains { $0.requestedIntent == .immediate } ? .immediate : intent
+            result.append(BasketSubmission(target: group.target, batch: fresh, items: rest, reason: group.reason, intent: ScoutEnvelope.intent(for: rest.map(\.capture), requested: requested)))
+        }
         return result
     }
 

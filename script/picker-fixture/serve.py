@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 NAMESPACE = uuid.UUID("e0aaba76-1ff7-5558-a034-b585db29a50a")
@@ -176,7 +177,9 @@ context = "--no-context" not in flags
 handled = "--no-handled" not in flags
 run = os.path.abspath(sys.argv[2])
 scout_root = next((flag.split("=", 1)[1] for flag in flags if flag.startswith("--walkthroughs=")), os.path.join(os.path.dirname(run), "data", "walkthroughs"))
-accepted = {}
+accepted = OrderedDict()
+KEPT_DELIVERIES = 256
+delivering = threading.Lock()
 os.makedirs(run, exist_ok=True)
 apiary_path = os.path.join(run, "apiary.sock")
 hive_path = os.path.join(run, "hived.sock")
@@ -245,6 +248,61 @@ def payload(params, title):
     return out
 
 
+def deliver(params):
+    params = params if isinstance(params, dict) else {}
+    target = params.get("target", {}) if isinstance(params.get("target"), dict) else {}
+    key = f"{target.get('kind')}:{target.get('id')}"
+    title = next((row["title"] for row in targets if row["kind"] == target.get("kind") and row["id"] == target.get("id")), "")
+    delivery_id = params.get("deliveryId")
+    if not isinstance(delivery_id, str) or not 0 < len(delivery_id) <= 256 or CONTROL.search(delivery_id):
+        return False, {"code": "badRequest", "message": "deliveryId must be a non-empty string of at most 256 characters"}
+    if delivery_id in accepted:
+        log.write(f"apiary deliver {key} deduped {delivery_id}\n")
+        deliveries.write(f"{round(time.time() * 1000)} DEDUPED {key} {params.get('mode')} {title} {delivery_id}\n")
+        return True, accepted[delivery_id]
+    drop_id = str(uuid.uuid5(NAMESPACE, delivery_id))
+    if params.get("dropId", drop_id) != drop_id:
+        return False, {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}
+    if params.get("mode") not in ("paste", "send"):
+        return False, {"code": "badRequest", "message": "mode must be paste or send"}
+    try:
+        read_bundle(params.get("bundlePath"), scout_root)
+    except BundleError as refusal:
+        log.write(f"apiary deliver {key} refused {refusal.code}: {refusal}\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {refusal.code}: {refusal} ({params.get('bundlePath')})\n")
+        return False, {"code": refusal.code, "message": str(refusal)}
+    if target.get("kind") not in ("session", "champion", "project", "proof"):
+        return False, {"code": "badRequest", "message": f"target kind {target.get('kind')} is not supported"}
+    if target.get("kind") == "proof" and params.get("mode") != "paste":
+        return False, {"code": "badRequest", "message": "a walkthrough reaches a proof review with mode paste; the review goes out with Accept or Request changes"}
+    if target.get("kind") != "proof" and not title:
+        return False, {"code": "targetGone", "message": "That chat is gone."}
+    refusals_path = os.path.join(run, "refuse.json")
+    forced = (json.load(open(refusals_path)) if os.path.exists(refusals_path) else {}).get(key)
+    if forced:
+        log.write(f"apiary deliver {key} forced refusal {forced['code']}\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {forced['code']}: {forced['message']}\n")
+        return False, forced
+    if key in fixture.get("failDeliver", []):
+        log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} refused\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+        return False, {"code": "deliveryFailed", "message": f"Apiary couldn't deliver to {title} right now."}
+    log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
+    payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
+    saved = payload(params, title)
+    deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title} {saved}\n")
+    result = {"accepted": True, "deliveryId": delivery_id, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}, "mode": params.get("mode"), "messageId": drop_id}
+    if handled:
+        with ledger(run) as drops:
+            drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
+        result["dropId"] = drop_id
+        log.write(f"apiary drop {drop_id} received\n")
+    accepted[delivery_id] = result
+    while len(accepted) > KEPT_DELIVERIES:
+        accepted.popitem(last=False)
+    return True, result
+
+
 def lines(conn):
     buffer = b""
     while True:
@@ -280,65 +338,12 @@ def apiary(conn):
             stack = fixture.get("pointAt")
             result = {"hit": bool(stack), "stack": stack or [], "staleWindows": False}
         elif verb == "deliver":
-            params = request.get("params", {})
-            target = params.get("target", {}) if isinstance(params.get("target"), dict) else {}
-            key = f"{target.get('kind')}:{target.get('id')}"
-            title = next((row["title"] for row in targets if row["kind"] == target.get("kind") and row["id"] == target.get("id")), "")
-            delivery_id = params.get("deliveryId")
-            if not isinstance(delivery_id, str) or not 0 < len(delivery_id) <= 256 or CONTROL.search(delivery_id):
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "deliveryId must be a non-empty string of at most 256 characters"}})
+            with delivering:
+                ok, value = deliver(request.get("params", {}))
+            if not ok:
+                send(conn, {"id": request["id"], "ok": False, "error": value})
                 continue
-            if delivery_id in accepted:
-                log.write(f"apiary deliver {key} deduped {delivery_id}\n")
-                deliveries.write(f"{round(time.time() * 1000)} DEDUPED {key} {params.get('mode')} {title} {delivery_id}\n")
-                send(conn, {"id": request["id"], "ok": True, "result": accepted[delivery_id]})
-                continue
-            if params.get("mode") not in ("paste", "send"):
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "mode must be paste or send"}})
-                continue
-            try:
-                read_bundle(params.get("bundlePath"), scout_root)
-            except BundleError as refusal:
-                log.write(f"apiary deliver {key} refused {refusal.code}: {refusal}\n")
-                deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {refusal.code}: {refusal} ({params.get('bundlePath')})\n")
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": refusal.code, "message": str(refusal)}})
-                continue
-            if target.get("kind") not in ("session", "champion", "project", "proof"):
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": f"target kind {target.get('kind')} is not supported"}})
-                continue
-            if target.get("kind") == "proof" and params.get("mode") != "paste":
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "a walkthrough reaches a proof review with mode paste; the review goes out with Accept or Request changes"}})
-                continue
-            if target.get("kind") != "proof" and not title:
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "targetGone", "message": "That chat is gone."}})
-                continue
-            refusals_path = os.path.join(run, "refuse.json")
-            forced = (json.load(open(refusals_path)) if os.path.exists(refusals_path) else {}).get(key)
-            if forced:
-                log.write(f"apiary deliver {key} forced refusal {forced['code']}\n")
-                deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {forced['code']}: {forced['message']}\n")
-                send(conn, {"id": request["id"], "ok": False, "error": forced})
-                continue
-            if key in fixture.get("failDeliver", []):
-                log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} refused\n")
-                deliveries.write(f"{round(time.time() * 1000)} REFUSED {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
-                send(conn, {"id": request["id"], "ok": False, "error": {"code": "deliveryFailed", "message": f"Apiary couldn't deliver to {title} right now."}})
-                continue
-            log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} {title}\n")
-            payloads.write(json.dumps({"verb": "deliver", "at": round(time.time() * 1000), "params": params}) + "\n")
-            saved = payload(params, title)
-            deliveries.write(f"{round(time.time() * 1000)} {target.get('kind')}:{target.get('id')} {params.get('mode')} {title} {saved}\n")
-            result = {"target": {"title": title}} if title else {}
-            if handled and isinstance(params.get("deliveryId"), str):
-                drop_id = str(uuid.uuid5(NAMESPACE, params["deliveryId"]))
-                if params.get("dropId", drop_id) != drop_id:
-                    send(conn, {"id": request["id"], "ok": False, "error": {"code": "badRequest", "message": "dropId must be UUIDv5(deliveryId)"}})
-                    continue
-                with ledger(run) as drops:
-                    drops.setdefault(drop_id, {"dropId": drop_id, "state": "received", "updatedAt": round(time.time() * 1000), "by": {"kind": "apiary"}, "target": {"kind": target.get("kind"), "id": target.get("id"), "title": title}})
-                result["dropId"] = drop_id
-                log.write(f"apiary drop {drop_id} received\n")
-            accepted[delivery_id] = result
+            result = value
         elif verb == "listDrops" and handled:
             ids = request.get("params", {}).get("ids")
             if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, str) for i in ids):

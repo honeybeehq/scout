@@ -6,7 +6,15 @@ fixture="${2:?$usage}"
 out="${3:?$usage}"
 previous="${4:-}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
-rm -rf "$out"
+if [[ -e "$out" ]]; then
+  if [[ ! -f "$out/.basket-drill" ]]; then
+    echo "refusing to replace $out: it isn't an earlier basket-drill output" >&2
+    exit 2
+  fi
+  rm -rf "$out"
+fi
+mkdir -p "$out"
+touch "$out/.basket-drill"
 bridges=()
 trap 'for pid in ${bridges[@]+"${bridges[@]}"}; do kill $pid 2>/dev/null || true; done' EXIT
 serve() {

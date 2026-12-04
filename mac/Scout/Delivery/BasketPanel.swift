@@ -49,6 +49,7 @@ final class BasketSendModel {
     var onClose: (() -> Void)?
     var onReview: (() -> Void)?
     var onRetry: (() -> Void)?
+    var onUndo: ((Set<String>) -> Void)?
 
     var items: [BasketItem] { groups.flatMap(\.items) }
 
@@ -69,6 +70,10 @@ final class BasketSendModel {
 
     var selectedItem: BasketItem? { selectable.first { $0.id == selection } }
 
+    func isLocked(_ item: BasketItem) -> Bool {
+        item.isAttempted && !unsorted.contains { $0.id == item.id }
+    }
+
     var sendCount: Int { count + finishing.count }
 
     var summary: String {
@@ -81,8 +86,9 @@ final class BasketSendModel {
     }
 
     func setFinishing(_ items: [BasketItem]) {
-        let known = Set(finishing.map(\.id))
-        finishing = items.filter { !contains($0.id) || known.contains($0.id) }
+        let listed = Set(items.map(\.id))
+        let kept = finishing.filter { saved.contains($0.id) && !listed.contains($0.id) }
+        finishing = kept + items.filter { !contains($0.id) }
         saved.formIntersection(finishing.map(\.id))
     }
 
@@ -189,7 +195,7 @@ final class BasketSendModel {
 
     func moveSelected(to number: Int) {
         guard editable, let item = selectedItem, number >= 1, number <= min(9, destinations.count) else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -209,7 +215,7 @@ final class BasketSendModel {
 
     func startFind(_ text: String = "") {
         guard editable, let item = selectedItem else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -257,14 +263,14 @@ final class BasketSendModel {
     }
 
     func reassign(_ delta: Int) {
-        guard editable, let item = selectedItem, !item.isAttempted, let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
+        guard editable, let item = selectedItem, !isLocked(item), let current = groups.first(where: { $0.items.contains { $0.id == item.id } }) else { return }
         let rows = destinations
         guard rows.count > 1, let index = rows.firstIndex(where: { $0.key == current.target.key }) else { return }
         move(item, to: rows[(index + delta + rows.count) % rows.count])
     }
 
     func move(_ item: BasketItem, to target: ApiaryTarget) {
-        guard editable, !item.isAttempted else {
+        guard editable, !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -290,7 +296,7 @@ final class BasketSendModel {
 
     func leaveOut() {
         guard editable, let item = selectedItem else { return }
-        guard !item.isAttempted else {
+        guard !isLocked(item) else {
             NSSound.beep()
             return
         }
@@ -363,6 +369,7 @@ final class BasketSendModel {
         holding = nil
         self.pending = nil
         if pending.automatic { onClose?() }
+        if !saved.isEmpty { onUndo?(saved) }
     }
 
     func finish(_ text: String, caution: Bool, retry: Bool = false) {

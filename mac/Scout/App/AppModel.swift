@@ -703,7 +703,7 @@ final class AppModel {
     @ObservationIgnored private var basketOpenedAt: ContinuousClock.Instant?
     @ObservationIgnored private var resolveGeneration = 0
     @ObservationIgnored private var basketInFlight: Set<String> = []
-    @ObservationIgnored private(set) var basketFinishing: [BasketItem] = []
+    private(set) var basketFinishing: [BasketItem] = []
     private(set) var basketSent: [String: String] = [:]
     static let basketFinishingWait: Duration = .seconds(90)
 
@@ -748,6 +748,7 @@ final class AppModel {
         let model = basketPanel.model
         model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         model.onAssign = { [weak self] item, target in
+            if item.isAttempted { self?.basket.unpin(item.id) }
             self?.basket.assign(item.id, to: BasketRouter.destination(target), reason: .user)
             DeliveryLog.note("[scout-basket] moved %@ to %@:%@", item.id, target.kind, target.id)
         }
@@ -768,6 +769,12 @@ final class AppModel {
             openBasket()
         }
         model.onRetry = { [weak self] in self?.openBasket() }
+        model.onUndo = { [weak self] saved in
+            guard let self else { return }
+            for item in basket.items where saved.contains(item.id) {
+                Task { await adoptIntoPanel(item) }
+            }
+        }
         basket.onAdd = { [weak self] item in self?.basketAdded(item) }
         if !Self.rendersOnly { scheduleQuietSend(atLaunch: true) }
     }
@@ -909,10 +916,11 @@ final class AppModel {
         basketTimings["resolveMs"] = ApiaryBridge.milliseconds(.now - started)
         DeliveryLog.note("[scout-basket] sorted %d captures into %d destinations in %.0f ms (%@), %d without a destination, %d finishing", basket.count, groups.count, basketTimings["resolveMs"] ?? 0, groups.map { "\($0.target.title) \($0.items.count)" }.joined(separator: ", "), unsorted.count, model.finishing.count)
         model.load(groups, targets: directory.targets, unsorted: unsorted)
-        if model.targets.isEmpty || groups.isEmpty && model.finishing.isEmpty {
+        if model.targets.isEmpty {
             model.refuse("No destinations: Apiary and hive aren't answering")
             return false
         }
+        if groups.isEmpty, model.finishing.isEmpty, unsorted.isEmpty { return false }
         if !unsorted.isEmpty { model.refuse(unsorted.count == 1 ? "1 capture has no destination. Move it with 1–9" : "\(unsorted.count) captures have no destination. Move them with 1–9") }
         return true
     }
@@ -926,6 +934,10 @@ final class AppModel {
             return
         }
         let held = Set(model.finishing.map(\.id))
+        for id in held where pending[id] != nil && !model.saved.contains(id) {
+            pending[id]?.intent = requested
+        }
+        if held.contains(where: { pending[$0] != nil }) { PendingWalkthroughs.save(Array(pending.values)) }
         let staying = model.leftOut.count + model.unsorted.count
         let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
         basketInFlight.formUnion(ids)
@@ -1017,6 +1029,10 @@ final class AppModel {
             }
         }
         if !loose.isEmpty { pieces.append((items: loose, bundle: nil)) }
+        if submission.items.contains(where: \.isLegacyAttempt) {
+            DeliveryLog.note("[scout-basket] batch %@ to %@:%@ was tried by an older Scout; resending it whole under its old delivery ID", submission.batch, group.kind, group.id)
+            pieces = [(items: submission.items, bundle: nil)]
+        }
         var result = BasketResult()
         for piece in pieces {
             let captures = piece.items.map(\.capture)
@@ -1046,7 +1062,8 @@ final class AppModel {
                 DeliveryLog.note("[scout-envelope] batch %@: %d captures (%@) to %@:%@ as %@ (%@) via %@, delivery %@", submission.batch, captures.count, piece.bundle == nil ? "text" : captures[0].id, group.kind, group.id, submission.intent.rawValue, submission.reason.rawValue, outcome.route.rawValue, outcome.deliveryID)
             } catch {
                 let reason = Self.failureReason(error)
-                basket.failed(Set(piece.items.map(\.id)), problem: reason)
+                let rejected = (error as? WalkthroughDelivery.Failure)?.rejected == true && !piece.items.contains(where: \.isLegacyAttempt)
+                basket.failed(Set(piece.items.map(\.id)), problem: reason, rejected: rejected)
                 result.failed.append((title: group.title, reason: reason))
                 DeliveryLog.note("[scout-basket] batch %@ to %@:%@ failed for %@, kept in the basket: %@", submission.batch, group.kind, group.id, piece.items.map(\.id).joined(separator: ","), reason)
             }
@@ -1620,6 +1637,7 @@ final class AppModel {
             }
         case .basket:
             if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
+                if entry.intent == .immediate { basket.request(id, intent: .immediate) }
                 untrack(id)
             } else {
                 keep("the basket", basket.saveProblem ?? "The basket couldn't be saved")

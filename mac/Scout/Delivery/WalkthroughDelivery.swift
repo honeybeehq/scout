@@ -52,6 +52,7 @@ struct WalkthroughDelivery {
     struct Failure: LocalizedError {
         var code: String
         var message: String
+        var rejected = false
         var errorDescription: String? { message }
 
         static func unpasted(_ code: String) -> Failure {
@@ -109,9 +110,9 @@ struct WalkthroughDelivery {
         let message = (error.errorDescription ?? error.code).trimmingCharacters(in: CharacterSet(charactersIn: ". \n"))
         switch error.code {
         case "bundleInvalid", "bundleNotFound", "outsideRoot":
-            return Failure(code: error.code, message: "Apiary couldn't open the recording: \(message)")
+            return Failure(code: error.code, message: "Apiary couldn't open the recording: \(message)", rejected: true)
         default:
-            return Failure(code: error.code, message: message)
+            return Failure(code: error.code, message: message, rejected: true)
         }
     }
 
@@ -135,6 +136,12 @@ struct WalkthroughDelivery {
         if !viaApiary, mode == .paste {
             throw Failure.unpasted("absent")
         }
+        if Self.isBundle(directory), !Self.isReady(directory) {
+            DeliveryLog.note("[scout-delivery] %@ is still finishing; %@ waits for it", walkthrough, deliveryID)
+            guard await Self.waitUntilReady(directory, within: Self.finishingWait) else {
+                throw Failure(code: "stillFinishing", message: "The recording didn't finish saving, so it wasn't sent", rejected: true)
+            }
+        }
         if viaApiary {
             var fields: [String: JSONValue] = [
                 "deliveryId": .string(deliveryID),
@@ -146,12 +153,6 @@ struct WalkthroughDelivery {
             ]
             if envelope.routeReason != .proof { fields["note"] = .string(envelope.note) }
             let params: JSONValue = .object(fields)
-            if Self.isBundle(directory), !Self.isReady(directory) {
-                DeliveryLog.note("[scout-delivery] %@ is still finishing; %@ waits for it", walkthrough, deliveryID)
-                guard await Self.waitUntilReady(directory, within: Self.finishingWait) else {
-                    throw Failure(code: "stillFinishing", message: "The recording didn't finish saving, so it wasn't sent")
-                }
-            }
             do {
                 let answer = try await deliverRetryingTransient(params, directory: directory, deliveryID: deliveryID)
                 var title = target.title
@@ -175,10 +176,10 @@ struct WalkthroughDelivery {
             }
         }
         guard let session = target.sessionID else {
-            throw Failure(code: "noSession", message: "\(target.title) has no session to send to.")
+            throw Failure(code: "noSession", message: "\(target.title) has no session to send to.", rejected: true)
         }
         guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(WalkthroughBundle.textName).path) else {
-            throw Failure(code: "noBundle", message: "The walkthrough's text is missing.")
+            throw Failure(code: "noBundle", message: "The walkthrough's text is missing.", rejected: true)
         }
         let body = envelope.markdown().replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
         let receipt = try await hive.send(to: session, body: body, urgency: Self.urgency(envelope.intent), idempotencyKey: messageID)
@@ -194,7 +195,7 @@ struct WalkthroughDelivery {
             } catch let error as ApiaryBridgeError where Self.isTransient(error) && ContinuousClock.now < deadline && !Task.isCancelled {
                 attempt += 1
                 DeliveryLog.note("[scout-delivery] Apiary isn't ready to read %@ yet (%@); retry %d once it's saved", deliveryID, error.errorDescription ?? error.code, attempt)
-                _ = await Self.waitUntilReady(directory, within: Self.refusalRetryWindow)
+                _ = await Self.waitUntilReady(directory, within: max(.zero, deadline - ContinuousClock.now))
                 try? await Task.sleep(for: .milliseconds(min(4000, 250 << min(attempt, 4))))
             }
         }
