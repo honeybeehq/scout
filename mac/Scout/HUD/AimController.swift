@@ -48,6 +48,7 @@ final class AimController {
     private var panels: [NSPanel] = []
     private var panelFrames: [CGRect] = []
     private var delivering: Task<Void, Never>?
+    private var generation = 0
     private var hitTests: [Double] = []
     private var counts: [String: Int] = [:]
 
@@ -62,9 +63,14 @@ final class AimController {
             NSLog("[scout-aim] tap off: no Accessibility")
             return
         }
+        generation += 1
+        let current = generation
         let tap = PinEventTap { [weak self] event in
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.handle(event) }
+                MainActor.assumeIsolated {
+                    guard let self, self.generation == current else { return }
+                    self.handle(event)
+                }
             }
         }
         isAvailable = tap.start()
@@ -86,6 +92,7 @@ final class AimController {
 
     func stop() {
         logSummary()
+        generation += 1
         if press != nil {
             release(at: strokePoints.last.map { CGPoint(x: $0.x, y: $0.y) } ?? .zero, input: InteractionTimings.now)
         }
@@ -94,6 +101,10 @@ final class AimController {
         tap = nil
         panels.forEach { $0.orderOut(nil) }
         panels = []
+    }
+
+    func drain() async {
+        await delivering?.value
     }
 
     private func handle(_ event: PinEventTap.Event) {
@@ -215,9 +226,16 @@ final class AimController {
         return TargetResolver.target(at: point)
     }
 
-    @concurrent
-    nonisolated private static func target(at point: CGPoint) async -> Target? {
-        TargetResolver.target(at: point)
+    nonisolated private static func target(at point: CGPoint, within limit: Duration) async -> Target? {
+        let once = FirstAnswer<Target?>()
+        return await withCheckedContinuation { continuation in
+            once.wait(continuation)
+            Task.detached { once.answer(TargetResolver.target(at: point)) }
+            Task.detached {
+                try? await Task.sleep(for: limit)
+                once.answer(nil)
+            }
+        }
     }
 
     private static func secureInputOwner() -> String? {
@@ -271,7 +289,7 @@ final class AimController {
             var target = hoveredTarget
             if target == nil {
                 let started = InteractionTimings.now
-                target = await Self.target(at: point)
+                target = await Self.target(at: point, within: .milliseconds(400))
                 self?.recordHitTest(since: started)
                 if target == nil { self?.count("pins without a target") }
             }
@@ -324,6 +342,23 @@ final class AimController {
         panel.contentView = host
         panel.setFrame(screen.frame, display: false)
         return panel
+    }
+}
+
+nonisolated private final class FirstAnswer<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+
+    func wait(_ continuation: CheckedContinuation<Value, Never>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    func answer(_ value: Value) {
+        lock.withLock {
+            let waiting = continuation
+            continuation = nil
+            return waiting
+        }?.resume(returning: value)
     }
 }
 

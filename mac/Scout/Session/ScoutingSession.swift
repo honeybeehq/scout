@@ -235,6 +235,7 @@ final class ScoutingSession {
         ticker?.cancel()
         follower.stop()
         aim.stop()
+        await aim.drain()
         pointing?.stop()
         bridge.onHover = nil
         bridge.onSignal = nil
