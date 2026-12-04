@@ -59,10 +59,12 @@ for e in r.get("empty", []):
         failed += 1
         print(f"empty basket {e['scheme']}: FAIL {e['error']}")
         continue
-    ok = (e["before"] == 4 and e["reviewOpened"] and e["afterCommandDelete"] == 1 and e["reviewClosed"] and e["notice"].startswith("Emptied 3 captures") and "1 sending or waiting to retry stay" in e["notice"]
+    fallback_ok = e.get("chord") == "⌘⌫" or e.get("firstEmptyClick", {}).get("clicked")
+    ok = fallback_ok and (e["before"] == 4 and e["reviewOpened"] and e["afterCommandDelete"] == 1 and e["reviewClosed"] and e["notice"].startswith("Emptied 3 captures") and "1 sending or waiting to retry stay" in e["notice"]
           and e["copiesAfterEmpty"] == e["copiesBefore"] + 1 and e["undoClick"].get("clicked") and e["afterUndo"] == 4 and e["copiesAfterUndo"] == e["copiesBefore"]
           and e["emptyClick"].get("clicked") and e["afterEmptyClick"] == 1 and e["copiesAfterExpiry"] == e["copiesBefore"] + 1
           and e.get("menuClick", {}).get("clicked") and e["menuWithOnlyLocked"].startswith("Nothing to empty") and e["afterMenu"] == 1 and e["frontmostBefore"] == e["frontmostAfter"] and e["heldModifiers"] == [])
+    ok = bool(ok)
     failed += not ok
     print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} via={e.get('chord', '-')} left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
 steps = len(r.get("steps", []))

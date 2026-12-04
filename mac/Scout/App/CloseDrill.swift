@@ -36,8 +36,11 @@ enum CloseDrill {
         let source = CGEventSource(stateID: .hidSystemState)
         CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: first.point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(250))
-        guard let now = target(probe), now.clear, now.point == first.point else {
-            return ["found": true, "clicked": false, "why": "the button moved or something covers it", "diagnosis": target(probe)?.diagnosis ?? first.diagnosis]
+        guard let now = target(probe) else {
+            return ["found": true, "clicked": false, "why": "the button went away", "probe": ScreenProbes.state(probe)]
+        }
+        guard now.clear, now.point == first.point else {
+            return ["found": true, "clicked": false, "why": "the button moved or something covers it", "diagnosis": now.diagnosis]
         }
         CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: now.point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(70))
