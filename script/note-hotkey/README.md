@@ -9,3 +9,7 @@ swiftc script/note-hotkey/hold.swift -o /tmp/note-hotkey-hold
 ```
 
 Scout should show the shortcut as taken in the menu, in Settings → General → Notes and on the note card, keep working through the menu, and pick the shortcut up by itself within 20 s of the holder quitting.
+
+# Note hotkey drill
+
+`drill.sh <Scout.app> <out dir> [dark,light]` checks the note shortcut and its one-time move to ⌃⌥Q with real key events. It refuses the release bundle id. It saves the app's defaults and the frontmost app, then launches Scout once per case with seeded defaults: a fresh install, the old default ⌃⌥N (unsaved and saved), ⌥⌘X kept by 0.2.8, a second launch after the move, ⌃⌥N picked again after the move, a custom shortcut and ⌃⌥Q already used by Canvas. Each launch runs `--note-scenario=keys` against `script/picker-fixture/serve.py` with `note.json`: it presses ⌃⌥N and ⌥⌘X, which must not open a note, then the note shortcut, types a line and sends it with ↩, in each appearance. It prints one line per case and exits nonzero if a case, the defaults restore or the frontmost app restore fails.
