@@ -5,13 +5,26 @@ out="${2:?usage: drill.sh <Scout.app> <out dir> [dark,light]}"
 schemes="${3:-dark,light}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 bid="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
-if [[ "$bid" == "com.trmdy.scout" ]]; then echo "refusing to run with the release bundle id" >&2; exit 1; fi
+if [[ "$bid" != com.trmdy.scout.* || ! -x "$app/Contents/MacOS/Scout" ]]; then echo "refusing $app ($bid): needs a Scout test build, never the release bundle id" >&2; exit 1; fi
+mkdir -p "$(dirname "$out")"
+out="$(cd "$(dirname "$out")" && pwd)/$(basename "$out")"
+if [[ -e "$out" && ! -f "$out/.note-drill" ]]; then echo "refusing to replace $out: not an earlier note drill output" >&2; exit 1; fi
+lock="${TMPDIR:-/tmp}/scout-note-drill-$bid.lock"
+if ! mkdir "$lock" 2>/dev/null; then echo "another note drill holds $lock" >&2; exit 1; fi
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+bridge=""
 rm -rf "$out"
 mkdir -p "$out"
-front="$(osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true' 2>/dev/null || true)"
+touch "$out/.note-drill"
+frontmost() { osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true'; }
+if ! front="$(frontmost)" || [[ -z "$front" ]]; then echo "can't read the frontmost app; allow System Events automation" >&2; exit 1; fi
 echo "$front" > "$out/frontmost-before.txt"
 had_defaults=0
-if defaults export "$bid" "$out/defaults-before.plist" 2>/dev/null; then had_defaults=1; fi
+if defaults read "$bid" >/dev/null 2>&1; then
+  had_defaults=1
+  defaults export "$bid" "$out/defaults-before.plist"
+  if ! plutil -lint -s "$out/defaults-before.plist"; then echo "couldn't back up $bid defaults" >&2; exit 1; fi
+fi
 restore() {
   defaults delete "$bid" 2>/dev/null || true
   if [[ "$had_defaults" == 1 ]]; then defaults import "$bid" "$out/defaults-before.plist"; fi
@@ -19,8 +32,9 @@ restore() {
   if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
   if [[ -n "$front" ]]; then osascript -e "tell application id \"$front\" to activate" 2>/dev/null || true; fi
   sleep 1
-  osascript -e 'tell application "System Events" to get bundle identifier of first application process whose frontmost is true' > "$out/frontmost-after.txt" 2>/dev/null || true
-  if [[ -n "${bridge:-}" ]]; then kill "$bridge" 2>/dev/null || true; fi
+  frontmost > "$out/frontmost-after.txt" 2>/dev/null || true
+  if [[ -n "$bridge" ]]; then kill "$bridge" 2>/dev/null || true; fi
+  rmdir "$lock" 2>/dev/null || true
 }
 trap restore EXIT
 shortcut() { printf '{"keyCode":%s,"carbonModifiers":%s,"key":"%s"}' "$1" "$2" "$3" | xxd -p | tr -d '\n'; }
@@ -37,11 +51,12 @@ seed() {
     from-x) defaults write "$bid" shortcut.writtenNote.movedOffOptionCommandX -bool true; defaults write "$bid" shortcut.writtenNote -data "$opt_cmd_x" ;;
     custom) defaults write "$bid" shortcut.writtenNote.movedOffOptionCommandX -bool true; defaults write "$bid" shortcut.writtenNote -data "$ctrl_opt_shift_x" ;;
     q-taken) defaults write "$bid" shortcut.writtenNote.movedOffOptionCommandX -bool true; defaults write "$bid" shortcut.writtenNote -data "$opt_cmd_x"; defaults write "$bid" shortcut.canvas.screen -data "$ctrl_opt_q" ;;
+    q-taken-default-n) defaults write "$bid" shortcut.writtenNote.movedOffOptionCommandX -bool true; defaults write "$bid" shortcut.canvas.board -data "$ctrl_opt_q" ;;
     rerun) ;;
     rerun-picked-n) defaults write "$bid" shortcut.writtenNote -data "$ctrl_opt_n" ;;
   esac
 }
-for case in fresh default-n stored-n from-x rerun rerun-picked-n custom q-taken; do
+for case in fresh default-n stored-n from-x rerun rerun-picked-n custom q-taken q-taken-default-n; do
   seed "$case"
   defaults export "$bid" "$out/$case-seed.plist" 2>/dev/null || true
   mkdir -p "$out/$case/data" "$out/$case/bridge" "$out/$case/drill"
@@ -53,6 +68,7 @@ for case in fresh default-n stored-n from-x rerun rerun-picked-n custom q-taken;
     --live-delivery --basket=off --note-drill="$out/$case/drill" --note-scenario=keys --note-schemes="$schemes" \
     --note-log="$out/$case/bridge/deliveries.log" --note-payloads="$out/$case/bridge/payloads" >> "$out/$case/scout.log" 2>&1 || true
   kill "$bridge" 2>/dev/null || true
+  bridge=""
   defaults export "$bid" "$out/$case-after.plist" 2>/dev/null || true
   if [[ -x "$HOME/rig-scripts/mods" ]]; then "$HOME/rig-scripts/mods" | tee -a "$out/modifiers.txt"; fi
   rm -rf "$out/$case/data"
@@ -62,7 +78,8 @@ restore
 python3 -I - "$out" <<'PY'
 import json, os, plistlib, sys
 out = sys.argv[1]
-expect = {"fresh": "⌃⌥Q", "default-n": "⌃⌥Q", "stored-n": "⌃⌥Q", "from-x": "⌃⌥Q", "rerun": "⌃⌥Q", "rerun-picked-n": "⌃⌥N", "custom": "⌃⌥⇧X", "q-taken": "⌥⌘X"}
+expect = {"fresh": "⌃⌥Q", "default-n": "⌃⌥Q", "stored-n": "⌃⌥Q", "from-x": "⌃⌥Q", "rerun": "⌃⌥Q", "rerun-picked-n": "⌃⌥N", "custom": "⌃⌥⇧X", "q-taken": "⌥⌘X", "q-taken-default-n": "⌃⌥N"}
+persisted = {"q-taken": '"keyCode":7', "q-taken-default-n": '"keyCode":45'}
 failed = 0
 for case, want in expect.items():
     path = os.path.join(out, case, "drill", "note-keys.json")
@@ -71,6 +88,9 @@ for case, want in expect.items():
     r = json.load(open(path))
     after = plistlib.load(open(os.path.join(out, f"{case}-after.plist"), "rb"))
     runs = r.get("keys", {}).get("runs", [])
+    stored = after.get("shortcut.writtenNote", b"").decode()
+    if case in persisted and persisted[case] not in stored:
+        print(f"{case}: FAIL kept shortcut not persisted ({stored or 'nothing stored'})"); failed += 1; continue
     ok = r.get("hotkey") == want and after.get("shortcut.writtenNote.movedToControlOptionQ") is True and r.get("keys", {}).get("heldModifiersAfter") == []
     for run in runs:
         sent = run.get("send", {})
