@@ -51,6 +51,10 @@ final class BasketSendModel {
     var onClose: (() -> Void)?
     var onReview: (() -> Void)?
     var onEmpty: (() -> Void)?
+    var onDelete: ((BasketItem) -> Bool)?
+    var onUndoDelete: (() -> Void)?
+    @ObservationIgnored private var undoKinds: [Bool] = []
+    @ObservationIgnored private(set) var deleted: [BasketItem] = []
     var onNoticeAction: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUndo: ((Set<String>) -> Void)?
@@ -170,6 +174,8 @@ final class BasketSendModel {
         findQuery = ""
         groups = []
         leftOut = []
+        deleted = []
+        undoKinds = []
         unsorted = []
         finishing = []
         saved = []
@@ -329,12 +335,55 @@ final class BasketSendModel {
         }.filter { !$0.items.isEmpty }
         unsorted.removeAll { $0.id == item.id }
         leftOut.append(item)
+        undoKinds.append(false)
         let remaining = selectable.map(\.id)
         selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
     }
 
+    func deleteSelected() {
+        guard let item = selectedItem else { return }
+        delete(item)
+    }
+
+    func delete(_ item: BasketItem) {
+        guard editable, selectable.contains(where: { $0.id == item.id }) else { return }
+        let ids = selectable.map(\.id)
+        let index = ids.firstIndex(of: item.id) ?? 0
+        guard onDelete?(item) == true else { return }
+        groups = groups.map { group in
+            var group = group
+            group.items.removeAll { $0.id == item.id }
+            return group
+        }.filter { !$0.items.isEmpty }
+        unsorted.removeAll { $0.id == item.id }
+        deleted.append(item)
+        undoKinds.append(true)
+        let remaining = selectable.map(\.id)
+        selection = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)]
+    }
+
+    func undoLast() {
+        guard editable, let kind = undoKinds.popLast() else { return }
+        if kind { onUndoDelete?() } else { restoreLast() }
+    }
+
+    func wasDeleted(_ id: String) -> Bool {
+        deleted.contains { $0.id == id }
+    }
+
+    func reinsert(_ item: BasketItem, fromUndoLast: Bool = false) {
+        guard wasDeleted(item.id) else { return }
+        deleted.removeAll { $0.id == item.id }
+        if !fromUndoLast { undoKinds.removeAll() }
+        put(item)
+    }
+
     func restoreLast() {
         guard editable, let item = leftOut.popLast() else { return }
+        put(item)
+    }
+
+    private func put(_ item: BasketItem) {
         let key = item.isAttempted ? item.batchKey : item.assignment?.key
         guard let target = destinations.first(where: { $0.key == key }) else {
             unsorted.append(item)
@@ -414,6 +463,9 @@ final class BasketPanelController {
     private var panel: PickerPanel?
 
     let offset: CGFloat
+    var anchor: () -> CGRect? = { nil }
+
+    var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
 
     init(keyable: Bool = true, offset: CGFloat = 0) {
         self.keyable = keyable
@@ -462,7 +514,10 @@ final class BasketPanelController {
         closing?.cancel()
         let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
         let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
-        let origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
+        var origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
+        if let anchor = anchor() {
+            origin = CGPoint(x: anchor.midX - size.width / 2, y: max(visible.minY + 8, anchor.minY - 8 - size.height))
+        }
         panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -592,8 +647,9 @@ final class BasketPanelController {
         case 124: model.reassign(1)
         case 123: model.reassign(-1)
         case 51 where event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command: model.onEmpty?()
-        case 51, 117: model.leaveOut()
-        case 6 where event.modifierFlags.contains(.command): model.restoreLast()
+        case 51 where event.modifierFlags.contains(.option), 117 where event.modifierFlags.contains(.option): model.leaveOut()
+        case 51, 117: model.deleteSelected()
+        case 6 where event.modifierFlags.contains(.command): model.undoLast()
         case 36, 76: model.send()
         case 53: model.onClose?()
         default: model.keystrokes -= 1
@@ -614,6 +670,7 @@ final class BasketPanelController {
 
 struct BasketPanelView: View {
     @Environment(BasketSendModel.self) private var model
+    @State private var hovered: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -847,6 +904,22 @@ struct BasketPanelView: View {
                     .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.caution)
                     .help(item.problem.map { "Not confirmed last time: \($0). It's resent exactly as before, so the destination can tell it's the same message." } ?? "Resent exactly as before")
             }
+            if (hovered == item.id || selected), model.editable {
+                Button { model.delete(item) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 20, height: 18)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selected ? Palette.onInk.opacity(0.8) : Palette.textSecondary)
+                .help(item.isAttempted ? "Waiting to resend under its batch, so it can't be deleted" : "Delete from the basket (⌫). Undo brings it back")
+                .accessibilityLabel("Delete")
+                .background { ScreenProbeAnchor(id: "basket-delete-\(item.id)") }
+            }
+        }
+        .onHover { inside in
+            if inside { hovered = item.id } else if hovered == item.id { hovered = nil }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
@@ -942,27 +1015,34 @@ struct BasketPanelView: View {
                     hint("1–9", "Move to")
                     hint("A–Z", "Find")
                     hint("space", "Full text")
-                    hint("⌫", "Leave out")
+                    hint("⌫", "Delete")
+                    hint("⌥⌫", "Leave out")
+                }
+                HStack(spacing: 12) {
+                    hint("1–9", "Move to")
+                    hint("A–Z", "Find")
+                    hint("space", "Full text")
+                    hint("⌫", "Delete")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move")
                     hint("A–Z", "Find")
                     hint("space", "Text")
-                    hint("⌫", "Leave out")
+                    hint("⌫", "Delete")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
                     hint("A–Z", "Find")
-                    hint("⌫", "Leave out")
+                    hint("⌫", "Delete")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
-                    hint("⌫", "Leave out")
+                    hint("⌫", "Delete")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
-                    hint("⌫", "Leave out")
+                    hint("⌫", "Delete")
                 }
             }
             .layoutPriority(1)
@@ -980,7 +1060,7 @@ struct BasketPanelView: View {
                 Text("\(model.leftOut.count) stay")
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textTertiary)
-                    .help("Left in the basket for later. ⌘Z puts the last one back.")
+                    .help("Left in the basket for later (⌥⌫). ⌘Z puts the last one back.")
             }
             Button { model.send() } label: {
                 HStack(spacing: 6) {

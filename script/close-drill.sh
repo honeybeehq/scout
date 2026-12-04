@@ -67,14 +67,23 @@ for e in r.get("empty", []):
     ok = bool(ok)
     failed += not ok
     print(f"empty basket {e['scheme']}: {'ok' if ok else 'FAIL'} via={e.get('chord', '-')} left={e['afterCommandDelete']} notice={e['notice']!r} undo→{e['afterUndo']} click Empty left={e['afterEmptyClick']} copies {e['copiesBefore']}→{e['copiesAfterEmpty']}→{e['copiesAfterUndo']}→{e['copiesAfterExpiry']} menu={e['menuWithOnlyLocked']!r}")
-shots = ["close-note-dark.png", "close-note-light.png", "close-note-after-picker-dark.png", "close-note-after-picker-light.png", "close-picker-dark.png", "close-picker-light.png", "close-basket-dark.png", "close-basket-light.png", "close-basket-empty-button-dark.png", "close-basket-empty-button-light.png", "close-basket-emptied-dark.png", "close-basket-emptied-light.png"]
+for d in r.get("delete", []):
+    ok = (d["before"] == 4 and d["reviewOpened"] and d["deleteKey"] and d["afterDeleteKey"] == 3 and d["goneFromReview"] and d["deleteNotice"].startswith("Deleted")
+          and d["copiesAfterDelete"] == d["copiesBefore"] + 1 and d["undoKey"] and d["afterUndoKey"] == 4 and d["backInReview"] and d["copiesAfterUndoKey"] == d["copiesBefore"]
+          and d["rowClick"].get("clicked") and d["afterRowClick"] == 3 and d["undoClick"].get("clicked") and d["afterUndoClick"] == 4 and d["backInReviewAfterClick"]
+          and d["lockedKey"] and d["lockedNotice"].startswith("Can't delete") and d["afterLocked"] == 4 and d["lockedInReview"]
+          and d["leaveOutKey"] and d["leftOut"] and d["afterLeaveOut"] == 4 and d["frontmostBefore"] == d["frontmostAfter"] and d["heldModifiers"] == [])
+    ok = bool(ok)
+    failed += not ok
+    print(f"delete entry {d['scheme']}: {'ok' if ok else 'FAIL'} ⌫ left={d['afterDeleteKey']} notice={d['deleteNotice']!r} ⌘Z→{d['afterUndoKey']} inReview={d['backInReview']} row× left={d['afterRowClick']} Undo→{d['afterUndoClick']} locked={d['lockedNotice']!r} ⌥⌫ leftOut={d['leftOut']} copies {d['copiesBefore']}→{d['copiesAfterDelete']}→{d['copiesAfterUndoKey']}")
+shots = ["close-note-dark.png", "close-note-light.png", "close-note-after-picker-dark.png", "close-note-after-picker-light.png", "close-picker-dark.png", "close-picker-light.png", "close-basket-dark.png", "close-basket-light.png", "close-basket-empty-button-dark.png", "close-basket-empty-button-light.png", "close-basket-emptied-dark.png", "close-basket-emptied-light.png", "close-basket-row-delete-dark.png", "close-basket-row-delete-light.png", "close-basket-deleted-dark.png", "close-basket-deleted-light.png"]
 missing = [name for name in shots if not os.path.exists(os.path.join(out, "drill", name)) or os.path.getsize(os.path.join(out, "drill", name)) == 0]
 if missing:
     failed += 1
     print(f"screenshots missing or empty: {missing}")
 steps = len(r.get("steps", []))
 front = [open(os.path.join(out, f"frontmost-{w}.txt")).read().strip() for w in ("before", "after")]
-ok = failed == 0 and steps == 16 and len(r.get("empty", [])) == 2 and r.get("heldModifiersAfter") == [] and front[0] == front[1]
+ok = failed == 0 and steps == 16 and len(r.get("empty", [])) == 2 and len(r.get("delete", [])) == 2 and r.get("heldModifiersAfter") == [] and front[0] == front[1]
 print(f"close drill: {'PASS' if ok else 'FAIL'} steps={steps} failed={failed} held={r.get('heldModifiersAfter')} frontmost before={front[0]} after={front[1]}")
 sys.exit(0 if ok else 1)
 PY
