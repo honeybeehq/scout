@@ -83,7 +83,7 @@ final class BasketSendModel {
         let places = groups.count == 1 ? "1 destination" : "\(groups.count) destinations"
         var parts = groups.isEmpty ? [] : ["\(captures) to \(places)"]
         let held = finishing.filter { isHeld($0.id) }.count
-        if held > 0 { parts.append("\(held) finishing") }
+        if held > 0 { parts.append(groups.isEmpty ? (held == 1 ? "1 recording is still saving" : "\(held) recordings are still saving") : "\(held) still saving") }
         if finishing.count > held { parts.append("\(finishing.count - held) for the next send") }
         if !unsorted.isEmpty { parts.append("\(unsorted.count) without a destination") }
         return parts.isEmpty ? "Nothing to send" : parts.joined(separator: " · ")
@@ -181,7 +181,7 @@ final class BasketSendModel {
         finishing.removeAll { landed.contains($0.id) }
         var seen = Set<String>()
         order = (groups.map(\.target) + self.targets).map(\.key).filter { seen.insert($0).inserted }
-        selection = selectable.first?.id
+        selection = (selectable.first { $0.problem != nil } ?? selectable.first)?.id
         phase = .ready
     }
 
@@ -603,7 +603,7 @@ struct BasketPanelView: View {
             case .notice(let text, let symbol):
                 line(text, tone: .neutral, symbol: symbol)
             case .done(let text, let caution):
-                line(text, tone: caution ? .caution : .positive, symbol: nil, retry: model.retryable)
+                line(text, tone: model.retryable ? .negative : caution ? .caution : .positive, symbol: nil, retry: model.retryable)
             case .resolving(let count):
                 header(resolving: count)
                 Spacer()
@@ -626,11 +626,11 @@ struct BasketPanelView: View {
                                 }
                             }
                             if !model.finishing.isEmpty {
-                                section("Finishing", detail: "Sends with this batch once it's saved") {
+                                section("Finishing", detail: "Send now to include it when it's ready") {
                                     ForEach(model.finishing) { item in finishingRow(item) }
                                 }
                             }
-                            if !model.others.isEmpty, model.pending == nil {
+                            if !model.others.isEmpty, model.pending == nil, !model.selectable.isEmpty {
                                 othersView
                             }
                         }
@@ -888,6 +888,9 @@ struct BasketPanelView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
+            if model.selectable.isEmpty {
+                hint(model.immediateShortcut().label, "Immediate")
+            } else {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("1–9", "Move to")
@@ -917,6 +920,7 @@ struct BasketPanelView: View {
                 }
             }
             .layoutPriority(1)
+            }
             Spacer(minLength: 6)
             if let problem = model.problem {
                 HStack(spacing: 6) {
