@@ -33,6 +33,9 @@ final class CanvasController {
     @ObservationIgnored var onSend: ((CanvasExport.Output) -> Void)?
     @ObservationIgnored var openNote: () -> String? = { nil }
     @ObservationIgnored var onAddToNote: ((CanvasExport.Output, [CanvasItem], String) -> Bool)?
+    @ObservationIgnored var onLeave: () -> Void = {}
+    @ObservationIgnored var onNoteEnter: () -> Void = {}
+    @ObservationIgnored var reserveNote: () -> ((Bool) -> Void)? = { nil }
     @ObservationIgnored private var noteID: String?
     @ObservationIgnored var onMeasure: ((String, Double) -> Void)?
     @ObservationIgnored weak var session: ScoutingSession? {
@@ -160,6 +163,7 @@ final class CanvasController {
         }
         if mode == .off {
             noteID = session == nil ? openNote() : nil
+            if noteID != nil { onNoteEnter() }
             chrome.sendTitle = session != nil ? "Keep" : noteID != nil ? "Add to note" : "Send"
         }
         let reopened = mode == .off && !model.isEmpty && !sending
@@ -322,6 +326,7 @@ final class CanvasController {
         panels.forEach { $0.panel.orderOut(nil) }
         toolbar?.orderOut(nil)
         restoreFocus()
+        onLeave()
     }
 
     private func restoreFocus() {
@@ -387,9 +392,14 @@ final class CanvasController {
         let sendBlank = blankAllowed
         let sendPartial = partialAllowed
         let toNote = noteID
+        let release = toNote == nil ? nil : reserveNote()
         leave()
         Task {
-            defer { sending = false }
+            var added = false
+            defer {
+                sending = false
+                release?(added)
+            }
             await model.settleTargets()
             let hadMarks = document.items.count
             document.items = model.finalize(document.items)
@@ -436,6 +446,7 @@ final class CanvasController {
                         chrome.show(toast: "Couldn't add the drawing to the note. It's still here.", seconds: 5)
                         return
                     }
+                    added = true
                     blankAllowed = false
                     partialAllowed = false
                     delivered(output.walkthrough.id)

@@ -61,7 +61,14 @@ final class WrittenFeedback {
     private(set) var shortcut: KeyShortcut
     private(set) var hotkeyState: HotkeyState = .off
     private(set) var problem: NoteProblem?
-    private(set) var pendingCaptures = 0
+    private(set) var pendingCaptures = 0 {
+        didSet {
+            guard pendingCaptures == 0, let immediate = queuedSend else { return }
+            queuedSend = nil
+            Task { [weak self] in self?.send(immediate: immediate) }
+        }
+    }
+    private(set) var queuedSend: Bool?
     private(set) var isSending = false
     private(set) var lastTimings: [String: Double] = [:]
     var focusToken = 0
@@ -75,6 +82,7 @@ final class WrittenFeedback {
     @ObservationIgnored var clashes: ((KeyShortcut) -> String?)?
     @ObservationIgnored var onShortcutChange: () -> Void = {}
     @ObservationIgnored var immediateShortcut: () -> KeyShortcut = { .immediateSend }
+    @ObservationIgnored var drawShortcut: () -> String? = { nil }
 
     @ObservationIgnored private var hotkey: GlobalHotkey?
     @ObservationIgnored private var retry: Task<Void, Never>?
@@ -85,6 +93,14 @@ final class WrittenFeedback {
     @ObservationIgnored private var content: SCShareableContent?
     @ObservationIgnored private var lastAnchor: NoteAnchor?
     @ObservationIgnored private var sendToken: UUID?
+    private var inFlight: Set<String> = []
+    private var dropped: Set<String> = []
+    @ObservationIgnored private var laterAdjust: [String: NoteAimMark] = [:]
+    @ObservationIgnored private var revisions: [String: Int] = [:]
+    @ObservationIgnored private var slots: [String] = []
+    @ObservationIgnored private var slotsDraft: String?
+    @ObservationIgnored private var yieldedToCanvas = false
+    @ObservationIgnored private var parkedMarks: [NoteAimMark]?
     private static let saveFailed = "Scout can't save this draft to disk, so it would be lost on quit. Keep the card open and copy the text somewhere safe."
     private static let interrupted = "Scout quit while this note was being sent, so it may have arrived already. Check before you send it again."
 
@@ -240,6 +256,15 @@ final class WrittenFeedback {
     }
 
     func hotkeyPressed() {
+        if aim.isActive, aim.keyless {
+            aim.takeKeys()
+            return
+        }
+        if aim.isActive, aim.returnsToCard {
+            aim.yieldKeys()
+            card.refocus()
+            return
+        }
         if aim.isActive {
             aim.cancel()
             return
@@ -260,6 +285,7 @@ final class WrittenFeedback {
         problem = hotkeyProblem ?? interruptedProblem
         if let draft, !draft.isEmpty {
             showCard(anchor: lastAnchor ?? anchor(for: draft))
+            resumeSelection()
         } else {
             startAim(adding: false)
         }
@@ -283,10 +309,38 @@ final class WrittenFeedback {
 
     func addCapture() {
         guard !aim.isActive, !isSending else { return }
-        startAim(adding: true)
+        startAim(adding: true, keyless: card.isOpen)
     }
 
-    private func startAim(adding: Bool) {
+    func yieldToCanvas() {
+        guard aim.isActive else { return }
+        yieldedToCanvas = true
+        parkedMarks = aim.marks
+        aim.end()
+        card.setAboveAim(false)
+    }
+
+    func reserve() -> (Bool) -> Void {
+        pendingCaptures += 1
+        var released = false
+        return { [weak self] added in
+            guard let self, !released else { return }
+            released = true
+            if !added, self.queuedSend != nil {
+                self.queuedSend = nil
+                self.problem = NoteProblem(message: "The drawing wasn't added, so the note wasn't sent. It's still in Canvas.")
+            }
+            self.pendingCaptures -= 1
+        }
+    }
+
+    func canvasLeft() {
+        guard yieldedToCanvas else { return }
+        yieldedToCanvas = false
+        resumeSelection()
+    }
+
+    private func startAim(adding: Bool, keyless: Bool = false) {
         guard NoteShooter.canCapture else {
             problem = NoteProblem(message: "Captures need Screen Recording for Scout. You can still write the note.", action: .screenRecording)
             showCard(anchor: lastAnchor ?? .pointer(NSEvent.mouseLocation))
@@ -298,8 +352,152 @@ final class WrittenFeedback {
             self?.content = fetched
         }
         aim.onFinish = { [weak self] result in self?.aimFinished(result) }
-        if card.isOpen { card.hide() }
-        aim.begin(adding: adding)
+        aim.onAdd = { [weak self] mark in self?.added(mark) }
+        aim.onClose = { [weak self] in self?.close() }
+        aim.onReturn = { [weak self] in self?.card.refocus() }
+        aim.onHold = { [weak self] id, window in self?.holdSlot(id, window: window) }
+        aim.onRelease = { [weak self] id, captured in self?.releaseSlot(id, captured: captured) }
+        aim.onNotice = { [weak self] message in self?.problem = NoteProblem(message: message) }
+        aim.onAdjust = { [weak self] mark in self?.reshoot(mark) }
+        aim.onRemove = { [weak self] id in
+            guard let self else { return }
+            if let capture = self.captures.first(where: { $0.id == id }) {
+                self.remove(capture)
+            } else if self.inFlight.contains(id) {
+                self.dropped.insert(id)
+                self.laterAdjust[id] = nil
+                self.renumberMarks()
+            }
+        }
+        aim.cardFrame = { [weak self] in
+            guard let self, self.card.isOpen, let frame = self.card.frame else { return nil }
+            return CGRect(x: frame.minX, y: NoteAim.primaryHeight - frame.maxY, width: frame.width, height: frame.height)
+        }
+        if card.isOpen, !keyless { card.hide() }
+        aim.begin(adding: adding, existing: captures.count, keyless: keyless)
+        if keyless { card.setAboveAim(true) }
+    }
+
+    private func added(_ mark: NoteAimMark) {
+        aim.yieldKeys()
+        card.setAboveAim(true)
+        if !card.isOpen {
+            let frame = mark.window?.frame ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }.map { CGRect(x: $0.frame.minX, y: NoteAim.primaryHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+            if let frame { showCard(anchor: .window(frame)) }
+        }
+        capture(mark.result, id: mark.id, show: true, moveCard: false)
+        Task { [weak self] in
+            let fetched = try? await NoteShooter.shareable()
+            if let fetched { self?.content = fetched }
+        }
+    }
+
+    private func holdSlot(_ id: String, window: NoteWindow?) {
+        ensureDraft()
+        _ = orderedIDs()
+        inFlight.insert(id)
+        if !slots.contains(id) { slots.append(id) }
+        pendingCaptures += 1
+        aim.yieldKeys()
+        card.setAboveAim(true)
+        if !card.isOpen {
+            let frame = window?.frame ?? NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }.map { CGRect(x: $0.frame.minX, y: NoteAim.primaryHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+            if let frame { showCard(anchor: .window(frame)) }
+        } else {
+            card.refocus()
+        }
+        renumberMarks()
+    }
+
+    private func releaseSlot(_ id: String, captured: Bool) {
+        if !captured {
+            inFlight.remove(id)
+            slots.removeAll { $0 == id }
+            if queuedSend != nil {
+                queuedSend = nil
+                problem = NoteProblem(message: "The selection was cancelled before it was ready, so the note wasn't sent.")
+            }
+            renumberMarks()
+        }
+        pendingCaptures -= 1
+    }
+
+    private func reshoot(_ mark: NoteAimMark) {
+        if inFlight.contains(mark.id), !captures.contains(where: { $0.id == mark.id }) {
+            laterAdjust[mark.id] = mark
+            return
+        }
+        guard let draftID = draft?.id, captures.contains(where: { $0.id == mark.id }) else { return }
+        let revision = (revisions[mark.id] ?? 0) + 1
+        revisions[mark.id] = revision
+        pendingCaptures += 1
+        let fallback = previousApp?.processIdentifier
+        let rect = mark.rect
+        let window = mark.window
+        let id = mark.id
+        Task {
+            defer { pendingCaptures -= 1 }
+            do {
+                async let placed = Self.resolvePlace(window: window, fallback: fallback)
+                let shot = try await NoteShooter.capture(mark: rect, window: window, includeWindow: true, content: nil)
+                let stamp = String(UUID().uuidString.lowercased().prefix(6))
+                let file = "\(id)-\(stamp).png"
+                let windowFile = shot.window == nil ? nil : "\(id)-\(stamp)-window.png"
+                guard await NoteShooter.writePNG(shot.crop, to: NoteStore.file(file, in: draftID)) else { throw NoteShotError.failed("couldn't write the image") }
+                if let image = shot.window, let windowFile, !(await NoteShooter.writePNG(image, to: NoteStore.file(windowFile, in: draftID))) {
+                    NoteStore.removeFile(file, in: draftID)
+                    NoteStore.removeFile(windowFile, in: draftID)
+                    throw NoteShotError.failed("couldn't write the image")
+                }
+                var place = await placed
+                var stack: [JSONValue]?
+                if place.isApiary, let window, let pointAtApiary {
+                    stack = await pointAtApiary(CGPoint(x: rect.midX, y: rect.midY), window.pid)
+                    if let stack { NoteShooter.apply(stack: stack, to: &place) }
+                }
+                guard revisions[id] == revision, !isSending, draft?.id == draftID, let at = draft?.captures.firstIndex(where: { $0.id == id }) else {
+                    NoteStore.removeFile(file, in: draftID)
+                    if let windowFile { NoteStore.removeFile(windowFile, in: draftID) }
+                    return
+                }
+                let previous = draft!.captures[at]
+                var item = previous
+                let stale = [item.file, item.windowFile].compactMap { $0 }.filter { $0 != file && $0 != windowFile }
+                item.kind = .region
+                item.file = file
+                item.label = nil
+                item.role = nil
+                item.ancestry = []
+                item.stack = stack
+                item.place = place
+                item.mark = Walkthrough.Box(x: rect.minX, y: rect.minY, w: rect.width, h: rect.height)
+                item.crop = Walkthrough.Box(x: shot.cropRect.minX, y: shot.cropRect.minY, w: shot.cropRect.width, h: shot.cropRect.height)
+                item.scale = shot.scale
+                item.windowFile = windowFile
+                item.windowBox = shot.windowRect.map { Walkthrough.Box(x: $0.minX, y: $0.minY, w: $0.width, h: $0.height) }
+                item.windowScale = shot.windowScale
+                item.capturedAt = Date()
+                draft?.captures[at] = item
+                draft?.lastBundle = nil
+                guard persist() else {
+                    queuedSend = nil
+                    draft?.captures[at] = previous
+                    NoteStore.removeFile(file, in: draftID)
+                    if let windowFile { NoteStore.removeFile(windowFile, in: draftID) }
+                    if let box = previous.mark { aim.restoreRect(id, CGRect(x: box.x, y: box.y, width: box.w, height: box.h)) }
+                    return
+                }
+                thumbnails[item.id] = nil
+                stale.forEach { NoteStore.removeFile($0, in: draftID) }
+                NSLog("[scout-note] adjusted %@ to %@", item.id, item.title)
+            } catch {
+                queuedSend = nil
+                if revisions[id] == revision, let box = captures.first(where: { $0.id == id })?.mark {
+                    aim.restoreRect(id, CGRect(x: box.x, y: box.y, width: box.w, height: box.h))
+                }
+                problem = NoteProblem(message: "The capture failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     private func aimFinished(_ result: NoteAimResult?) {
@@ -312,26 +510,50 @@ final class WrittenFeedback {
             }
         case .write:
             showCard(anchor: lastAnchor ?? .pointer(NSEvent.mouseLocation))
-        case .element(let element, let window):
-            capture(.element, mark: element.rect, window: window, element: element)
-        case .region(let rect, let window):
-            capture(.region, mark: rect, window: window, element: nil)
-        case .window(let window):
-            capture(.window, mark: window.frame, window: window, element: nil)
+        case .some(let result):
+            capture(result)
         }
     }
 
-    private func capture(_ kind: NoteCapture.Kind, mark: CGRect, window: NoteWindow?, element: NoteElement?) {
+    private func capture(_ result: NoteAimResult, id: String? = nil, show: Bool = true, moveCard: Bool = true) {
+        switch result {
+        case .element(let element, let window):
+            capture(.element, mark: element.rect, window: window, element: element, id: id, show: show, moveCard: moveCard)
+        case .region(let rect, let window):
+            capture(.region, mark: rect, window: window, element: nil, id: id, show: show, moveCard: moveCard)
+        case .window(let window):
+            capture(.window, mark: window.frame, window: window, element: nil, id: id, show: show, moveCard: moveCard)
+        case .write:
+            break
+        }
+    }
+
+    private func capture(_ kind: NoteCapture.Kind, mark: CGRect, window: NoteWindow?, element: NoteElement?, id: String?, show: Bool, moveCard: Bool) {
         ensureDraft()
         guard let draftID = draft?.id else { return }
         pendingCaptures += 1
         problem = nil
-        showCard(anchor: kind == .window ? .window(mark) : .mark(mark, window: window?.frame))
+        if show {
+            if moveCard || !card.isOpen {
+                showCard(anchor: kind == .window ? .window(mark) : .mark(mark, window: window?.frame))
+            } else {
+                card.refocus()
+            }
+        }
         let content = content
         let fallback = previousApp?.processIdentifier
         let started = ContinuousClock.now
+        let id = id ?? NoteAim.newID()
+        _ = orderedIDs()
+        inFlight.insert(id)
+        if !slots.contains(id) { slots.append(id) }
+        renumberMarks()
         Task {
-            defer { pendingCaptures -= 1 }
+            defer {
+                pendingCaptures -= 1
+                inFlight.remove(id)
+                laterAdjust[id] = nil
+            }
             do {
                 async let placed = Self.resolvePlace(window: window, fallback: fallback)
                 let shot = if kind == .window, let window {
@@ -339,11 +561,13 @@ final class WrittenFeedback {
                 } else {
                     try await NoteShooter.capture(mark: mark, window: window, includeWindow: true, content: content)
                 }
-                let id = "c" + String(UUID().uuidString.lowercased().prefix(8))
                 let file = "\(id).png"
-                let windowFile = shot.window == nil ? nil : "\(id)-window.png"
+                var windowFile = shot.window == nil ? nil : "\(id)-window.png"
                 guard await NoteShooter.writePNG(shot.crop, to: NoteStore.file(file, in: draftID)) else { throw NoteShotError.failed("couldn't write the image") }
-                if let image = shot.window, let windowFile { _ = await NoteShooter.writePNG(image, to: NoteStore.file(windowFile, in: draftID)) }
+                if let image = shot.window, let name = windowFile, !(await NoteShooter.writePNG(image, to: NoteStore.file(name, in: draftID))) {
+                    NoteStore.removeFile(name, in: draftID)
+                    windowFile = nil
+                }
                 var place = await placed
                 var stack: [JSONValue]?
                 if place.isApiary, let window, let pointAtApiary {
@@ -367,15 +591,28 @@ final class WrittenFeedback {
                     stack: stack,
                     place: place
                 )
+                if dropped.remove(id) != nil {
+                    NoteStore.removeFile(file, in: draftID)
+                    if let windowFile { NoteStore.removeFile(windowFile, in: draftID) }
+                    NSLog("[scout-note] dropped %@: removed before its picture was ready", id)
+                    return
+                }
                 append(item, to: draftID)
                 NSLog("[scout-note] captured %@ %@ in %.0f ms", kind.rawValue, item.title, (ContinuousClock.now - started).seconds * 1000)
+                if let later = laterAdjust.removeValue(forKey: id) { reshoot(later) }
             } catch let error as NoteShotError {
+                aim.removeMark(id)
+                dropped.remove(id)
+                queuedSend = nil
                 if case .noPermission = error {
                     problem = NoteProblem(message: "Captures need Screen Recording for Scout. You can still write the note.", action: .screenRecording)
                 } else {
                     problem = NoteProblem(message: error.localizedDescription)
                 }
             } catch {
+                aim.removeMark(id)
+                dropped.remove(id)
+                queuedSend = nil
                 problem = NoteProblem(message: "The capture failed: \(error.localizedDescription)")
             }
         }
@@ -388,10 +625,15 @@ final class WrittenFeedback {
 
     private func append(_ capture: NoteCapture, to draftID: String) {
         if draft?.id == draftID {
-            draft?.captures.append(capture)
+            let order = orderedIDs()
+            let rank = order.firstIndex(of: capture.id) ?? Int.max
+            let current = captures
+            let index = min(current.filter { (order.firstIndex(of: $0.id) ?? Int.max) < rank }.count, current.count)
+            draft?.captures.insert(capture, at: index)
             draft?.lastBundle = nil
             if draft?.place == nil { draft?.place = capture.place }
             persist()
+            renumberMarks()
         } else if var stored = NoteStore.loadAll().first(where: { $0.id == draftID }) {
             stored.captures.append(capture)
             stored.updatedAt = Date()
@@ -407,7 +649,12 @@ final class WrittenFeedback {
         NoteStore.removeFile(capture.file, in: draftID)
         if let windowFile = capture.windowFile { NoteStore.removeFile(windowFile, in: draftID) }
         thumbnails[capture.id] = nil
-        card.refocus()
+        revisions[capture.id] = nil
+        if aim.isActive {
+            aim.removeMark(capture.id)
+            renumberMarks()
+        }
+        if !aim.returnsToCard { card.refocus() }
     }
 
     func removeLastCapture() {
@@ -444,7 +691,11 @@ final class WrittenFeedback {
             for (image, name) in images {
                 let id = "c" + String(UUID().uuidString.lowercased().prefix(8))
                 let file = "\(id).png"
-                guard await NoteShooter.writePNG(image, to: NoteStore.file(file, in: draftID)) else { continue }
+                guard await NoteShooter.writePNG(image, to: NoteStore.file(file, in: draftID)) else {
+                    queuedSend = nil
+                    problem = NoteProblem(message: "Scout couldn't save a pasted image, so the note wasn't sent.")
+                    continue
+                }
                 let size = Walkthrough.Box(x: 0, y: 0, w: Double(image.image.width), h: Double(image.image.height))
                 append(NoteCapture(id: id, kind: .pasted, file: file, capturedAt: Date(), crop: size, scale: 1, label: name ?? "Pasted image"), to: draftID)
             }
@@ -488,7 +739,11 @@ final class WrittenFeedback {
         showCard(anchor: mark.map { .mark($0, window: nil) } ?? .pointer(NSEvent.mouseLocation))
     }
 
-    var openDraftID: String? { card.isOpen && !isSending ? draft?.id : nil }
+    var openDraftID: String? {
+        guard card.isOpen, !isSending else { return nil }
+        ensureDraft()
+        return draft?.id
+    }
 
     func attach(_ inputs: [NoteCaptureInput], text: String?, to draftID: String) -> Bool {
         guard card.isOpen, !isSending, var staged = draft, staged.id == draftID, !inputs.isEmpty else { return false }
@@ -540,6 +795,11 @@ final class WrittenFeedback {
     }
 
     func send(immediate: Bool) {
+        if capturing, !isSending, card.isOpen {
+            queuedSend = immediate
+            return
+        }
+        queuedSend = nil
         guard var draft, !draft.isEmpty, !capturing, !isSending else {
             NSSound.beep()
             return
@@ -549,6 +809,9 @@ final class WrittenFeedback {
         self.draft = draft
         persist()
         isSending = true
+        if aim.isActive { parkedMarks = aim.marks }
+        aim.end()
+        card.setAboveAim(false)
         let token = UUID()
         sendToken = token
         let near = card.frame.map { CGPoint(x: $0.minX - 12, y: $0.maxY + 12) } ?? NSEvent.mouseLocation
@@ -613,6 +876,7 @@ final class WrittenFeedback {
         if let directory { try? FileManager.default.removeItem(at: directory) }
         draft = stored
         showCard(anchor: lastAnchor ?? anchor(for: stored))
+        resumeSelection()
     }
 
     func settled(_ walkthroughID: String, delivered: Bool) {
@@ -626,9 +890,11 @@ final class WrittenFeedback {
 
     func close() {
         sendToken = nil
+        queuedSend = nil
+        parkedMarks = nil
         aim.end()
         card.hide()
-        if let draft, draft.isEmpty {
+        if let draft, draft.isEmpty, inFlight.subtracting(dropped).isEmpty {
             NoteStore.remove(draft.id)
             self.draft = nil
             thumbnails = [:]
@@ -651,6 +917,7 @@ final class WrittenFeedback {
     private func showCard(anchor: NoteAnchor) {
         card.prepare(self)
         lastAnchor = anchor
+        card.setAboveAim(aim.isActive && aim.keyless)
         card.show(anchor: anchor)
     }
 
@@ -669,16 +936,60 @@ final class WrittenFeedback {
         draft = NoteStore.loadAll().first { $0.sending == nil && !$0.isEmpty }
     }
 
-    private func persist() {
-        guard var current = draft else { return }
+    @discardableResult
+    private func persist() -> Bool {
+        guard var current = draft else { return false }
         current.updatedAt = Date()
         draft = current
-        guard !current.isEmpty || FileManager.default.fileExists(atPath: NoteStore.folder(current.id).path) else { return }
+        guard !current.isEmpty || FileManager.default.fileExists(atPath: NoteStore.folder(current.id).path) else { return true }
         if NoteStore.save(current) {
             if problem?.message == Self.saveFailed { problem = nil }
-        } else {
-            problem = NoteProblem(message: Self.saveFailed)
+            return true
         }
+        problem = NoteProblem(message: Self.saveFailed)
+        return false
+    }
+
+    func orderedIDs() -> [String] {
+        if slotsDraft != draft?.id {
+            slots = captures.map(\.id)
+            slotsDraft = draft?.id
+        }
+        let live = Set(captures.map(\.id)).union(inFlight.subtracting(dropped))
+        slots.removeAll { !live.contains($0) }
+        for capture in captures where !slots.contains(capture.id) { slots.append(capture.id) }
+        return slots
+    }
+
+    private func renumberMarks() {
+        guard aim.isActive else { return }
+        aim.renumber(orderedIDs())
+    }
+
+    private func recentMarks() -> [NoteAimMark] {
+        let since = Date().addingTimeInterval(-600)
+        return captures.compactMap { capture in
+            guard capture.capturedAt > since, let box = capture.mark else { return nil }
+            let rect = CGRect(x: box.x, y: box.y, width: box.w, height: box.h)
+            switch capture.kind {
+            case .element:
+                return NoteAimMark(id: capture.id, kind: .element(NoteElement(rect: rect, role: capture.role, label: capture.label, identifier: nil, ancestry: capture.ancestry)), rect: rect, window: NoteShooter.window(at: CGPoint(x: rect.midX, y: rect.midY)))
+            case .region, .window:
+                return NoteAimMark(id: capture.id, kind: .region, rect: rect, window: NoteShooter.window(at: CGPoint(x: rect.midX, y: rect.midY)))
+            case .pasted, .canvas:
+                return nil
+            }
+        }
+    }
+
+    func resumeSelection() {
+        guard card.isOpen, !isSending, !aim.isActive, NoteShooter.canCapture else { return }
+        startAim(adding: true, keyless: true)
+        let ids = Set(captures.map(\.id))
+        aim.restore(parkedMarks.map { $0.filter { ids.contains($0.id) } } ?? recentMarks())
+        parkedMarks = nil
+        renumberMarks()
+        card.refocus()
     }
 
     private func rememberFocus() {

@@ -78,7 +78,8 @@ nonisolated struct AXElement: @unchecked Sendable {
         return AXUIElementGetPid(element, &pid) == .success ? pid : nil
     }
 
-    func setBool(_ name: String, _ value: Bool) {
+    @discardableResult
+    func setBool(_ name: String, _ value: Bool) -> AXError {
         AXUIElementSetAttributeValue(element, name as CFString, (value ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
     }
 
