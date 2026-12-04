@@ -17,24 +17,32 @@ enum CloseDrill {
 
     private static var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
 
-    private static func click(_ probe: String) async -> [String: Any] {
-        guard let frame = ScreenProbes.screenFrame(probe), let window = ScreenProbes.view(probe)?.window else { return ["found": false, "probe": ScreenProbes.state(probe)] }
+    private static func target(_ probe: String) -> (point: CGPoint, diagnosis: [String: Any], clear: Bool)? {
+        guard let frame = ScreenProbes.screenFrame(probe), let window = ScreenProbes.view(probe)?.window else { return nil }
         let height = NSScreen.screens.first?.frame.height ?? 0
-        let point = CGPoint(x: frame.midX, y: height - frame.midY)
-        let under = NSWindow.windowNumber(at: NSPoint(x: frame.midX, y: frame.midY), belowWindowWithWindowNumber: 0)
-        let local = window.contentView.map { $0.convert(window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), from: nil) }
-        let hit = local.flatMap { window.contentView?.hitTest($0) }.map { String(describing: type(of: $0)) } ?? "none"
+        let screen = NSPoint(x: frame.midX, y: frame.midY)
+        let under = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+        let inWindow = window.convertPoint(fromScreen: screen)
+        let hit = window.contentView.flatMap { content in content.hitTest(content.superview?.convert(inWindow, from: nil) ?? inWindow) }.map { String(describing: type(of: $0)) } ?? "none"
         var diagnosis: [String: Any] = ["probeWindow": window.windowNumber, "windowAtPoint": under, "hitView": hit, "key": window.isKeyWindow, "frame": [Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height)]]
-        if under != window.windowNumber, let other = NSApp.windows.first(where: { $0.windowNumber == under }) {
-            diagnosis["coveredBy"] = "\(type(of: other)) alpha \(other.alphaValue) level \(other.level.rawValue)"
+        if under != window.windowNumber {
+            diagnosis["coveredBy"] = NSApp.windows.first { $0.windowNumber == under }.map { "\(type(of: $0)) alpha \($0.alphaValue) level \($0.level.rawValue)" } ?? "another app's window"
         }
+        return (CGPoint(x: frame.midX, y: height - frame.midY), diagnosis, under == window.windowNumber)
+    }
+
+    private static func click(_ probe: String) async -> [String: Any] {
+        guard let first = target(probe) else { return ["found": false, "probe": ScreenProbes.state(probe)] }
         let source = CGEventSource(stateID: .hidSystemState)
-        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: first.point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(250))
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        guard let now = target(probe), now.clear, now.point == first.point else {
+            return ["found": true, "clicked": false, "why": "the button moved or something covers it", "diagnosis": target(probe)?.diagnosis ?? first.diagnosis]
+        }
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: now.point, mouseButton: .left)?.post(tap: .cghidEventTap)
         try? await Task.sleep(for: .milliseconds(70))
-        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-        return ["found": true, "at": [Int(point.x), Int(point.y)], "diagnosis": diagnosis]
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: now.point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        return ["found": true, "clicked": true, "at": [Int(now.point.x), Int(now.point.y)], "diagnosis": now.diagnosis]
     }
 
     private static func shot(_ probe: String, _ name: String, to output: URL) {
