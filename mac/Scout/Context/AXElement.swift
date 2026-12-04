@@ -11,6 +11,7 @@ nonisolated struct AXElement: @unchecked Sendable {
     }()
 
     static func application(_ pid: pid_t) -> AXElement {
+        _ = systemWide
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.15)
         return AXElement(element: element)

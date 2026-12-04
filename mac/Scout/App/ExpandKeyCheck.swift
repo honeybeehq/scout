@@ -92,7 +92,6 @@ enum ExpandKeyCheck {
 
     private static func bareKeysThroughPinTap() -> [[String: Any]] {
         let tap = PinEventTap { _ in }
-        tap.setAiming(true)
         let cases: [(String, CGEventFlags)] = [("e", []), ("⇧e", .maskShift), ("⌥e", .maskAlternate)]
         return cases.map { name, flags in
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_E), keyDown: true)!

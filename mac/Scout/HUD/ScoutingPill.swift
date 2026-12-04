@@ -261,6 +261,7 @@ struct ScoutingPill: View {
     }
 
     private func hint(_ session: ScoutingSession) -> String {
+        if let notice = session.aim.notice { return notice }
         if session.aim.isAiming { return "Click to pin · drag to draw" }
         if let target = session.hoverTarget { return "Pointing at \(target.displayName)" }
         return "Listening…"
