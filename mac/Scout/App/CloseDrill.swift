@@ -1,0 +1,110 @@
+import AppKit
+import ScoutCore
+
+enum CloseDrill {
+    static var output: URL? {
+        guard !ScoutDataRoot.current.isRelease else { return nil }
+        let prefix = "--close-drill="
+        return ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { URL(fileURLWithPath: String($0.dropFirst(prefix.count)), isDirectory: true) }
+    }
+
+    private static func waitFor(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        return condition()
+    }
+
+    private static var frontmost: String { NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "" }
+
+    private static func click(_ probe: String) async -> [String: Any] {
+        guard let frame = ScreenProbes.screenFrame(probe) else { return ["found": false] }
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        let point = CGPoint(x: frame.midX, y: height - frame.midY)
+        let source = CGEventSource(stateID: .hidSystemState)
+        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: .milliseconds(250))
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        try? await Task.sleep(for: .milliseconds(70))
+        CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+        return ["found": true, "at": [Int(point.x), Int(point.y)]]
+    }
+
+    private static func shot(_ probe: String, _ name: String, to output: URL) {
+        guard let window = ScreenProbes.view(probe)?.window, let image = SnapshotMode.windowImage(CGWindowID(window.windowNumber)) else { return }
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("close-\(name).png"))
+    }
+
+    static func run(model: AppModel, output: URL) async {
+        try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        try? await Task.sleep(for: .seconds(1.5))
+        let notes = model.notes
+        let picker = model.picker
+        let basket = model.basketPanel
+        var steps: [[String: Any]] = []
+
+        func step(_ surface: String, _ scheme: String, via: String, probe: String, open: () async -> Bool, isOpen: @escaping () -> Bool, after: (() -> Bool)? = nil) async {
+            let front = frontmost
+            let opened = await open()
+            try? await Task.sleep(for: .milliseconds(400))
+            var row: [String: Any] = ["surface": surface, "scheme": scheme, "via": via, "opened": opened, "frontmostBefore": front]
+            if via == "click" {
+                shot(probe, "\(surface)-\(scheme)", to: output)
+                row["click"] = await click(probe)
+            } else {
+                NoteDrill.post(.escape)
+            }
+            row["closed"] = await waitFor(3) { !isOpen() }
+            if let after { row["after"] = await waitFor(3) { after() } }
+            row["frontmostAfter"] = frontmost
+            row["heldModifiers"] = NoteDrill.heldModifiers
+            steps.append(row)
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+
+        func openNote() async -> Bool {
+            notes.openCard()
+            return await waitFor(3) { notes.card.isOpen }
+        }
+
+        func openPicker() async -> Bool {
+            if !notes.card.isOpen { _ = await openNote() }
+            notes.text = "Close drill: the picker needs a visible way out."
+            notes.send(immediate: false)
+            return await waitFor(5) { picker.isOpen && picker.model.source != .loading }
+        }
+
+        func fillBasket() {
+            guard model.basket.items.isEmpty else { return }
+            let formatter = ISO8601DateFormatter()
+            for index in 1...3 {
+                let capture = ScoutEnvelope.Capture.written(id: "close-drill-\(index)", capturedAt: formatter.string(from: Date()), typed: "Close drill note \(index).", images: [], context: ScoutEnvelope.Context(app: "Apiary", bundleId: "com.honeybee.apiary", url: nil, windowTitle: "Apiary"))
+                model.basket.add(captures: [capture], context: BasketContext(source: .written))
+            }
+        }
+
+        func openBasket() async -> Bool {
+            fillBasket()
+            try? await Task.sleep(for: .milliseconds(1700))
+            model.openBasket()
+            return await waitFor(10) { basket.isOpen && basket.model.phase == .ready }
+        }
+
+        for scheme in ["dark", "light"] {
+            NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+            for via in ["click", "esc"] {
+                await step("note", scheme, via: via, probe: "note", open: openNote, isOpen: { notes.card.isOpen })
+                await step("picker", scheme, via: via, probe: "picker", open: openPicker, isOpen: { picker.isOpen }, after: { notes.card.isOpen })
+                await step("note-after-picker", scheme, via: via, probe: "note", open: { notes.card.isOpen }, isOpen: { notes.card.isOpen })
+                await step("basket", scheme, via: via, probe: "basket", open: openBasket, isOpen: { basket.isOpen })
+            }
+        }
+        notes.discardDraft()
+        NoteDrill.releaseModifiers()
+        try? await Task.sleep(for: .milliseconds(200))
+        let report: [String: Any] = ["steps": steps, "heldModifiersAfter": NoteDrill.heldModifiers]
+        if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
+            try? data.write(to: output.appendingPathComponent("close-drill.json"))
+        }
+        NSApp.terminate(nil)
+    }
+}

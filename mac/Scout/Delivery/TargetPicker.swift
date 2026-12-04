@@ -660,6 +660,10 @@ struct TargetPickerView: View {
                 }
                 Spacer(minLength: 8)
                 badge
+                if model.pending == nil, !model.delivering {
+                    CloseButton(label: isNote ? "Back to note" : "Close", probe: "picker") { model.onDismiss?() }
+                        .padding(.trailing, -8)
+                }
             }
             summary
                 .font(Typography.callout)
@@ -999,11 +1003,9 @@ struct TargetPickerView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     hint("⇥", "Next group")
-                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
                 HStack(spacing: 12) {
-                    hint("esc", isNote ? "Back to note" : "Clipboard only")
                     hint(model.immediateShortcut().label, "Immediate")
                 }
             }

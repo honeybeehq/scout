@@ -129,7 +129,7 @@ struct SettingsGuideView: View {
         ZStack {
             switch guide.phase {
             case .guiding(let permission):
-                GuidingCard(permission: permission)
+                GuidingCard(permission: permission, onClose: guide.hide)
                     .transition(.blurReplace)
             case .done(let permission):
                 DoneCard(permission: permission)
@@ -144,6 +144,7 @@ struct SettingsGuideView: View {
 
 struct GuidingCard: View {
     let permission: Permission
+    var onClose: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -154,6 +155,7 @@ struct GuidingCard: View {
                     .font(.system(size: 14, weight: .heavy))
                 Spacer()
                 StateTag(text: permission.title, tone: .active)
+                if let onClose { CloseButton(label: "Hide this guide", showsKey: false, probe: "guide", action: onClose).padding(.trailing, -8) }
             }
 
             HStack(spacing: 14) {

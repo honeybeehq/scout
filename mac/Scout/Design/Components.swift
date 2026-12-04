@@ -117,6 +117,63 @@ struct QuietButtonStyle: ButtonStyle {
     }
 }
 
+struct CloseButton: View {
+    var label = "Close"
+    var showsKey = true
+    var probe: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                if showsKey { KeyHint("esc") }
+            }
+        }
+        .buttonStyle(QuietButtonStyle())
+        .help(showsKey ? "\(label) (esc)" : label)
+        .accessibilityLabel(label)
+        .background { if let probe { ScreenProbe(id: probe) } }
+    }
+}
+
+enum ScreenProbes {
+    @MainActor private static var views: [String: WeakView] = [:]
+
+    private final class WeakView {
+        weak var view: NSView?
+        init(_ view: NSView) { self.view = view }
+    }
+
+    @MainActor static func register(_ id: String, _ view: NSView) {
+        views[id] = WeakView(view)
+    }
+
+    @MainActor static func view(_ id: String) -> NSView? {
+        views[id]?.view
+    }
+
+    @MainActor static func screenFrame(_ id: String) -> CGRect? {
+        guard let view = view(id), let window = view.window, window.isVisible else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+}
+
+private struct ScreenProbe: NSViewRepresentable {
+    let id: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        ScreenProbes.register(id, view)
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        ScreenProbes.register(id, view)
+    }
+}
+
 struct DangerButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label

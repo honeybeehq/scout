@@ -200,6 +200,9 @@ final class AppModel {
         if let output = NoteDrill.output {
             Task { await NoteDrill.run(model: self, output: output) }
         }
+        if let output = CloseDrill.output {
+            Task { await CloseDrill.run(model: self, output: output) }
+        }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
         } else if let fixture = ClipboardDrill.fixture {

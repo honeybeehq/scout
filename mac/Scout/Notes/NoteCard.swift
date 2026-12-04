@@ -301,15 +301,14 @@ struct NoteCardView: View {
                 HStack(spacing: 12) {
                     hint(notes.immediateShortcut().label, "Immediate")
                     hint(notes.shortcut.label, "Capture")
-                    hint("esc", "Close")
                 }
                 HStack(spacing: 12) {
                     hint(notes.immediateShortcut().label, "Immediate")
-                    hint("esc", "Close")
                 }
             }
             .layoutPriority(1)
             Spacer(minLength: 6)
+            CloseButton(probe: "note") { notes.close() }
             Button { notes.send(immediate: false) } label: {
                 HStack(spacing: 6) {
                     Text(notes.basketIsOn() ? "Drop" : "Send…")

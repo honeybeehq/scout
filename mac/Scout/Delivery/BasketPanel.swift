@@ -588,6 +588,10 @@ struct BasketPanelView: View {
                 if resolving != nil {
                     ProgressView().controlSize(.mini)
                 }
+                if model.pending == nil, model.phase != .sending {
+                    CloseButton(probe: "basket") { model.onClose?() }
+                        .padding(.trailing, -8)
+                }
             }
             Text(resolving.map { "Sorting \($0) \($0 == 1 ? "capture" : "captures")…" } ?? model.summary)
                 .font(Typography.callout)
