@@ -72,20 +72,25 @@ nonisolated final class PinEventTap: @unchecked Sendable {
         lock.withLock { tap.map(body) }
     }
 
-    func stop() {
-        let runLoop = lock.withLock {
-            if let watchdog { CFRunLoopTimerInvalidate(watchdog) }
-            if let tap {
-                CGEvent.tapEnable(tap: tap, enable: false)
-                CFMachPortInvalidate(tap)
+    func stop() async {
+        guard let runLoop = lock.withLock({ self.runLoop }) else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [self] in
+                lock.withLock {
+                    if let watchdog { CFRunLoopTimerInvalidate(watchdog) }
+                    if let tap {
+                        CGEvent.tapEnable(tap: tap, enable: false)
+                        CFMachPortInvalidate(tap)
+                    }
+                    watchdog = nil
+                    tap = nil
+                    self.runLoop = nil
+                }
+                CFRunLoopStop(CFRunLoopGetCurrent())
+                continuation.resume()
             }
-            let runLoop = self.runLoop
-            watchdog = nil
-            tap = nil
-            self.runLoop = nil
-            return runLoop
+            CFRunLoopWakeUp(runLoop)
         }
-        if let runLoop { CFRunLoopStop(runLoop) }
         thread = nil
     }
 

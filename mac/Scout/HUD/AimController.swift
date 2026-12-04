@@ -94,7 +94,7 @@ final class AimController {
     func stop() async {
         logSummary()
         stopping = true
-        tap?.stop()
+        await tap?.stop()
         tap = nil
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
