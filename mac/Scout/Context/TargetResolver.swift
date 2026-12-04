@@ -40,7 +40,7 @@ nonisolated enum TargetResolver {
             let rect = CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0)
             return rect.contains(point) ? (pid, window[kCGWindowLayer as String] as? Int ?? 0, rect) : nil
         }
-        if under.first?.pid != ownProcessID, let hit = AXElement.systemWide.element(at: point), hit.processID != ownProcessID, let found = normalized(hit, point) {
+        if !under.contains(where: { $0.pid == ownProcessID }), let hit = AXElement.systemWide.element(at: point), hit.processID != ownProcessID, let found = normalized(hit, point) {
             return found
         }
         var tried: Set<pid_t> = []
