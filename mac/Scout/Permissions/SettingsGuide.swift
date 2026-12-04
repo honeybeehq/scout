@@ -151,13 +151,21 @@ struct GuidingCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ScoutMark(level: 3, pulsing: true)
-                    .frame(width: 22, height: 22)
-                Text("Switch on Scout")
-                    .font(.system(size: 14, weight: .heavy))
-                Spacer()
-                StateTag(text: permission.title, tone: .active)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    mark
+                    title
+                    Spacer(minLength: 8)
+                    StateTag(text: permission.title, tone: .active)
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    mark
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        StateTag(text: permission.title, tone: .active)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
 
             HStack(spacing: 14) {
@@ -192,6 +200,18 @@ struct GuidingCard: View {
         }
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+    }
+
+    private var mark: some View {
+        ScoutMark(level: 3, pulsing: true)
+            .frame(width: 22, height: 22)
+    }
+
+    private var title: some View {
+        Text(offAndOn ? "Switch Scout off and on" : "Switch on Scout")
+            .font(.system(size: 14, weight: .heavy))
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private var instruction: String {
