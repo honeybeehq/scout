@@ -62,6 +62,7 @@ enum AimDrill {
     private static var marks: [(id: String, at: TimeInterval, target: String?)] = []
     private static var downs = DownCounter()
     private static var previousPoint = CGPoint(x: 200, y: 200)
+    private static var wrapped: ObjectIdentifier?
 
     static func run(model: AppModel, into directory: URL) async {
         out = directory
@@ -118,7 +119,8 @@ enum AimDrill {
 
     private static func waitForAim() async -> Bool {
         for _ in 0..<300 {
-            if let session = model.session, session.aim.isAvailable, session.aim.onPin != nil {
+            if model.isScouting, let session = model.session, ObjectIdentifier(session) != wrapped, session.aim.isAvailable, session.aim.onPin != nil {
+                wrapped = ObjectIdentifier(session)
                 wrapPins(session)
                 return true
             }
@@ -322,9 +324,18 @@ enum AimDrill {
             report["ownWindow"] = "whiteboard did not open"
             return
         }
+        window.orderFrontRegardless()
+        await pause(400)
         let primary = NSScreen.screens.first?.frame.height ?? 0
         let frame = window.frame
         let point = CGPoint(x: frame.midX + 120, y: primary - frame.midY + 60)
+        let onTop = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).first { info in
+            guard let bounds = info[kCGWindowBounds as String] as? [String: CGFloat], (info[kCGWindowLayer as String] as? Int ?? 0) == 0 else { return false }
+            return CGRect(x: bounds["X"] ?? 0, y: bounds["Y"] ?? 0, width: bounds["Width"] ?? 0, height: bounds["Height"] ?? 0).contains(point)
+        }
+        let topOwner = onTop?[kCGWindowOwnerPID as String] as? pid_t
+        report["ownWindowOnTop"] = topOwner == ProcessInfo.processInfo.processIdentifier
+        check("the whiteboard is the window under the pointer", topOwner == ProcessInfo.processInfo.processIdentifier)
         var row = Attempt(scenario: "ownWindow", app: "Scout whiteboard", pattern: .ownWindow, point: point, expectPin: false)
         HID.move(to: point)
         await pause(150)

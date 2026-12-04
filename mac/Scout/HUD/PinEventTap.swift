@@ -28,6 +28,7 @@ nonisolated final class PinEventTap: @unchecked Sendable {
     private let disabledByTimeout = Atomic<Int>(0)
     private let disabledByUserInput = Atomic<Int>(0)
     private let rearmed = Atomic<Int>(0)
+    private let slowestDecision = Atomic<Int>(0)
     private let lock = NSLock()
     private var tap: CFMachPort?
     private var watchdog: CFRunLoopTimer?
@@ -99,7 +100,8 @@ nonisolated final class PinEventTap: @unchecked Sendable {
             enabled: withTap { CGEvent.tapIsEnabled(tap: $0) } ?? false,
             disabledByTimeout: disabledByTimeout.load(ordering: .relaxed),
             disabledByUserInput: disabledByUserInput.load(ordering: .relaxed),
-            rearmed: rearmed.load(ordering: .relaxed)
+            rearmed: rearmed.load(ordering: .relaxed),
+            slowestDecisionMs: Double(slowestDecision.load(ordering: .relaxed)) / 1000
         )
     }
 
@@ -141,7 +143,10 @@ nonisolated final class PinEventTap: @unchecked Sendable {
                 onEvent(.passed(.otherModifiers))
                 return false
             }
-            guard !Self.isOwnWindow(under: event) else {
+            let started = DispatchTime.now().uptimeNanoseconds
+            let own = Self.isOwnWindow(under: event)
+            slowestDecision.max(Int((DispatchTime.now().uptimeNanoseconds - started) / 1000), ordering: .relaxed)
+            guard !own else {
                 onEvent(.passed(.scoutWindow))
                 return false
             }
@@ -197,9 +202,10 @@ nonisolated struct TapDiagnostics: Sendable {
     var disabledByTimeout: Int
     var disabledByUserInput: Int
     var rearmed: Int
+    var slowestDecisionMs: Double
 
     var json: [String: Any] {
-        ["enabled": enabled, "disabledByTimeout": disabledByTimeout, "disabledByUserInput": disabledByUserInput, "rearmed": rearmed]
+        ["enabled": enabled, "disabledByTimeout": disabledByTimeout, "disabledByUserInput": disabledByUserInput, "rearmed": rearmed, "slowestDecisionMs": slowestDecisionMs]
     }
 }
 

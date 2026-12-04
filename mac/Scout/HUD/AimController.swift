@@ -233,15 +233,14 @@ final class AimController {
         return TargetResolver.target(at: point)
     }
 
-    nonisolated private static func target(at point: CGPoint, within limit: Duration) async -> Target? {
+    nonisolated private static let resolving = DispatchQueue(label: "scout.aim-resolve", qos: .userInteractive)
+
+    nonisolated private static func target(at point: CGPoint, within limit: TimeInterval) async -> Target? {
         let once = FirstAnswer<Target?>()
         return await withCheckedContinuation { continuation in
             once.wait(continuation)
-            Task.detached { once.answer(TargetResolver.target(at: point)) }
-            Task.detached {
-                try? await Task.sleep(for: limit)
-                once.answer(nil)
-            }
+            resolving.async { once.answer(TargetResolver.target(at: point)) }
+            DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + limit) { once.answer(nil) }
         }
     }
 
@@ -267,7 +266,7 @@ final class AimController {
         let latency = sorted.isEmpty ? "none" : String(format: "median %.0f ms, p95 %.0f ms, max %.0f ms over %d", sorted[sorted.count / 2], sorted[min(sorted.count - 1, sorted.count * 95 / 100)], sorted[sorted.count - 1], sorted.count)
         let tally = counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         let state = tap?.diagnostics
-        NSLog("[scout-aim] session summary: %@; hit tests %@; tap %@", tally.isEmpty ? "no pins" : tally, latency, state.map { "enabled \($0.enabled), disabled by timeout \($0.disabledByTimeout), by user input \($0.disabledByUserInput), re-armed by the watchdog \($0.rearmed)" } ?? "off")
+        NSLog("[scout-aim] session summary: %@; hit tests %@; tap %@", tally.isEmpty ? "no pins" : tally, latency, state.map { String(format: "enabled %@, disabled by timeout %d, by user input %d, re-armed by the watchdog %d, slowest ⌥-click decision %.1f ms", $0.enabled ? "true" : "false", $0.disabledByTimeout, $0.disabledByUserInput, $0.rearmed, $0.slowestDecisionMs) } ?? "off")
     }
 
     private func deactivate() {
@@ -293,7 +292,7 @@ final class AimController {
             var target = hoveredTarget
             if target == nil {
                 let started = InteractionTimings.now
-                target = await Self.target(at: point, within: .milliseconds(400))
+                target = await Self.target(at: point, within: 0.4)
                 self?.recordHitTest(since: started)
                 if target == nil { self?.count("pins without a target") }
             }
