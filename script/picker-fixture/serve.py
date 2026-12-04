@@ -281,7 +281,7 @@ def deliver(params):
     forced = (json.load(open(refusals_path)) if os.path.exists(refusals_path) else {}).get(key)
     if forced:
         log.write(f"apiary deliver {key} forced refusal {forced['code']}\n")
-        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {forced['code']}: {forced['message']}\n")
+        deliveries.write(f"{round(time.time() * 1000)} REFUSED {key} {params.get('mode')} {title} {forced['code']}: {forced['message']} ({params.get('bundlePath')})\n")
         return False, forced
     if key in fixture.get("failDeliver", []):
         log.write(f"apiary deliver {target.get('kind')}:{target.get('id')} {params.get('mode')} refused\n")
