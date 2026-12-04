@@ -68,6 +68,12 @@ final class BasketSendModel {
 
     @ObservationIgnored private var history: [Undo] = []
     @ObservationIgnored private var rank: [String: Int] = [:]
+    @ObservationIgnored private var nextRank = 0
+
+    private func rankLast(_ id: String) {
+        rank[id] = nextRank
+        nextRank += 1
+    }
     var onNoticeAction: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUndo: ((Set<String>) -> Void)?
@@ -138,6 +144,7 @@ final class BasketSendModel {
         }
         finishing.removeAll { $0.id == item.id }
         saved.remove(item.id)
+        if rank[item.id] == nil { rankLast(item.id) }
         groups = groups.map { group in
             var group = group
             group.items.removeAll { $0.id == item.id }
@@ -185,6 +192,7 @@ final class BasketSendModel {
         leftOut = []
         history = []
         rank = [:]
+        nextRank = 0
         unsorted = []
         finishing = []
         saved = []
@@ -205,6 +213,7 @@ final class BasketSendModel {
         var seen = Set<String>()
         order = (groups.map(\.target) + self.targets).map(\.key).filter { seen.insert($0).inserted }
         rank = Dictionary((groups.flatMap(\.items) + unsorted).enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        nextRank = rank.count
         selection = (selectable.first { $0.problem != nil } ?? selectable.first)?.id
         phase = .ready
     }
@@ -326,6 +335,7 @@ final class BasketSendModel {
         }
         let order = frozen.map(\.key)
         groups = next.filter { !$0.items.isEmpty }.sorted { (order.firstIndex(of: $0.target.key) ?? .max) < (order.firstIndex(of: $1.target.key) ?? .max) }
+        rankLast(moved.id)
         selection = item.id
         onAssign?(moved, target)
     }
