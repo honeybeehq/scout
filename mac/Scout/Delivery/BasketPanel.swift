@@ -82,9 +82,17 @@ final class BasketSendModel {
         let captures = count == 1 ? "1 capture" : "\(count) captures"
         let places = groups.count == 1 ? "1 destination" : "\(groups.count) destinations"
         var parts = groups.isEmpty ? [] : ["\(captures) to \(places)"]
-        if !finishing.isEmpty { parts.append("\(finishing.count) finishing") }
+        let held = finishing.filter { isHeld($0.id) }.count
+        if held > 0 { parts.append("\(held) finishing") }
+        if finishing.count > held { parts.append("\(finishing.count - held) for the next send") }
         if !unsorted.isEmpty { parts.append("\(unsorted.count) without a destination") }
         return parts.isEmpty ? "Nothing to send" : parts.joined(separator: " · ")
+    }
+
+    func isHeld(_ id: String) -> Bool {
+        if let pending { return pending.held.contains(id) }
+        if phase == .sending { return released.contains(id) }
+        return true
     }
 
     func setFinishing(_ items: [BasketItem]) {
@@ -822,6 +830,7 @@ struct BasketPanelView: View {
 
     private func finishingRow(_ item: BasketItem) -> some View {
         let saved = model.saved.contains(item.id)
+        let held = model.isHeld(item.id)
         return HStack(alignment: .top, spacing: 8) {
             Group {
                 if saved {
@@ -838,7 +847,7 @@ struct BasketPanelView: View {
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(Palette.text)
                     .lineLimit(2)
-                Text([saved ? "Saved" : "Finishing…", item.place].compactMap { $0 }.joined(separator: " · "))
+                Text([saved ? "Saved" : "Finishing…", held ? nil : "Stays for the next send", item.place].compactMap { $0 }.joined(separator: " · "))
                     .font(Typography.caption)
                     .foregroundStyle(Palette.textTertiary)
                     .lineLimit(1)
@@ -848,7 +857,7 @@ struct BasketPanelView: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .padding(.leading, 24)
-        .help(saved ? "Saved. It goes out with this batch." : "Still saving. It goes out with this batch as soon as it's saved.")
+        .help(!held ? "Recorded after you pressed Send, so it stays in the basket for the next send." : saved ? "Saved. It goes out with this batch." : "Still saving. It goes out with this batch as soon as it's saved.")
         .id(item.id)
     }
 

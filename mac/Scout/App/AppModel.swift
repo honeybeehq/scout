@@ -748,7 +748,6 @@ final class AppModel {
         let model = basketPanel.model
         model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         model.onAssign = { [weak self] item, target in
-            if item.isAttempted { self?.basket.unpin(item.id) }
             self?.basket.assign(item.id, to: BasketRouter.destination(target), reason: .user)
             DeliveryLog.note("[scout-basket] moved %@ to %@:%@", item.id, target.kind, target.id)
         }
@@ -943,7 +942,9 @@ final class AppModel {
             for id in held {
                 if pending[id] != nil { pending[id]?.intent = .immediate } else { basket.request(id, intent: .immediate) }
             }
-            if held.contains(where: { pending[$0] != nil }) { PendingWalkthroughs.save(Array(pending.values)) }
+            if held.contains(where: { pending[$0] != nil }), !PendingWalkthroughs.save(Array(pending.values)) {
+                DeliveryLog.note("[scout-basket] couldn't save the Immediate request for %d still-saving recordings; it holds until Scout quits", held.count)
+            }
         }
         let staying = model.leftOut.count + model.unsorted.count
         let ids = Set(submissions.flatMap(\.items).map(\.id)).union(held)
@@ -1150,8 +1151,7 @@ final class AppModel {
         let id = finished.walkthrough.id
         if basketing.remove(id) != nil {
             basketFinishing.removeAll { $0.id == id }
-            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
-                if pending[id]?.intent == .immediate { basket.request(id, intent: .immediate) }
+            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice), intent: pending[id]?.intent) {
                 untrack(id)
             } else {
                 basketPanel.model.dropFinishing(id)
@@ -1644,8 +1644,7 @@ final class AppModel {
                 keep("the clipboard", "Scout quit before it went on the clipboard")
             }
         case .basket:
-            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice)) {
-                if entry.intent == .immediate { basket.request(id, intent: .immediate) }
+            if basket.add(captures: [ScoutEnvelope.Capture(walkthrough: finished.walkthrough, bundle: finished.directory)], context: BasketContext(source: .voice), intent: entry.intent) {
                 untrack(id)
             } else {
                 keep("the basket", basket.saveProblem ?? "The basket couldn't be saved")

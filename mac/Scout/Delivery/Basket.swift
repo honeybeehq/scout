@@ -38,7 +38,7 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
     var batchIntent: ScoutEnvelope.Intent?
     var batchFormat: Int?
     var requestedIntent: ScoutEnvelope.Intent?
-    var unsure: Bool?
+    var attempts: Int?
     var problem: String?
 
     static let currentBatchFormat = 2
@@ -52,6 +52,7 @@ nonisolated struct BasketItem: Codable, Identifiable, Hashable, Sendable {
         batchKey = nil
         batchIntent = nil
         batchFormat = nil
+        attempts = nil
     }
 
     var title: String {
@@ -124,11 +125,12 @@ final class Basket {
     var count: Int { items.count }
 
     @discardableResult
-    func add(captures: [ScoutEnvelope.Capture], context: BasketContext) -> Bool {
+    func add(captures: [ScoutEnvelope.Capture], context: BasketContext, intent: ScoutEnvelope.Intent? = nil) -> Bool {
         let now = Date()
         var added: [BasketItem] = []
         for capture in captures where !items.contains(where: { $0.id == capture.id }) {
             var item = BasketItem(id: capture.id, capture: capture, context: context, addedAt: now)
+            item.requestedIntent = intent == .immediate ? .immediate : nil
             if let destination = context.destination {
                 item.assignment = .init(destination: destination, reason: .user)
             }
@@ -156,7 +158,12 @@ final class Basket {
 
     func assign(_ id: String, to destination: ScoutEnvelope.Destination, reason: ScoutEnvelope.RouteReason) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        items[index].assignment = .init(destination: destination, reason: reason)
+        let assignment = BasketItem.Assignment(destination: destination, reason: reason)
+        if items[index].isAttempted, let pinned = items[index].batchKey, pinned != assignment.key {
+            DeliveryLog.note("[scout-basket] %@ moved off %@, whose destination is gone; it sends as new to %@", id, pinned, assignment.key)
+            items[index].release()
+        }
+        items[index].assignment = assignment
         save()
     }
 
@@ -167,6 +174,7 @@ final class Basket {
             let ids = Set(submission.items.map(\.id))
             for index in items.indices where ids.contains(items[index].id) {
                 if items[index].batchId == nil { items[index].batchFormat = BasketItem.currentBatchFormat }
+                items[index].attempts = (items[index].attempts ?? 0) + 1
                 items[index].batchId = submission.batch
                 items[index].batchKey = submission.target.key
                 items[index].batchIntent = submission.intent
@@ -181,27 +189,16 @@ final class Basket {
 
     func failed(_ ids: Set<String>, problem: String, rejected: Bool = false, unreachable: Bool = false) {
         for index in items.indices where ids.contains(items[index].id) {
+            let legacy = items[index].isLegacyAttempt
             items[index].problem = problem
-            if unreachable {
-                items[index].release()
-                items[index].unsure = nil
-            } else if !rejected {
-                items[index].unsure = true
-            } else if items[index].unsure != true, !items[index].isLegacyAttempt {
+            if unreachable && legacy || rejected && !legacy && (items[index].attempts ?? 0) <= 1 {
                 items[index].release()
             }
         }
         save()
     }
 
-    func unpin(_ id: String) {
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
-        DeliveryLog.note("[scout-basket] %@ moved off %@, whose destination is gone; it sends as new", id, items[index].batchKey ?? "")
-        items[index].release()
-        save()
-    }
-
-        func request(_ id: String, intent: ScoutEnvelope.Intent) {
+    func request(_ id: String, intent: ScoutEnvelope.Intent) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].requestedIntent = intent
         save()
