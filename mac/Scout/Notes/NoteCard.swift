@@ -10,12 +10,14 @@ final class NoteCardPanel: NSPanel {
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var frame = frameRect
+        let growing = topEdge != nil && isVisible
         if let topEdge { frame.origin.y = topEdge - frame.height }
+        let basis = growing ? self.frame : frame
         let home = NSScreen.screens.max { a, b in
-            let x = a.frame.intersection(frame), y = b.frame.intersection(frame)
+            let x = a.frame.intersection(basis), y = b.frame.intersection(basis)
             return x.width * x.height < y.width * y.height
         }
-        if let home, home.frame.intersects(frame) {
+        if let home, home.frame.intersects(basis) {
             let visible = home.visibleFrame
             frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
             if frame.minY < visible.minY + 8 { frame.origin.y = visible.minY + 8 }
@@ -48,8 +50,9 @@ final class NoteCardController {
 
     func moveTopLeft(to point: CGPoint) {
         guard let panel else { return }
-        panel.topEdge = point.y
+        panel.topEdge = nil
         panel.setFrame(CGRect(x: point.x, y: point.y - panel.frame.height, width: panel.frame.width, height: panel.frame.height), display: true)
+        panel.topEdge = panel.frame.maxY
     }
 
     func prepare(_ notes: WrittenFeedback) {
