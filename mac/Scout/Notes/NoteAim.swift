@@ -59,51 +59,69 @@ nonisolated enum WebAccessibility {
 
     static let chromiumBundlePrefixes = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser", "com.vivaldi", "org.chromium", "com.operasoftware"]
     static let warmup: TimeInterval = 3.5
-    private static let state = Mutex<[pid_t: TimeInterval]>([:])
-
-    private static let watching = Mutex(false)
-
-    @discardableResult
-    static func enable(_ pid: pid_t) -> Bool {
-        watchTerminations()
-        let now = ProcessInfo.processInfo.systemUptime
-        guard state.withLock({ seen in
-            guard seen[pid] == nil else { return false }
-            seen[pid] = now
-            return true
-        }) else { return false }
-        let app = NSRunningApplication(processIdentifier: pid)
-        let name = app?.localizedName ?? "\(pid)"
-        guard let app, let family = family(of: app) else {
-            let result = AXElement.application(pid).setBool("AXManualAccessibility", true)
-            NSLog("[scout-note] web accessibility for %@ (not a known Chromium or Electron bundle): AXManualAccessibility → AXError %d", name, result.rawValue)
-            guard result == .success else {
-                state.withLock { $0[pid] = 0 }
-                return false
-            }
-            return true
-        }
-        let attribute = family == .chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
-        let result = AXElement.application(pid).setBool(attribute, true)
-        NSLog("[scout-note] web accessibility for %@: %@ → AXError %d", name, attribute, result.rawValue)
-        return true
+    private struct Entry {
+        var since: TimeInterval = 0
+        var done = false
+        var attempts = 0
+        var retryAt: TimeInterval = 0
+        var family: Family?
+        var familyKnown = false
     }
 
-    private static func watchTerminations() {
-        guard watching.withLock({ started in
-            defer { started = true }
-            return !started
-        }) else { return }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            let pid = app.processIdentifier
-            state.withLock { _ = $0.removeValue(forKey: pid) }
+    private static let state = Mutex<[String: Entry]>([:])
+
+    private static func key(_ pid: pid_t) -> String {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return "\(pid)" }
+        let start = info.kp_proc.p_un.__p_starttime
+        return "\(pid):\(start.tv_sec).\(start.tv_usec)"
+    }
+
+    @discardableResult
+    static func enable(_ pid: pid_t, unknownToo: Bool = false) -> Bool {
+        let key = key(pid)
+        let now = ProcessInfo.processInfo.systemUptime
+        let app = NSRunningApplication(processIdentifier: pid)
+        guard var entry = state.withLock({ entries -> Entry? in
+            if entries.count > 512 { entries = entries.filter { $0.value.since > 0 && now - $0.value.since < warmup } }
+            var entry = entries[key] ?? Entry()
+            if entry.done || entry.retryAt > now { return nil }
+            if !entry.familyKnown {
+                entry.family = app.flatMap(family(of:))
+                entry.familyKnown = true
+            }
+            guard entry.family != nil || unknownToo else {
+                entries[key] = entry
+                return nil
+            }
+            var claimed = entry
+            claimed.retryAt = now + 1
+            entries[key] = claimed
+            return entry
+        }) else { return false }
+        let attribute = entry.family == .chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
+        let result = AXElement.application(pid).setBool(attribute, true)
+        let name = app?.localizedName ?? "\(pid)"
+        NSLog("[scout-note] web accessibility for %@%@: %@ → AXError %d", name, entry.family == nil ? " (not a known Chromium or Electron bundle)" : "", attribute, result.rawValue)
+        switch result {
+        case .success:
+            entry.done = true
+            entry.since = now
+        case .cannotComplete where entry.attempts < 4:
+            entry.attempts += 1
+            entry.retryAt = now + 0.25 * Double(1 << entry.attempts)
+        default:
+            entry.done = true
         }
+        state.withLock { $0[key] = entry }
+        return result == .success
     }
 
     static func warming(_ pid: pid_t?) -> Bool {
-        guard let pid, let since = state.withLock({ $0[pid] }), since > 0 else { return false }
-        return ProcessInfo.processInfo.systemUptime - since < warmup
+        guard let pid, let entry = state.withLock({ $0[key(pid)] }), entry.since > 0 else { return false }
+        return ProcessInfo.processInfo.systemUptime - entry.since < warmup
     }
 
     static func family(of app: NSRunningApplication) -> Family? {
@@ -543,6 +561,9 @@ final class NoteAim {
     }
 
     private func pick(at point: CGPoint) {
+        if let pid = hoveredWindow?.pid, mode == .element, level == 0, coarse(hovered), !WebAccessibility.warming(pid) {
+            WebAccessibility.enable(pid, unknownToo: true)
+        }
         if let pid = hoveredWindow?.pid, WebAccessibility.warming(pid), mode == .element, level == 0, coarse(hovered) {
             holdClick(at: point, pid: pid)
             return
