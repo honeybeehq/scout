@@ -18,6 +18,8 @@ final class NoteCardPanel: NSPanel {
 final class NoteCardController {
     static let width: CGFloat = 460
 
+    var width: CGFloat { Self.width * (notes?.uiScale() ?? 1) }
+
     private var panel: NoteCardPanel?
     private var monitor: Any?
     weak var notes: WrittenFeedback?
@@ -25,6 +27,18 @@ final class NoteCardController {
     var isOpen: Bool { panel?.isVisible == true }
     var frame: CGRect? { panel?.frame }
     var isKey: Bool { panel?.isKeyWindow == true }
+
+    func render() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    func fit() -> [String: Any]? {
+        guard let panel, let view = panel.contentViewController?.view else { return nil }
+        let needed = view.fittingSize
+        return ["panel": [Int(panel.frame.width), Int(panel.frame.height)], "content": [Int(needed.width.rounded()), Int(needed.height.rounded())], "expectedWidth": Int(width), "fits": needed.width <= panel.frame.width + 1 && needed.height <= panel.frame.height + 1 && abs(panel.frame.width - width) < 1]
+    }
 
     func prepare(_ notes: WrittenFeedback) {
         self.notes = notes
@@ -48,11 +62,12 @@ final class NoteCardController {
 
     func show(anchor: NoteAnchor) {
         guard let panel, let notes else { return }
-        let size = panel.contentViewController?.view.fittingSize ?? CGSize(width: Self.width, height: 160)
-        let height = max(size.height, 120)
-        let origin = Self.place(anchor: anchor, height: height)
+        let width = self.width
+        let size = panel.contentViewController?.view.fittingSize ?? CGSize(width: width, height: 160)
+        let height = max(size.height, 120 * (notes.uiScale()))
+        let origin = Self.place(anchor: anchor, width: width, height: height)
         panel.topEdge = nil
-        panel.setFrame(CGRect(x: origin.x, y: origin.y, width: Self.width, height: height), display: false)
+        panel.setFrame(CGRect(x: origin.x, y: origin.y, width: width, height: height), display: false)
         panel.topEdge = origin.y + height
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -99,9 +114,8 @@ final class NoteCardController {
         panel?.orderOut(nil)
     }
 
-    static func place(anchor: NoteAnchor, height: CGFloat) -> CGPoint {
+    static func place(anchor: NoteAnchor, width: CGFloat = NoteCardController.width, height: CGFloat) -> CGPoint {
         let primary = NoteAim.primaryHeight
-        let width = Self.width
         let gap: CGFloat = 12
         switch anchor {
         case .mark(let rect, let window):
@@ -250,6 +264,7 @@ struct NoteCardView: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
+        .scaled(by: notes.uiScale())
         .onChange(of: notes.focusToken, initial: true) { fieldFocused = true }
     }
 

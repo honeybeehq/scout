@@ -1895,6 +1895,7 @@ final class AppModel {
             self?.openSettingsWindow?()
         }
         notes.onShortcutChange = { [weak self] in self?.slotHotkeys?.refreshBlocked() }
+        notes.uiScale = { [preferences] in preferences.uiSize.scale }
         notes.clashes = { [weak self] candidate in
             guard let self else { return nil }
             if candidate == shortcut { return "\(candidate.label) starts scouting." }

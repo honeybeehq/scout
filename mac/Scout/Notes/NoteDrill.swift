@@ -80,6 +80,8 @@ enum NoteDrill {
             report["conflict"] = await drill.conflict()
         case "keys":
             report["keys"] = await drill.keys()
+        case "sizes":
+            report["sizes"] = await drill.sizes()
         case "card":
             report["card"] = await drill.cardLayouts()
         default:
@@ -545,6 +547,33 @@ enum NoteDrill {
             shotCard("relaunch-reopened")
             await key(53)
             return row
+        }
+
+        func sizes() async -> [String: Any] {
+            let original = model.preferences.uiSize
+            var rows: [[String: Any]] = []
+            for scheme in NoteDrill.schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                for size in UISize.allCases {
+                    model.preferences.uiSize = size
+                    try? await Task.sleep(for: .milliseconds(150))
+                    notes.openCard()
+                    _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+                    notes.text = "The checkout total should line up with the item prices above it, and the pay button needs more room on narrow windows."
+                    try? await Task.sleep(for: .milliseconds(400))
+                    var row: [String: Any] = ["scheme": scheme, "size": size.rawValue, "scale": size.scale]
+                    if let fit = notes.card.fit() { row.merge(fit) { $1 } }
+                    if let image = notes.card.render() {
+                        try? image.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("card-size-\(scheme)-\(size.rawValue).png"))
+                    }
+                    rows.append(row)
+                    notes.close()
+                    _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
+                }
+            }
+            model.preferences.uiSize = original
+            notes.discardDraft()
+            return ["rows": rows]
         }
 
         func keys() async -> [String: Any] {
