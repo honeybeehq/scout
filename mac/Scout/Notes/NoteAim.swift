@@ -932,7 +932,7 @@ private struct NoteAimOverlay: View {
             ForEach(aim.marks) { mark in
                 NoteMarkView(mark: mark, number: aim.number(of: mark), rect: local(mark.rect), badge: local(aim.badge(for: mark.rect)), focused: aim.hoveredMark == mark.id || (!aim.keyless && aim.focusedMark == mark.id))
             }
-            if let rect = aim.drag ?? aim.highlight, let label = aim.highlightLabel, local(rect).intersects(CGRect(origin: .zero, size: screenSize)) {
+            if let rect = aim.drag ?? aim.highlight, let label = aim.highlightLabel, CGRect(origin: .zero, size: screenSize).contains(CGPoint(x: local(rect).midX, y: local(rect).midY)) {
                 let local = local(rect)
                 let scale = LiveUIScale.value
                 AimChip(role: aim.drag == nil && aim.mode == .element && aim.chain.count > 1 ? "\(aim.level + 1)/\(aim.chain.count)" : nil, label: label)

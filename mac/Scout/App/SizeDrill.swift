@@ -30,8 +30,9 @@ enum SizeDrill {
         let sized = abs(frame.width - want.width) < 1.5 && (expected.height == 0 || abs(frame.height - want.height) < 1.5 || capped)
         let measured = content.width > 0 && content.height > 0
         let inside = landmarks.map { id -> Bool in
-            guard let mark = ScreenProbes.screenFrame(id) else { return false }
-            return frame.insetBy(dx: -1, dy: -1).contains(mark)
+            guard let mark = ScreenProbes.screenFrame(id), mark.width > 0, mark.height > 0 else { return false }
+            let interactive = !id.hasSuffix("-text")
+            return frame.insetBy(dx: -1, dy: -1).contains(mark) && (!interactive || min(mark.width, mark.height) >= 23.5)
         }
         row["landmarks"] = Dictionary(uniqueKeysWithValues: zip(landmarks, inside))
         let fits = (measured ? content.width <= frame.width + 1 && content.height <= frame.height + 1 : true) && inside.allSatisfy { $0 } && (measured || !landmarks.isEmpty)

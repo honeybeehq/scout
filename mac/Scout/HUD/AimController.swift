@@ -374,7 +374,7 @@ private struct AimOverlay: View {
     let aim: AimController
     let screenOrigin: CGPoint
     @State private var chipWidth: CGFloat = 0
-    @State private var width: CGFloat = 0
+    @State private var size: CGSize = .zero
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -386,18 +386,20 @@ private struct AimOverlay: View {
                     .offset(x: local.minX - 3, y: local.minY - 3)
                     .animation(Motion.snappy, value: local)
 
-                AimChip(label: target.displayName)
-                    .scaledToLiveUISize()
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
-                    .offset(x: min(local.minX - 3, max(4, width - chipWidth - 4)), y: max(4, local.minY - 28 * LiveUIScale.value))
-                    .animation(Motion.snappy, value: local)
+                if CGRect(origin: .zero, size: size).contains(CGPoint(x: local.midX, y: local.midY)) {
+                    AimChip(label: target.displayName)
+                        .scaledToLiveUISize()
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
+                        .offset(x: min(local.minX - 3, max(4, size.width - chipWidth - 4)), y: max(4, local.minY - 28 * LiveUIScale.value))
+                        .animation(Motion.snappy, value: local)
+                }
             }
             ForEach(aim.pulses) { pulse in
                 PinPulse()
                     .position(x: pulse.point.x - screenOrigin.x, y: pulse.point.y - screenOrigin.y)
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { size = $0 }
         .ignoresSafeArea()
     }
 }

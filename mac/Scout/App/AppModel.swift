@@ -776,7 +776,7 @@ final class AppModel {
         model.onRefuse = { [weak self] text in self?.refuseDelete(text) }
         noticePanel.anchor = { [weak self] in
             guard let self, !basketPanel.model.isCompact else { return nil }
-            basketPanel.reserve(below: 68 * LiveUIScale.value)
+            basketPanel.reserve(below: 52 * LiveUIScale.value + 9)
             return basketPanel.frame
         }
         noticePanel.onClosed = { [weak self] in self?.undoableEmpties = [] }
