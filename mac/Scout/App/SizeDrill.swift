@@ -14,7 +14,7 @@ enum SizeDrill {
         return condition()
     }
 
-    private static func check(_ surface: String, _ scheme: String, _ size: UISize, frame: CGRect?, content: CGSize, expected: CGSize, image: NSBitmapImageRep?, to output: URL) -> [String: Any] {
+    private static func check(_ surface: String, _ scheme: String, _ size: UISize, frame: CGRect?, content: CGSize, expected: CGSize, image: NSBitmapImageRep?, landmarks: [String] = [], to output: URL) -> [String: Any] {
         var row: [String: Any] = ["surface": surface, "scheme": scheme, "size": size.rawValue]
         guard let frame else {
             row["ok"] = false
@@ -29,7 +29,12 @@ enum SizeDrill {
         let capped = expected.height > 0 && frame.height < want.height - 1.5 && frame.height >= visible.height - 17
         let sized = abs(frame.width - want.width) < 1.5 && (expected.height == 0 || abs(frame.height - want.height) < 1.5 || capped)
         let measured = content.width > 0 && content.height > 0
-        let fits = !measured || (content.width <= frame.width + 1 && content.height <= frame.height + 1)
+        let inside = landmarks.map { id -> Bool in
+            guard let mark = ScreenProbes.screenFrame(id) else { return false }
+            return frame.insetBy(dx: -1, dy: -1).contains(mark)
+        }
+        row["landmarks"] = Dictionary(uniqueKeysWithValues: zip(landmarks, inside))
+        let fits = (measured ? content.width <= frame.width + 1 && content.height <= frame.height + 1 : true) && inside.allSatisfy { $0 } && (measured || !landmarks.isEmpty)
         let onScreen = visible.insetBy(dx: -1, dy: -1).contains(frame)
         var saved = false
         if let image, let png = image.representation(using: .png, properties: [:]) {
@@ -53,7 +58,8 @@ enum SizeDrill {
         }
         let defaults = UserDefaults.standard
         let keys = ["appearance.uiSize", Basket.collectingKey, "basket.quietMinutes"]
-        let stored = Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })
+        let domain = Bundle.main.bundleIdentifier.flatMap { defaults.persistentDomain(forName: $0) } ?? [:]
+        let stored = Dictionary(uniqueKeysWithValues: keys.map { ($0, domain[$0]) })
         model.preferences.basketQuietMinutes = 0
         model.basket.isOn = false
         let notes = model.notes
@@ -75,11 +81,11 @@ enum SizeDrill {
                 _ = await waitFor(2) { notes.card.isOpen }
                 notes.text = "The checkout total should line up with the item prices above it."
                 try? await Task.sleep(for: .milliseconds(400))
-                rows.append(check("note", scheme, size, frame: notes.card.isOpen ? notes.card.frame : nil, content: notes.card.contentSize, expected: CGSize(width: NoteCardController.width, height: 0), image: notes.card.render(), to: output))
+                rows.append(check("note", scheme, size, frame: notes.card.isOpen ? notes.card.frame : nil, content: notes.card.contentSize, expected: CGSize(width: NoteCardController.width, height: 0), image: notes.card.render(), landmarks: ["note", "note-send"], to: output))
                 notes.send(immediate: false)
                 _ = await waitFor(5) { picker.isOpen && picker.model.source != .loading }
                 try? await Task.sleep(for: .milliseconds(400))
-                rows.append(check("picker", scheme, size, frame: picker.isOpen && picker.model.source != .loading ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), to: output))
+                rows.append(check("picker", scheme, size, frame: picker.isOpen && picker.model.source != .loading ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), landmarks: ["picker", "picker-send"], to: output))
                 picker.model.onDismiss?()
                 _ = await waitFor(3) { !picker.isOpen }
                 notes.close()
@@ -87,14 +93,14 @@ enum SizeDrill {
                 model.openBasket()
                 _ = await waitFor(10) { basket.isOpen && basket.model.phase == .ready }
                 try? await Task.sleep(for: .milliseconds(300))
-                rows.append(check("basket", scheme, size, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
+                rows.append(check("basket", scheme, size, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), landmarks: ["basket", "basket-send"], to: output))
                 basket.close()
                 basket.model.hide()
                 _ = await waitFor(3) { !basket.isOpen }
                 model.toggleDogfood()
                 _ = await waitFor(2) { model.noticePanel.isOpen }
                 try? await Task.sleep(for: .milliseconds(200))
-                rows.append(check("notice", scheme, size, frame: model.noticePanel.frame, content: model.noticePanel.contentFit, expected: CGSize(width: 480, height: 52), image: model.noticePanel.render(), to: output))
+                rows.append(check("notice", scheme, size, frame: model.noticePanel.frame, content: model.noticePanel.contentFit, expected: CGSize(width: 480, height: 52), image: model.noticePanel.render(), landmarks: ["basket-notice-text"], to: output))
                 model.noticePanel.close()
                 model.toggleDogfood()
                 _ = await waitFor(4) { !model.noticePanel.isOpen }
@@ -112,7 +118,7 @@ enum SizeDrill {
         _ = await waitFor(5) { picker.isOpen && picker.model.source != .loading }
         model.preferences.uiSize = .extraLarge
         try? await Task.sleep(for: .milliseconds(600))
-        live.append(check("picker-live", "dark", .extraLarge, frame: picker.isOpen ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), to: output))
+        live.append(check("picker-live", "dark", .extraLarge, frame: picker.isOpen && picker.model.source != .loading ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), landmarks: ["picker", "picker-send"], to: output))
         picker.model.onDismiss?()
         _ = await waitFor(3) { !picker.isOpen }
         notes.close()
@@ -121,7 +127,7 @@ enum SizeDrill {
         _ = await waitFor(10) { basket.isOpen && basket.model.phase == .ready }
         model.preferences.uiSize = .extraLarge
         try? await Task.sleep(for: .milliseconds(600))
-        live.append(check("basket-live", "dark", .extraLarge, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
+        live.append(check("basket-live", "dark", .extraLarge, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), landmarks: ["basket", "basket-send"], to: output))
         basket.close()
         basket.model.hide()
         model.basket.remove(Set(model.basket.items.map(\.id)))

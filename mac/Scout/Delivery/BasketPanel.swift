@@ -854,6 +854,7 @@ struct BasketPanelView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.text)
                 .lineLimit(2)
+                .background { if let probe { ScreenProbeAnchor(id: "\(probe)-text") } }
                 .help(text)
             Spacer(minLength: 0)
             if retry {
@@ -1170,6 +1171,7 @@ struct BasketPanelView: View {
             }
             .buttonStyle(PrimaryButtonStyle(large: false))
             .fixedSize()
+            .background { ScreenProbeAnchor(id: "basket-send") }
             .disabled(model.groups.isEmpty && model.finishing.isEmpty || model.phase != .ready)
         }
         .padding(.horizontal, 14)

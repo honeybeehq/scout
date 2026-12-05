@@ -1078,6 +1078,7 @@ struct TargetPickerView: View {
             .buttonStyle(PrimaryButtonStyle(large: false))
             .fixedSize()
             .layoutPriority(1)
+            .background { ScreenProbeAnchor(id: "picker-send") }
             .disabled(model.selected == nil || model.delivering || model.queued != nil)
         }
         .padding(.horizontal, 14)

@@ -373,6 +373,8 @@ nonisolated private final class FirstAnswer<Value: Sendable>: @unchecked Sendabl
 private struct AimOverlay: View {
     let aim: AimController
     let screenOrigin: CGPoint
+    @State private var chipWidth: CGFloat = 0
+    @State private var width: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -386,7 +388,8 @@ private struct AimOverlay: View {
 
                 AimChip(label: target.displayName)
                     .scaledToLiveUISize()
-                    .offset(x: local.minX - 3, y: max(4, local.minY - 28 * LiveUIScale.value))
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
+                    .offset(x: min(local.minX - 3, max(4, width - chipWidth - 4)), y: max(4, local.minY - 28 * LiveUIScale.value))
                     .animation(Motion.snappy, value: local)
             }
             ForEach(aim.pulses) { pulse in
@@ -394,6 +397,7 @@ private struct AimOverlay: View {
                     .position(x: pulse.point.x - screenOrigin.x, y: pulse.point.y - screenOrigin.y)
             }
         }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
         .ignoresSafeArea()
     }
 }

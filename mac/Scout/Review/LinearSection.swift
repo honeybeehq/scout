@@ -131,6 +131,8 @@ struct LinearSection: View {
                             setLabels(chosen.filter { $0 != label.id })
                         } label: {
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                .frame(width: LiveUIScale.smallestHit, height: LiveUIScale.smallestHit)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.textTertiary)

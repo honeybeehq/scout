@@ -177,7 +177,7 @@ private struct LinearRoutingSection: View {
             Label("Add from recent sessions", systemImage: "plus")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 26)
+                .frame(height: max(26, LiveUIScale.smallestHit))
                 .contentShape(.rect)
         }
         .fixedSize()

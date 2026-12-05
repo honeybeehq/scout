@@ -140,7 +140,7 @@ struct CloseButton: View {
 }
 
 enum ScreenProbes {
-    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") }
+    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") || $0.hasPrefix("--size-drill=") }
     @MainActor private static var views: [String: WeakView] = [:]
 
     private final class WeakView {
