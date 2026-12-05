@@ -406,11 +406,11 @@ final class NoteAim {
 
     @concurrent
     nonisolated private static func resolve(at point: CGPoint, elements: Bool) async -> (NoteWindow?, [NoteElement], Bool, CGWindowID?) {
-        let top = NoteShooter.topWindowID(at: point)
         let window = NoteShooter.window(at: point)
-        guard elements else { return (window, [], false, top) }
+        guard elements else { return (window, [], false, NoteShooter.topWindowID(at: point)) }
         let fresh = (NoteShooter.ownerPID(at: point) ?? window?.pid).map { WebAccessibility.enable($0) } ?? false
-        return (window, chain(at: point, inside: window), fresh, top)
+        let elements = chain(at: point, inside: window)
+        return (window, elements, fresh, NoteShooter.topWindowID(at: point))
     }
 
     nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
@@ -588,6 +588,11 @@ final class NoteAim {
             return
         }
         let first = Self.chain(at: point, inside: window, inWindowApp: true).first
+        guard NoteShooter.topWindowID(at: point) == window.id else {
+            NSLog("[scout-note] a window appeared over the click while Scout read it; not guessing")
+            onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
+            return
+        }
         if coarse(first, in: window) {
             if !WebAccessibility.warming(window.pid) { WebAccessibility.enable(window.pid, unknownToo: true) }
             if WebAccessibility.warming(window.pid) || WebAccessibility.pending(window.pid) {
@@ -630,7 +635,13 @@ final class NoteAim {
                     self.dropHold()
                     return
                 }
-                best = Self.chain(at: point, inside: window, inWindowApp: true).first ?? best
+                let read = Self.chain(at: point, inside: window, inWindowApp: true).first
+                guard NoteShooter.topWindowID(at: point) == window?.id else {
+                    NSLog("[scout-note] a window appeared over a held click; dropped it")
+                    self.dropHold()
+                    return
+                }
+                best = read ?? best
                 if WebAccessibility.pending(pid) { WebAccessibility.enable(pid, unknownToo: true) }
                 if !self.coarse(best, in: window) || ProcessInfo.processInfo.systemUptime > deadline || !(WebAccessibility.warming(pid) || WebAccessibility.pending(pid)) { break }
                 try? await Task.sleep(for: .milliseconds(200))
