@@ -895,6 +895,7 @@ final class NoteAimView: NSView {
 }
 
 private struct NoteAimOverlay: View {
+    @State private var chipWidth: CGFloat = 0
     let aim: NoteAim
     let screenOrigin: CGPoint
     let screenSize: CGSize
@@ -936,7 +937,8 @@ private struct NoteAimOverlay: View {
                 let scale = LiveUIScale.value
                 AimChip(role: aim.drag == nil && aim.mode == .element && aim.chain.count > 1 ? "\(aim.level + 1)/\(aim.chain.count)" : nil, label: label)
                     .scaledToLiveUISize()
-                    .offset(x: max(4, local.minX - 3), y: local.minY > 32 * scale ? local.minY - 28 * scale : min(screenSize.height - 26 * scale, local.maxY + 6))
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
+                    .offset(x: min(max(4, local.minX - 3), screenSize.width - chipWidth - 4), y: local.minY > 32 * scale ? local.minY - 28 * scale : min(screenSize.height - 26 * scale, local.maxY + 6))
                     .animation(Motion.snappy, value: local)
             }
             if onThisScreen {

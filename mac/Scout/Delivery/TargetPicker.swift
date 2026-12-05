@@ -102,6 +102,7 @@ final class TargetPickerModel {
     private(set) var progress: String?
     private(set) var caution = false
     var focusToken = 0
+    var height = TargetPickerController.size.height
     private(set) var suggestedKey: String?
     private(set) var suggestion: Suggestion = .none
     var offer: Offer = .hidden
@@ -459,8 +460,9 @@ final class TargetPickerController {
         guard let panel else { return }
         closing?.cancel()
         let screen = NSScreen.screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main
-        let size = Self.scaledSize
-        let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
+        let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.scaledSize)
+        model.height = min(Self.size.height, (visible.height - 16) / LiveUIScale.value)
+        let size = CGSize(width: Self.scaledSize.width, height: model.height * LiveUIScale.value)
         var origin = CGPoint(x: cursor.x + 12, y: cursor.y - size.height - 12)
         origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
         origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
@@ -513,7 +515,9 @@ final class TargetPickerController {
 
     private func rescale() {
         guard let panel, panel.isVisible else { return }
-        let size = Self.scaledSize
+        let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        model.height = min(Self.size.height, (visible.height - 16) / LiveUIScale.value)
+        let size = CGSize(width: Self.scaledSize.width, height: model.height * LiveUIScale.value)
         var frame = panel.frame
         let height = model.isCompact ? Self.compactHeight * LiveUIScale.value : size.height
         frame.origin.y += frame.height - height
@@ -671,7 +675,7 @@ struct TargetPickerView: View {
                 }
             }
         }
-        .frame(width: TargetPickerController.size.width, height: model.isCompact ? 52 : TargetPickerController.size.height, alignment: .topLeading)
+        .frame(width: TargetPickerController.size.width, height: model.isCompact ? 52 : model.height, alignment: .topLeading)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))

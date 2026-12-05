@@ -60,7 +60,7 @@ struct RedactionSheet: View {
             Rectangle().fill(Palette.hairline).frame(height: 1)
             footer
         }
-        .frame(width: 840, height: 700)
+        .frame(width: 840, height: min(700, ((NSScreen.main?.visibleFrame.height ?? 900) - 100) / LiveUIScale.value))
         .background(Palette.surface)
         .task {
             scrub = card.snippet.range.start
@@ -412,6 +412,8 @@ struct RedactionSheet: View {
             if !card.isLocked {
                 Button(action: remove) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        .frame(width: LiveUIScale.smallestHit, height: LiveUIScale.smallestHit)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.textTertiary)

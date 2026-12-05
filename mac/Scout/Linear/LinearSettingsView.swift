@@ -261,7 +261,7 @@ private struct PickerLabel: View {
         }
         .font(.system(size: 12, weight: .semibold))
         .padding(.horizontal, 10)
-        .frame(height: 26)
+        .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
         .fixedSize()

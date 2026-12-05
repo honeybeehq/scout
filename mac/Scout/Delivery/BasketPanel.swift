@@ -553,7 +553,10 @@ final class BasketPanelController {
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         NotificationCenter.default.addObserver(forName: LiveUIScale.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.resize() }
+            MainActor.assumeIsolated {
+                self?.resize()
+                DispatchQueue.main.async { self?.resize() }
+            }
         }
         let host = FirstMouseHostingView(rootView: BasketPanelView().environment(model))
         host.sizingOptions = []
@@ -561,11 +564,7 @@ final class BasketPanelController {
         self.panel = panel
     }
 
-    func open(takingKeys: Bool) {
-        prepare()
-        guard let panel else { return }
-        closing?.cancel()
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+    private func placement(on screen: NSScreen?) -> CGPoint {
         let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
         var origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
         if let anchor = anchor() {
@@ -582,8 +581,31 @@ final class BasketPanelController {
             } else {
                 origin = CGPoint(x: x, y: home.minY + 8)
             }
+            return origin
         }
-        panel.setFrame(CGRect(origin: origin, size: size), display: false)
+        return clamped(CGRect(origin: origin, size: size), in: visible).origin
+    }
+
+    private func clamped(_ frame: CGRect, in visible: CGRect) -> CGRect {
+        var frame = frame
+        if frame.height > visible.height - 16 {
+            frame.origin.y += frame.height - (visible.height - 16)
+            frame.size.height = visible.height - 16
+        }
+        frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
+        frame.origin.y = max(min(frame.minY, visible.maxY - frame.height - 8), visible.minY + 8)
+        if frame.maxY > visible.maxY - 8 { frame.origin.y = visible.maxY - 8 - frame.height }
+        return frame
+    }
+
+    func open(takingKeys: Bool) {
+        prepare()
+        guard let panel else { return }
+        closing?.cancel()
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        var frame = CGRect(origin: placement(on: screen), size: size)
+        if anchor() == nil, let visible = screen?.visibleFrame { frame = clamped(frame, in: visible) }
+        panel.setFrame(frame, display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         if takingKeys, keyable { panel.makeKey() }
@@ -592,10 +614,15 @@ final class BasketPanelController {
 
     func resize() {
         guard let panel, panel.isVisible else { return }
+        if anchor() != nil {
+            panel.setFrame(CGRect(origin: placement(on: panel.screen), size: size), display: true)
+            return
+        }
         var frame = panel.frame
         frame.origin.y += frame.height - size.height
         frame.origin.x += (frame.width - size.width) / 2
         frame.size = size
+        if let visible = panel.screen?.visibleFrame { frame = clamped(frame, in: visible) }
         panel.setFrame(frame, display: true)
     }
 

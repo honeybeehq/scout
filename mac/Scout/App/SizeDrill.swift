@@ -26,12 +26,20 @@ enum SizeDrill {
         row["frame"] = [Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height)]
         row["expected"] = [Int(want.width), Int(want.height)]
         row["content"] = [Int(content.width.rounded()), Int(content.height.rounded())]
-        let sized = abs(frame.width - want.width) < 1.5 && (expected.height == 0 || abs(frame.height - want.height) < 1.5)
-        let fits = content.width <= frame.width + 1 && content.height <= frame.height + 1
+        let capped = expected.height > 0 && frame.height < want.height - 1.5 && frame.height >= visible.height - 17
+        let sized = abs(frame.width - want.width) < 1.5 && (expected.height == 0 || abs(frame.height - want.height) < 1.5 || capped)
+        let measured = content.width > 0 && content.height > 0
+        let fits = !measured || (content.width <= frame.width + 1 && content.height <= frame.height + 1)
         let onScreen = visible.insetBy(dx: -1, dy: -1).contains(frame)
-        row["ok"] = sized && fits && onScreen
-        if !sized { row["why"] = "size" } else if !fits { row["why"] = "clipped" } else if !onScreen { row["why"] = "off screen" }
-        if let image { try? image.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("size-\(surface)-\(scheme)-\(size.rawValue).png")) }
+        var saved = false
+        if let image, let png = image.representation(using: .png, properties: [:]) {
+            saved = (try? png.write(to: output.appendingPathComponent("size-\(surface)-\(scheme)-\(size.rawValue).png"))) != nil
+        }
+        row["contentMeasured"] = measured
+        row["cappedToScreen"] = capped
+        row["screenshot"] = saved
+        row["ok"] = sized && fits && onScreen && saved
+        if !sized { row["why"] = "size" } else if !fits { row["why"] = "clipped" } else if !onScreen { row["why"] = "off screen" } else if !saved { row["why"] = "no screenshot" }
         return row
     }
 
@@ -43,7 +51,11 @@ enum SizeDrill {
             NSApp.terminate(nil)
             return
         }
-        let original = model.preferences.uiSize
+        let defaults = UserDefaults.standard
+        let keys = ["appearance.uiSize", Basket.collectingKey, "basket.quietMinutes"]
+        let stored = Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })
+        model.preferences.basketQuietMinutes = 0
+        model.basket.isOn = false
         let notes = model.notes
         let picker = model.picker
         let basket = model.basketPanel
@@ -67,7 +79,7 @@ enum SizeDrill {
                 notes.send(immediate: false)
                 _ = await waitFor(5) { picker.isOpen && picker.model.source != .loading }
                 try? await Task.sleep(for: .milliseconds(400))
-                rows.append(check("picker", scheme, size, frame: picker.isOpen ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), to: output))
+                rows.append(check("picker", scheme, size, frame: picker.isOpen && picker.model.source != .loading ? picker.frame : nil, content: picker.contentFit, expected: TargetPickerController.size, image: picker.render(), to: output))
                 picker.model.onDismiss?()
                 _ = await waitFor(3) { !picker.isOpen }
                 notes.close()
@@ -75,7 +87,7 @@ enum SizeDrill {
                 model.openBasket()
                 _ = await waitFor(10) { basket.isOpen && basket.model.phase == .ready }
                 try? await Task.sleep(for: .milliseconds(300))
-                rows.append(check("basket", scheme, size, frame: basket.frame, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
+                rows.append(check("basket", scheme, size, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
                 basket.close()
                 basket.model.hide()
                 _ = await waitFor(3) { !basket.isOpen }
@@ -109,12 +121,14 @@ enum SizeDrill {
         _ = await waitFor(10) { basket.isOpen && basket.model.phase == .ready }
         model.preferences.uiSize = .extraLarge
         try? await Task.sleep(for: .milliseconds(600))
-        live.append(check("basket-live", "dark", .extraLarge, frame: basket.frame, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
+        live.append(check("basket-live", "dark", .extraLarge, frame: basket.model.phase == .ready ? basket.frame : nil, content: basket.contentFit, expected: CGSize(width: 460, height: 580), image: basket.render(), to: output))
         basket.close()
         basket.model.hide()
-        model.preferences.uiSize = original
         model.basket.remove(Set(model.basket.items.map(\.id)))
         notes.discardDraft()
+        for (key, value) in stored {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
         let report: [String: Any] = ["rows": rows, "live": live, "heldModifiersAfter": NoteDrill.heldModifiers]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: output.appendingPathComponent("size-drill.json"))

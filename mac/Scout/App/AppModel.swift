@@ -96,6 +96,7 @@ final class AppModel {
         } else {
             shortcut = .startScouting
         }
+        LiveUIScale.preferences = preferences
         if let output = OptimiseReplay.output {
             Task { await OptimiseReplay.run(dispatcher: dispatcher, output: output) }
             return
@@ -138,7 +139,6 @@ final class AppModel {
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         picker.model.onCopy = { [weak self] intent in self?.copyFromPicker(intent) }
-        LiveUIScale.preferences = preferences
         picker.model.onDismiss = { [weak self] in self?.dismissPicker() }
         picker.model.onRevealDebug = { [weak self] url in self?.revealDebugData(at: url) }
         connectSuggestions()

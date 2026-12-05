@@ -153,7 +153,7 @@ struct LinearSection: View {
                     Image(systemName: "plus")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Palette.textSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: max(22, LiveUIScale.smallestHit), height: max(22, LiveUIScale.smallestHit))
                         .background(Palette.surface, in: .rect(cornerRadius: Radius.tag, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke))
                 }

@@ -385,7 +385,8 @@ private struct AimOverlay: View {
                     .animation(Motion.snappy, value: local)
 
                 AimChip(label: target.displayName)
-                    .offset(x: local.minX - 3, y: max(4, local.minY - 28))
+                    .scaledToLiveUISize()
+                    .offset(x: local.minX - 3, y: max(4, local.minY - 28 * LiveUIScale.value))
                     .animation(Motion.snappy, value: local)
             }
             ForEach(aim.pulses) { pulse in

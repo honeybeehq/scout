@@ -348,7 +348,7 @@ private struct InkSwatch: View {
                     .font(.system(size: 9.5, weight: .semibold).monospaced())
                     .foregroundStyle(selected ? Palette.text : Palette.textTertiary)
             }
-            .frame(width: 21, height: 34)
+            .frame(width: max(21, LiveUIScale.smallestHit), height: 34)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
