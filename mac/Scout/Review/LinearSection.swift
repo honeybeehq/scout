@@ -51,9 +51,11 @@ struct LinearSection: View {
         }
         .sheet(isPresented: $previewing) {
             IssuePreview(draft: model.dispatcher.previewIssue(for: card), target: target, outgoing: Self.outgoing(card, dispatcher: model.dispatcher)) { previewing = false }
+                .scaledToLiveUISize()
         }
         .sheet(isPresented: Binding(get: { card.redactionSheet != nil }, set: { if !$0 { card.redactionSheet = nil } })) {
             RedactionSheet(review: review, card: card)
+                .scaledToLiveUISize()
         }
     }
 
@@ -129,6 +131,8 @@ struct LinearSection: View {
                             setLabels(chosen.filter { $0 != label.id })
                         } label: {
                             Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                .frame(width: LiveUIScale.smallestHit, height: LiveUIScale.smallestHit)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(Palette.textTertiary)
@@ -151,7 +155,7 @@ struct LinearSection: View {
                     Image(systemName: "plus")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(Palette.textSecondary)
-                        .frame(width: 22, height: 22)
+                        .frame(width: max(22, LiveUIScale.smallestHit), height: max(22, LiveUIScale.smallestHit))
                         .background(Palette.surface, in: .rect(cornerRadius: Radius.tag, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke))
                 }

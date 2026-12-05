@@ -177,7 +177,7 @@ private struct LinearRoutingSection: View {
             Label("Add from recent sessions", systemImage: "plus")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Palette.textSecondary)
-                .frame(height: 26)
+                .frame(height: max(26, LiveUIScale.smallestHit))
                 .contentShape(.rect)
         }
         .fixedSize()
@@ -261,7 +261,7 @@ private struct PickerLabel: View {
         }
         .font(.system(size: 12, weight: .semibold))
         .padding(.horizontal, 10)
-        .frame(height: 26)
+        .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
         .fixedSize()
@@ -320,11 +320,11 @@ struct PopoverAnchor<Content: View>: NSViewRepresentable {
             coordinator.popover?.close()
             return
         }
-        if let host = coordinator.popover?.contentViewController as? NSHostingController<Content> {
-            host.rootView = content()
+        if let host = coordinator.popover?.contentViewController as? NSHostingController<AnyView> {
+            host.rootView = AnyView(content().scaledToLiveUISize())
             return
         }
-        let host = NSHostingController(rootView: content())
+        let host = NSHostingController(rootView: AnyView(content().scaledToLiveUISize()))
         host.sizingOptions = .preferredContentSize
         let popover = NSPopover()
         popover.behavior = SnapshotMode.directory == nil ? .transient : .applicationDefined

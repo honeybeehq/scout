@@ -111,7 +111,7 @@ struct QuietButtonStyle: ButtonStyle {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(isEnabled ? Palette.textSecondary : Palette.textQuaternary)
             .padding(.horizontal, 8)
-            .frame(minHeight: 26)
+            .frame(minWidth: LiveUIScale.smallestHit, minHeight: max(26, LiveUIScale.smallestHit))
             .background(configuration.isPressed ? Palette.fillRaised : Color.white.opacity(0.001), in: .rect(cornerRadius: Radius.control, style: .continuous))
             .contentShape(.rect(cornerRadius: Radius.control))
     }
@@ -140,7 +140,7 @@ struct CloseButton: View {
 }
 
 enum ScreenProbes {
-    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") }
+    static let enabled = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--close-drill=") || $0.hasPrefix("--size-drill=") }
     @MainActor private static var views: [String: WeakView] = [:]
 
     private final class WeakView {
@@ -406,6 +406,7 @@ struct SignalToggleStyle: ToggleStyle {
                         .padding(3)
                 }
             }
+            .frame(minHeight: LiveUIScale.smallestHit)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -433,7 +434,7 @@ struct SegmentedChoice<Value: Hashable>: View {
                         .foregroundStyle(selected ? (isEnabled ? Palette.onInk : Palette.text) : isEnabled ? Palette.textSecondary : Palette.textTertiary)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: fill ? .infinity : nil)
-                        .frame(height: 24)
+                        .frame(height: max(24, LiveUIScale.smallestHit))
                         .background(selected ? (isEnabled ? Palette.ink : Palette.fillStrong) : Color.clear, in: .rect(cornerRadius: 4, style: .continuous))
                         .contentShape(.rect(cornerRadius: 4))
                 }
@@ -469,7 +470,7 @@ struct ChoiceMenu<Value: Hashable>: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: max(26, LiveUIScale.smallestHit))
             .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
             .fixedSize()
@@ -493,7 +494,7 @@ struct NumberStepper: View {
                 .contentTransition(.numericText(value: value))
             stepButton("plus", enabled: value < range.upperBound) { value = min(range.upperBound, value + 1) }
         }
-        .frame(height: 26)
+        .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
         .fixedSize()
@@ -505,7 +506,7 @@ struct NumberStepper: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 9.5, weight: .bold))
-                .frame(width: 26, height: 26)
+                .frame(width: max(26, LiveUIScale.smallestHit), height: max(26, LiveUIScale.smallestHit))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -609,6 +610,20 @@ private struct DiscardOutlineStyle: ButtonStyle {
     }
 }
 
+enum AimLabelPlacement {
+    static func shows(_ target: CGRect, onScreenAt origin: CGPoint, size: CGSize) -> Bool {
+        let screen = CGRect(origin: origin, size: size)
+        let center = CGPoint(x: target.midX, y: target.midY)
+        var count: UInt32 = 0
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        _ = CGGetActiveDisplayList(16, &displays, &count)
+        let owned = displays.prefix(Int(count)).contains { CGDisplayBounds($0).contains(center) }
+        if owned { return screen.contains(center) }
+        guard let pointer = CGEvent(source: nil)?.location else { return false }
+        return screen.contains(pointer)
+    }
+}
+
 struct AimChip: View {
     var role: String?
     var label: String
@@ -626,6 +641,8 @@ struct AimChip: View {
             Text(label)
                 .font(.system(size: 11.5, weight: .bold))
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 420, alignment: .leading)
         }
         .foregroundStyle(Palette.onAccent)
         .padding(.horizontal, 7)

@@ -504,6 +504,14 @@ final class BasketPanelController {
 
     var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
 
+    var contentFit: CGSize { panel?.contentView?.fittingSize ?? .zero }
+
+    func render() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
     func reserve(below height: CGFloat) {
         guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame, panel.frame.minY - height < visible.minY, visible.minY + height + panel.frame.height <= visible.maxY else { return }
         panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: visible.minY + height))
@@ -521,10 +529,10 @@ final class BasketPanelController {
     var isKey: Bool { panel?.isKeyWindow == true }
 
     private var size: CGSize {
-        if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
+        if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return LiveUIScale.scaled(CGSize(width: 460, height: 64)) }
         return switch model.phase {
-        case .added, .notice, .done: CGSize(width: 480, height: 52)
-        default: CGSize(width: 460, height: 580)
+        case .added, .notice, .done: LiveUIScale.scaled(CGSize(width: 480, height: 52))
+        default: LiveUIScale.scaled(CGSize(width: 460, height: 580))
         }
     }
 
@@ -544,17 +552,19 @@ final class BasketPanelController {
         panel.becomesKeyOnlyIfNeeded = false
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        NotificationCenter.default.addObserver(forName: LiveUIScale.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.resize()
+                DispatchQueue.main.async { self?.resize() }
+            }
+        }
         let host = FirstMouseHostingView(rootView: BasketPanelView().environment(model))
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
     }
 
-    func open(takingKeys: Bool) {
-        prepare()
-        guard let panel else { return }
-        closing?.cancel()
-        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+    private func placement(on screen: NSScreen?) -> CGPoint {
         let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: size)
         var origin = CGPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height - visible.height * 0.18 - offset)
         if let anchor = anchor() {
@@ -571,8 +581,31 @@ final class BasketPanelController {
             } else {
                 origin = CGPoint(x: x, y: home.minY + 8)
             }
+            return origin
         }
-        panel.setFrame(CGRect(origin: origin, size: size), display: false)
+        return clamped(CGRect(origin: origin, size: size), in: visible).origin
+    }
+
+    private func clamped(_ frame: CGRect, in visible: CGRect) -> CGRect {
+        var frame = frame
+        if frame.height > visible.height - 16 {
+            frame.origin.y += frame.height - (visible.height - 16)
+            frame.size.height = visible.height - 16
+        }
+        frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
+        frame.origin.y = max(min(frame.minY, visible.maxY - frame.height - 8), visible.minY + 8)
+        if frame.maxY > visible.maxY - 8 { frame.origin.y = visible.maxY - 8 - frame.height }
+        return frame
+    }
+
+    func open(takingKeys: Bool) {
+        prepare()
+        guard let panel else { return }
+        closing?.cancel()
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        var frame = CGRect(origin: placement(on: screen), size: size)
+        if anchor() == nil, let visible = screen?.visibleFrame { frame = clamped(frame, in: visible) }
+        panel.setFrame(frame, display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         if takingKeys, keyable { panel.makeKey() }
@@ -581,10 +614,15 @@ final class BasketPanelController {
 
     func resize() {
         guard let panel, panel.isVisible else { return }
+        if anchor() != nil {
+            panel.setFrame(CGRect(origin: placement(on: panel.screen), size: size), display: true)
+            return
+        }
         var frame = panel.frame
         frame.origin.y += frame.height - size.height
         frame.origin.x += (frame.width - size.width) / 2
         frame.size = size
+        if let visible = panel.screen?.visibleFrame { frame = clamped(frame, in: visible) }
         panel.setFrame(frame, display: true)
     }
 
@@ -800,6 +838,7 @@ struct BasketPanelView: View {
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
+        .scaledToLiveUISize()
     }
 
     private func line(_ text: String, tone: Tone, symbol: String?, retry: Bool = false, closable: Bool = false, action: String? = nil, probe: String? = nil) -> some View {
@@ -815,6 +854,7 @@ struct BasketPanelView: View {
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.text)
                 .lineLimit(2)
+                .background { if let probe { ScreenProbeAnchor(id: "\(probe)-text") } }
                 .help(text)
             Spacer(minLength: 0)
             if retry {
@@ -964,7 +1004,7 @@ struct BasketPanelView: View {
                 Button { model.delete(item) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .frame(width: 20, height: 18)
+                        .frame(width: max(20, LiveUIScale.smallestHit), height: max(18, LiveUIScale.smallestHit))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -1131,6 +1171,7 @@ struct BasketPanelView: View {
             }
             .buttonStyle(PrimaryButtonStyle(large: false))
             .fixedSize()
+            .background { ScreenProbeAnchor(id: "basket-send") }
             .disabled(model.groups.isEmpty && model.finishing.isEmpty || model.phase != .ready)
         }
         .padding(.horizontal, 14)

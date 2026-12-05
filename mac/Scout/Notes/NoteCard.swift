@@ -404,6 +404,7 @@ struct NoteCardView: View {
             .buttonStyle(PrimaryButtonStyle(large: false))
             .disabled(notes.isEmpty && !notes.capturing)
             .fixedSize()
+            .background { ScreenProbeAnchor(id: "note-send") }
         }
         .padding(.leading, 16)
         .padding(.trailing, 10)

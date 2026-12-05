@@ -42,25 +42,27 @@ struct RedactionSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Rectangle().fill(Palette.hairline).frame(height: 1)
-            HStack(alignment: .top, spacing: 20) {
-                VStack(alignment: .leading, spacing: 12) {
-                    if mode == .edit {
-                        canvas
-                        timeline
-                        hint
-                    } else {
-                        preview
+            ScrollView([.vertical, .horizontal]) {
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if mode == .edit {
+                            canvas
+                            timeline
+                            hint
+                        } else {
+                            preview
+                        }
                     }
+                    .frame(width: canvasWidth)
+                    sidebar
                 }
-                .frame(width: canvasWidth)
-                sidebar
+                .padding(20)
             }
-            .padding(20)
-            Spacer(minLength: 0)
+            .frame(maxHeight: .infinity)
             Rectangle().fill(Palette.hairline).frame(height: 1)
             footer
         }
-        .frame(width: 840, height: 700)
+        .frame(width: min(840, ((NSScreen.main?.visibleFrame.width ?? 1200) - 80) / LiveUIScale.value), height: min(700, ((NSScreen.main?.visibleFrame.height ?? 900) - 100) / LiveUIScale.value))
         .background(Palette.surface)
         .task {
             scrub = card.snippet.range.start
@@ -412,6 +414,8 @@ struct RedactionSheet: View {
             if !card.isLocked {
                 Button(action: remove) {
                     Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                        .frame(width: LiveUIScale.smallestHit, height: LiveUIScale.smallestHit)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Palette.textTertiary)

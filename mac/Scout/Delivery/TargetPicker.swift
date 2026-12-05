@@ -102,6 +102,7 @@ final class TargetPickerModel {
     private(set) var progress: String?
     private(set) var caution = false
     var focusToken = 0
+    var height = TargetPickerController.size.height
     private(set) var suggestedKey: String?
     private(set) var suggestion: Suggestion = .none
     var offer: Offer = .hidden
@@ -387,6 +388,9 @@ struct PendingSend: Equatable {
 
 final class TargetPickerController {
     static let size = CGSize(width: 460, height: 520)
+    static let compactHeight: CGFloat = 52
+
+    static var scaledSize: CGSize { LiveUIScale.scaled(size) }
 
     let model = TargetPickerModel()
     private var panel: PickerPanel?
@@ -399,6 +403,14 @@ final class TargetPickerController {
     var isOpen: Bool { panel?.isVisible == true }
 
     var frame: CGRect? { panel?.frame }
+
+    var contentFit: CGSize { panel?.contentView?.fittingSize ?? .zero }
+
+    func render() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
 
     func prepare() {
         guard panel == nil else { return }
@@ -422,6 +434,9 @@ final class TargetPickerController {
         panel.contentView = host
         panel.layoutIfNeeded()
         self.panel = panel
+        NotificationCenter.default.addObserver(forName: LiveUIScale.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.rescale() }
+        }
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
             let clicked = NSEvent.pressedMouseButtons != 0
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(100)) { if !clicked { self?.regainKey() } }
@@ -445,11 +460,13 @@ final class TargetPickerController {
         guard let panel else { return }
         closing?.cancel()
         let screen = NSScreen.screens.first { NSMouseInRect(cursor, $0.frame, false) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.size)
-        var origin = CGPoint(x: cursor.x + 12, y: cursor.y - Self.size.height - 12)
-        origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - Self.size.width - 8)
-        origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - Self.size.height - 8)
-        panel.setFrame(CGRect(origin: origin, size: Self.size), display: false)
+        let visible = screen?.visibleFrame ?? CGRect(origin: .zero, size: Self.scaledSize)
+        model.height = min(Self.size.height, (visible.height - 16) / LiveUIScale.value)
+        let size = CGSize(width: Self.scaledSize.width, height: model.height * LiveUIScale.value)
+        var origin = CGPoint(x: cursor.x + 12, y: cursor.y - size.height - 12)
+        origin.x = min(max(origin.x, visible.minX + 8), visible.maxX - size.width - 8)
+        origin.y = min(max(origin.y, visible.minY + 8), visible.maxY - size.height - 8)
+        panel.setFrame(CGRect(origin: origin, size: size), display: false)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
@@ -490,9 +507,25 @@ final class TargetPickerController {
     func compact() {
         guard let panel else { return }
         var frame = panel.frame
-        let height: CGFloat = 52
+        let height = Self.compactHeight * LiveUIScale.value
         frame.origin.y += frame.height - height
         frame.size.height = height
+        panel.setFrame(frame, display: true)
+    }
+
+    private func rescale() {
+        guard let panel, panel.isVisible else { return }
+        let visible = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
+        model.height = min(Self.size.height, (visible.height - 16) / LiveUIScale.value)
+        let size = CGSize(width: Self.scaledSize.width, height: model.height * LiveUIScale.value)
+        var frame = panel.frame
+        let height = model.isCompact ? Self.compactHeight * LiveUIScale.value : size.height
+        frame.origin.y += frame.height - height
+        frame.size = CGSize(width: size.width, height: height)
+        if let visible = panel.screen?.visibleFrame {
+            frame.origin.x = min(max(frame.minX, visible.minX + 8), visible.maxX - frame.width - 8)
+            frame.origin.y = min(max(frame.minY, visible.minY + 8), visible.maxY - frame.height - 8)
+        }
         panel.setFrame(frame, display: true)
     }
 
@@ -642,10 +675,11 @@ struct TargetPickerView: View {
                 }
             }
         }
-        .frame(width: TargetPickerController.size.width, height: model.isCompact ? 52 : TargetPickerController.size.height, alignment: .topLeading)
+        .frame(width: TargetPickerController.size.width, height: model.isCompact ? 52 : model.height, alignment: .topLeading)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
+        .scaledToLiveUISize()
         .onChange(of: model.focusToken, initial: true) { fieldFocused = true }
     }
 
@@ -1044,6 +1078,7 @@ struct TargetPickerView: View {
             .buttonStyle(PrimaryButtonStyle(large: false))
             .fixedSize()
             .layoutPriority(1)
+            .background { ScreenProbeAnchor(id: "picker-send") }
             .disabled(model.selected == nil || model.delivering || model.queued != nil)
         }
         .padding(.horizontal, 14)

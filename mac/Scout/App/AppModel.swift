@@ -96,6 +96,7 @@ final class AppModel {
         } else {
             shortcut = .startScouting
         }
+        LiveUIScale.preferences = preferences
         if let output = OptimiseReplay.output {
             Task { await OptimiseReplay.run(dispatcher: dispatcher, output: output) }
             return
@@ -203,6 +204,9 @@ final class AppModel {
         }
         if let output = CloseDrill.output {
             Task { await CloseDrill.run(model: self, output: output) }
+        }
+        if let output = SizeDrill.output {
+            Task { await SizeDrill.run(model: self, output: output) }
         }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }
@@ -772,7 +776,7 @@ final class AppModel {
         model.onRefuse = { [weak self] text in self?.refuseDelete(text) }
         noticePanel.anchor = { [weak self] in
             guard let self, !basketPanel.model.isCompact else { return nil }
-            basketPanel.reserve(below: 68)
+            basketPanel.reserve(below: 52 * LiveUIScale.value + 8)
             return basketPanel.frame
         }
         noticePanel.onClosed = { [weak self] in self?.undoableEmpties = [] }

@@ -895,6 +895,7 @@ final class NoteAimView: NSView {
 }
 
 private struct NoteAimOverlay: View {
+    @State private var chipWidth: CGFloat = 0
     let aim: NoteAim
     let screenOrigin: CGPoint
     let screenSize: CGSize
@@ -931,10 +932,13 @@ private struct NoteAimOverlay: View {
             ForEach(aim.marks) { mark in
                 NoteMarkView(mark: mark, number: aim.number(of: mark), rect: local(mark.rect), badge: local(aim.badge(for: mark.rect)), focused: aim.hoveredMark == mark.id || (!aim.keyless && aim.focusedMark == mark.id))
             }
-            if let rect = aim.drag ?? aim.highlight, let label = aim.highlightLabel {
+            if let rect = aim.drag ?? aim.highlight, let label = aim.highlightLabel, AimLabelPlacement.shows(rect, onScreenAt: screenOrigin, size: screenSize) {
                 let local = local(rect)
+                let scale = LiveUIScale.value
                 AimChip(role: aim.drag == nil && aim.mode == .element && aim.chain.count > 1 ? "\(aim.level + 1)/\(aim.chain.count)" : nil, label: label)
-                    .offset(x: max(4, local.minX - 3), y: local.minY > 32 ? local.minY - 28 : min(screenSize.height - 26, local.maxY + 6))
+                    .scaledToLiveUISize()
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
+                    .offset(x: max(4, min(local.minX - 3, screenSize.width - chipWidth - 4)), y: local.minY > 32 * scale ? local.minY - 28 * scale : min(screenSize.height - 26 * scale, local.maxY + 6))
                     .animation(Motion.snappy, value: local)
             }
             if onThisScreen {
@@ -1052,6 +1056,7 @@ private struct NoteAimHints: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         .fixedSize()
+        .scaledToLiveUISize()
         .frame(maxWidth: .infinity)
     }
 

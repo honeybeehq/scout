@@ -141,6 +141,7 @@ private struct CaptureFrame: View {
                     .offset(x: suggestion.minX - 6, y: suggestion.minY - 6)
                     .transition(.opacity)
                 KeepBothBubble()
+                    .scaledToLiveUISize()
                     .position(x: suggestion.midX, y: max(24, suggestion.maxY - 30))
                     .transition(.opacity.combined(with: .offset(y: 4)))
             }
