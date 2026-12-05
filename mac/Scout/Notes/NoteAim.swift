@@ -557,7 +557,7 @@ final class NoteAim {
         dragStart = nil
         if let drag, drag.width >= Self.minimumDrag, drag.height >= Self.minimumDrag {
             self.drag = nil
-            let window = NoteShooter.window(at: CGPoint(x: drag.midX, y: drag.midY))
+            let window = NoteShooter.captureWindow(at: CGPoint(x: drag.midX, y: drag.midY))
             commit(NoteAimMark(id: Self.newID(), kind: .region, rect: drag, window: window))
             return
         }
@@ -567,18 +567,20 @@ final class NoteAim {
     }
 
     private func pick(at point: CGPoint) {
-        let window = NoteShooter.window(at: point)
-        let stale = hoveredWindow?.id != window?.id
-        guard mode == .element, level == 0 || stale else {
+        guard mode == .element else {
             if let mark = resolveMark(at: point) { commit(mark) }
             return
         }
-        if let owner = NoteShooter.ownerPID(at: point), let window, owner != window.pid {
-            NSLog("[scout-note] the click landed on another app's floating window; not guessing which window to capture")
+        guard let window = NoteShooter.window(at: point) else {
+            NSLog("[scout-note] no window under the click; nothing picked")
+            return
+        }
+        guard NoteShooter.topWindowID(at: point) == window.id else {
+            NSLog("[scout-note] the click landed on a floating window; not guessing which window to capture")
             onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
             return
         }
-        guard let window else {
+        if level > 0, hoveredWindow?.id == window.id {
             if let mark = resolveMark(at: point) { commit(mark) }
             return
         }

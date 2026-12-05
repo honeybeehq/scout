@@ -60,6 +60,26 @@ nonisolated enum NoteShooter {
         return nil
     }
 
+    static func topWindowID(at point: CGPoint) -> CGWindowID? {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        for info in windows {
+            guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
+                  (info[kCGWindowLayer as String] as? Int ?? 0) < 25,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point),
+                  let id = info[kCGWindowNumber as String] as? CGWindowID
+            else { continue }
+            return id
+        }
+        return nil
+    }
+
+    static func captureWindow(at point: CGPoint) -> NoteWindow? {
+        guard let window = window(at: point), topWindowID(at: point) == window.id else { return nil }
+        return window
+    }
+
     static func ownerPID(at point: CGPoint) -> pid_t? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for info in windows {
