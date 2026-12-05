@@ -11,7 +11,12 @@ final class NoteCardPanel: NSPanel {
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var frame = frameRect
         if let topEdge { frame.origin.y = topEdge - frame.height }
-        if let visible = (screen ?? NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame, frame.minX > -5_000 {
+        let home = NSScreen.screens.max { a, b in
+            let x = a.frame.intersection(frame), y = b.frame.intersection(frame)
+            return x.width * x.height < y.width * y.height
+        }
+        if let home, home.frame.intersects(frame) {
+            let visible = home.visibleFrame
             frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
             if frame.minY < visible.minY + 8 { frame.origin.y = visible.minY + 8 }
             if frame.maxY > visible.maxY - 8 { frame.origin.y = max(visible.minY + 8, visible.maxY - 8 - frame.height) }
@@ -450,11 +455,11 @@ private struct NoteThumb: View {
                         .foregroundStyle(Palette.onInk)
                         .frame(width: 16, height: 16)
                         .background(Palette.ink, in: Circle())
-                        .frame(width: 28, height: 28)
+                        .frame(width: 28, height: 28, alignment: .topTrailing)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .offset(x: 11, y: -11)
+                .offset(x: 5, y: -5)
                 .accessibilityLabel("Remove capture \(number)")
             }
         }

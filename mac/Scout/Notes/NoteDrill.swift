@@ -556,14 +556,18 @@ enum NoteDrill {
             let original = model.preferences.uiSize
             var rows: [[String: Any]] = []
             func check(_ row: inout [String: Any], scale: CGFloat) {
-                guard let frame = notes.card.frame else { return }
+                guard notes.card.isOpen, let frame = notes.card.frame else {
+                    row["fits"] = false
+                    row["why"] = "the card didn't open"
+                    return
+                }
                 let visible = NSScreen.screens.first { $0.frame.intersects(frame) }?.visibleFrame ?? .zero
                 let needed = notes.card.contentSize
                 row["panel"] = [Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height)]
                 row["content"] = [Int(needed.width.rounded()), Int(needed.height.rounded())]
                 row["expectedWidth"] = Int(NoteCardController.width * scale)
                 row["onScreen"] = visible.contains(frame)
-                row["fits"] = abs(frame.width - NoteCardController.width * scale) < 1.5 && needed.height <= frame.height + 1 && visible.contains(frame)
+                row["fits"] = abs(frame.width - NoteCardController.width * scale) < 1.5 && needed.width <= frame.width + 1 && needed.height <= frame.height + 1 && visible.contains(frame)
             }
             for scheme in NoteDrill.schemes {
                 NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
