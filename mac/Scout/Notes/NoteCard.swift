@@ -276,7 +276,7 @@ struct NoteCardView: View {
         }
         .frame(width: NoteCardController.width, alignment: .topLeading)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
         .scaled(by: notes.uiScale())
@@ -443,7 +443,7 @@ private struct NoteThumb: View {
             }
             .frame(width: 64, height: 42)
             .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
             .overlay(alignment: .bottomLeading) {
                 Text("\(number)")
                     .font(.system(size: 9.5, weight: .heavy).monospacedDigit())

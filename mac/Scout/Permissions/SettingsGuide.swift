@@ -199,7 +199,7 @@ struct GuidingCard: View {
             Rectangle().fill(Palette.accent).frame(height: 3)
         }
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
     }
 
     private var mark: some View {
@@ -246,7 +246,7 @@ private struct DoneCard: View {
             Rectangle().fill(Palette.positive).frame(height: 3)
         }
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
     }
 }
 

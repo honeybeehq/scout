@@ -85,7 +85,7 @@ struct StageColumn: View {
             }
             .aspectRatio(aspect, contentMode: .fit)
             .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             .onTapGesture { player.toggle() }
             if let card {
                 PinsSection(review: review, player: player, card: card)
@@ -210,7 +210,7 @@ private struct TranscriptField: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(Palette.surface, in: .rect(cornerRadius: Radius.card, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             } else {
                 TextEditor(text: Binding(
                     get: { card.transcript },
@@ -229,7 +229,7 @@ private struct TranscriptField: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 10)
                 .background(Palette.surface, in: .rect(cornerRadius: Radius.card, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(focused ? Palette.accent : Palette.stroke, lineWidth: focused ? 1.5 : 1))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(focused ? Palette.accent : Palette.stroke, lineWidth: focused ? 1.5 : 1).allowsHitTesting(false))
                 .onChange(of: focused) { _, value in
                     review.isEditingText = value
                     if value { review.beginTextEdit() }
@@ -306,7 +306,7 @@ private struct TargetChip: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(excluded ? Palette.fill : Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(excluded ? Palette.hairline : Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(excluded ? Palette.hairline : Palette.stroke).allowsHitTesting(false))
     }
 }
 
@@ -361,7 +361,7 @@ private struct PinThumbnail: View {
                 PinBadge(number: number)
                     .padding(6)
             }
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             Text("\(SessionTimeline.clock(mark.at))  \(mark.target?.displayName ?? "Pinned spot")")
                 .monospacedDigit()
                 .font(.system(size: 11.5, weight: .medium))
@@ -663,7 +663,7 @@ struct DestinationPicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: 28)
             .background(missing ? Palette.cautionFill : Palette.canvas, in: .rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(missing ? Color.clear : Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(missing ? Color.clear : Palette.stroke).allowsHitTesting(false))
         }
         .fixedSize(horizontal: false, vertical: true)
         .disabled(card.isLocked)

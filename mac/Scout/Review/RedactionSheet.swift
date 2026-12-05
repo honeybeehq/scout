@@ -136,6 +136,7 @@ struct RedactionSheet: View {
                 Rectangle()
                     .strokeBorder(Palette.caution, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
                     .frame(width: rect.width, height: rect.height)
+                    .contentShape(Rectangle())
                     .offset(x: rect.minX, y: rect.minY)
                     .onTapGesture { accept(suggestion) }
                     .help("Suggested by \(suggestion.originName). Click to hide it.")
@@ -143,7 +144,7 @@ struct RedactionSheet: View {
             if let draft {
                 Rectangle()
                     .fill(Color(cgColor: ClipRedactor.fillCG).opacity(0.85))
-                    .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5))
+                    .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5).allowsHitTesting(false))
                     .frame(width: draft.width, height: draft.height)
                     .offset(x: draft.minX, y: draft.minY)
             }
@@ -162,7 +163,7 @@ struct RedactionSheet: View {
         }
         .frame(width: canvasWidth, height: height)
         .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 4).onChanged { value in
             draft = CGRect(x: min(value.startLocation.x, value.location.x), y: min(value.startLocation.y, value.location.y),
@@ -184,7 +185,7 @@ struct RedactionSheet: View {
             if active {
                 Rectangle()
                     .fill(Color(cgColor: ClipRedactor.fillCG))
-                    .overlay(Rectangle().strokeBorder(chosen == region.id ? Palette.accent : Color(cgColor: ClipRedactor.edgeCG), lineWidth: chosen == region.id ? 2 : 1.5))
+                    .overlay(Rectangle().strokeBorder(chosen == region.id ? Palette.accent : Color(cgColor: ClipRedactor.edgeCG), lineWidth: chosen == region.id ? 2 : 1.5).allowsHitTesting(false))
             } else {
                 Rectangle()
                     .strokeBorder(Color.white.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
@@ -225,7 +226,7 @@ struct RedactionSheet: View {
                     if let selection {
                         Rectangle()
                             .fill(Palette.accentWash)
-                            .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5))
+                            .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5).allowsHitTesting(false))
                             .frame(width: max(2, x(selection.end, width) - x(selection.start, width)), height: height)
                             .offset(x: x(selection.start, width))
                     }
@@ -248,7 +249,7 @@ struct RedactionSheet: View {
             }
             .frame(height: height)
             .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             HStack(spacing: 8) {
                 Text(clock(scrub)).font(Typography.numeric).foregroundStyle(Palette.text)
                 Text("of \(IssueComposer.clock(clip.duration))").font(Typography.caption).foregroundStyle(Palette.textTertiary)
@@ -295,7 +296,7 @@ struct RedactionSheet: View {
             }
             .frame(width: canvasWidth, height: height)
             .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             if let media {
                 GeometryReader { proxy in
                     ZStack(alignment: .leading) {
@@ -405,7 +406,7 @@ struct RedactionSheet: View {
             } else {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(Color(cgColor: ClipRedactor.fillCG))
-                    .overlay(RoundedRectangle(cornerRadius: 2, style: .continuous).strokeBorder(Palette.stroke))
+                    .overlay(RoundedRectangle(cornerRadius: 2, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                     .frame(width: 14, height: 10)
             }
             Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
@@ -425,7 +426,7 @@ struct RedactionSheet: View {
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background(selected ? Palette.selection : Palette.fill, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(selected ? Palette.stroke : Palette.hairline))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(selected ? Palette.stroke : Palette.hairline).allowsHitTesting(false))
         .contentShape(.rect)
     }
 
@@ -532,7 +533,7 @@ private struct Hatching: View {
             }
             context.stroke(path, with: .color(.white.opacity(0.45)), lineWidth: 1.5)
         }
-        .overlay(Rectangle().strokeBorder(Color.white.opacity(0.6), lineWidth: 1))
+        .overlay(Rectangle().strokeBorder(Color.white.opacity(0.6), lineWidth: 1).allowsHitTesting(false))
         .allowsHitTesting(false)
     }
 }

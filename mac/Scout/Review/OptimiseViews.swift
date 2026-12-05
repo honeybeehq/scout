@@ -584,7 +584,7 @@ private struct BeforeAfter<Before: View, After: View>: View {
             .padding(.top, 3)
             after
                 .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.ink, lineWidth: 1.25))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.ink, lineWidth: 1.25).allowsHitTesting(false))
         }
     }
 }
@@ -645,7 +645,7 @@ private struct FrameThumb: View {
             }
             .frame(width: 84, height: 52)
             .clipShape(.rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(adding ? Palette.ink : Palette.stroke, style: StrokeStyle(lineWidth: adding ? 1.25 : 1, dash: adding ? [] : [3, 2])))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(adding ? Palette.ink : Palette.stroke, style: StrokeStyle(lineWidth: adding ? 1.25 : 1, dash: adding ? [] : [3, 2])).allowsHitTesting(false))
             .opacity(adding ? 1 : 0.55)
             Text("\(adding ? "+" : "−") \(SessionTimeline.clock(time, precise: true))")
                 .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
@@ -788,7 +788,7 @@ struct SuggestionCount: View {
         .foregroundStyle(Palette.text)
         .padding(.horizontal, 5)
         .frame(height: 16)
-        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .fixedSize()
         .help(count == 1 ? "1 suggestion from Claude" : "\(count) suggestions from Claude")
     }

@@ -367,7 +367,7 @@ private struct SplitTestContent: View {
                     }
                     .padding(14)
                     .background(.white, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(white: 0.88)))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(white: 0.88)).allowsHitTesting(false))
                     Text("Pay now")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)

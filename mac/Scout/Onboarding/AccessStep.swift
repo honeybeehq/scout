@@ -88,7 +88,7 @@ private struct PermissionRow: View {
         .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                .strokeBorder(isNext ? Palette.stroke : Palette.hairline, lineWidth: 1)
+                .strokeBorder(isNext ? Palette.stroke : Palette.hairline, lineWidth: 1).allowsHitTesting(false)
         }
         .opacity(state.isGranted ? 0.85 : 1)
         .animation(Motion.smooth, value: isNext)
