@@ -64,8 +64,12 @@ nonisolated enum NoteShooter {
 
     private static func overlay(_ info: [String: Any], rect: CGRect) -> Bool {
         guard let owner = info[kCGWindowOwnerName as String] as? String, systemOverlayOwners.contains(owner) else { return false }
-        return NSScreen.screens.contains { screen in
-            abs(rect.minX - screen.frame.minX) < 2 && abs(rect.width - screen.frame.width) < 2 && abs(rect.height - screen.frame.height) < 2
+        var count: UInt32 = 0
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).contains { display in
+            let bounds = CGDisplayBounds(display)
+            return abs(rect.minX - bounds.minX) < 2 && abs(rect.minY - bounds.minY) < 2 && abs(rect.width - bounds.width) < 2 && abs(rect.height - bounds.height) < 2
         }
     }
 
