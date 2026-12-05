@@ -54,6 +54,7 @@ enum PermissionState: Equatable {
     case granted
     case denied
     case needsRelaunch
+    case stale
 
     var isGranted: Bool { self == .granted }
 }

@@ -11,6 +11,7 @@ final class SettingsGuide {
     }
 
     private(set) var phase: Phase = .hidden
+    private(set) var offAndOn = false
     private var panel: NSPanel?
     private var tracking: Task<Void, Never>?
 
@@ -18,7 +19,8 @@ final class SettingsGuide {
     private static let panelSize = CGSize(width: 320, height: 236)
     private static let gap: CGFloat = 14
 
-    func show(for permission: Permission) {
+    func show(for permission: Permission, offAndOn: Bool = false) {
+        self.offAndOn = offAndOn
         phase = .guiding(permission)
         ensurePanel()
         startTracking()
@@ -129,7 +131,7 @@ struct SettingsGuideView: View {
         ZStack {
             switch guide.phase {
             case .guiding(let permission):
-                GuidingCard(permission: permission, onClose: guide.hide)
+                GuidingCard(permission: permission, offAndOn: guide.offAndOn, onClose: guide.hide)
                     .transition(.blurReplace)
             case .done(let permission):
                 DoneCard(permission: permission)
@@ -144,17 +146,26 @@ struct SettingsGuideView: View {
 
 struct GuidingCard: View {
     let permission: Permission
+    var offAndOn = false
     var onClose: (() -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                ScoutMark(level: 3, pulsing: true)
-                    .frame(width: 22, height: 22)
-                Text("Switch on Scout")
-                    .font(.system(size: 14, weight: .heavy))
-                Spacer()
-                StateTag(text: permission.title, tone: .active)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    mark
+                    title
+                    Spacer(minLength: 8)
+                    StateTag(text: permission.title, tone: .active)
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    mark
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        StateTag(text: permission.title, tone: .active)
+                    }
+                    Spacer(minLength: 0)
+                }
             }
 
             HStack(spacing: 14) {
@@ -191,8 +202,22 @@ struct GuidingCard: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
     }
 
+    private var mark: some View {
+        ScoutMark(level: 3, pulsing: true)
+            .frame(width: 22, height: 22)
+    }
+
+    private var title: some View {
+        Text(offAndOn ? "Switch Scout off and on" : "Switch on Scout")
+            .font(.system(size: 14, weight: .heavy))
+            .lineLimit(1)
+            .fixedSize()
+    }
+
     private var instruction: String {
-        "Find Scout in the list and turn it on. Not listed? Drag the icon in."
+        offAndOn
+            ? "Switch Scout off, then on again. Not listed? Drag the icon in."
+            : "Find Scout in the list and turn it on. Not listed? Drag the icon in."
     }
 
     private var footnote: String {
@@ -234,9 +259,38 @@ private struct AppIconDragTile: View {
             .frame(width: 64, height: 64)
             .scaleEffect(hovering ? 1.06 : 1)
             .animation(Motion.snappy, value: hovering)
+            .overlay(BundleDragSource())
             .onHover { hovering = $0 }
-            .draggable(Bundle.main.bundleURL)
             .help("Drag Scout into the list")
+    }
+}
+
+private struct BundleDragSource: NSViewRepresentable {
+    func makeNSView(context: Context) -> BundleDragView { BundleDragView() }
+    func updateNSView(_ view: BundleDragView, context: Context) {}
+}
+
+final class BundleDragView: NSView, NSDraggingSource {
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging else { return }
+        dragging = true
+        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+        item.setDraggingFrame(bounds, contents: NSApp.applicationIconImage)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .link, .generic] : []
     }
 }
 
