@@ -641,6 +641,8 @@ struct AimChip: View {
             Text(label)
                 .font(.system(size: 11.5, weight: .bold))
                 .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 420, alignment: .leading)
         }
         .foregroundStyle(Palette.onAccent)
         .padding(.horizontal, 7)
