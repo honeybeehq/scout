@@ -81,6 +81,7 @@ final class WrittenFeedback {
     @ObservationIgnored var openShortcutSettings: (() -> Void)?
     @ObservationIgnored var clashes: ((KeyShortcut) -> String?)?
     @ObservationIgnored var onShortcutChange: () -> Void = {}
+    @ObservationIgnored var uiScale: () -> CGFloat = { 1 }
     @ObservationIgnored var immediateShortcut: () -> KeyShortcut = { .immediateSend }
     @ObservationIgnored var drawShortcut: () -> String? = { nil }
 

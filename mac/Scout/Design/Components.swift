@@ -130,6 +130,7 @@ struct CloseButton: View {
                     .font(.system(size: 10, weight: .bold))
                 if showsKey { KeyHint("esc") }
             }
+            .frame(minWidth: 28, minHeight: 28)
         }
         .buttonStyle(QuietButtonStyle())
         .help(showsKey ? "\(label) (esc)" : label)

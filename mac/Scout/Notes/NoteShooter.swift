@@ -60,18 +60,46 @@ nonisolated enum NoteShooter {
         return nil
     }
 
-    static func ownerPID(at point: CGPoint) -> pid_t? {
+    static let systemOverlayOwners: Set<String> = ["Window Server", "Notification Center", "NotificationCenter"]
+
+    private static func overlay(_ info: [String: Any], rect: CGRect) -> Bool {
+        guard let owner = info[kCGWindowOwnerName as String] as? String, systemOverlayOwners.contains(owner) else { return false }
+        var count: UInt32 = 0
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(16, &displays, &count) == .success else { return false }
+        return displays.prefix(Int(count)).contains { display in
+            let bounds = CGDisplayBounds(display)
+            return abs(rect.minX - bounds.minX) < 2 && abs(rect.minY - bounds.minY) < 2 && abs(rect.width - bounds.width) < 2 && abs(rect.height - bounds.height) < 2
+        }
+    }
+
+    private static func topmost(at point: CGPoint, maxLayer: Int) -> (pid: pid_t, id: CGWindowID)? {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for info in windows {
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  (info[kCGWindowLayer as String] as? Int ?? 0) < 25,
+                  (info[kCGWindowLayer as String] as? Int ?? 0) < maxLayer,
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point)
+                  let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point),
+                  !overlay(info, rect: rect),
+                  let id = info[kCGWindowNumber as String] as? CGWindowID
             else { continue }
-            return pid
+            return (pid, id)
         }
         return nil
+    }
+
+    static func topWindowID(at point: CGPoint) -> CGWindowID? {
+        topmost(at: point, maxLayer: 1000)?.id
+    }
+
+    static func captureWindow(at point: CGPoint) -> NoteWindow? {
+        guard let window = window(at: point), topWindowID(at: point) == window.id else { return nil }
+        return window
+    }
+
+    static func ownerPID(at point: CGPoint) -> pid_t? {
+        topmost(at: point, maxLayer: 25)?.pid
     }
 
     static func place(of window: NoteWindow?, fallback: pid_t?) -> NotePlace {

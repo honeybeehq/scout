@@ -10,13 +10,27 @@ final class NoteCardPanel: NSPanel {
 
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var frame = frameRect
+        let growing = topEdge != nil && isVisible
         if let topEdge { frame.origin.y = topEdge - frame.height }
+        let basis = growing ? self.frame : frame
+        let home = NSScreen.screens.max { a, b in
+            let x = a.frame.intersection(basis), y = b.frame.intersection(basis)
+            return x.width * x.height < y.width * y.height
+        }
+        if let home, home.frame.intersects(basis) {
+            let visible = home.visibleFrame
+            frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
+            if frame.minY < visible.minY + 8 { frame.origin.y = visible.minY + 8 }
+            if frame.maxY > visible.maxY - 8 { frame.origin.y = max(visible.minY + 8, visible.maxY - 8 - frame.height) }
+        }
         super.setFrame(frame, display: flag)
     }
 }
 
 final class NoteCardController {
     static let width: CGFloat = 460
+
+    var width: CGFloat { Self.width * (notes?.uiScale() ?? 1) }
 
     private var panel: NoteCardPanel?
     private var monitor: Any?
@@ -25,6 +39,21 @@ final class NoteCardController {
     var isOpen: Bool { panel?.isVisible == true }
     var frame: CGRect? { panel?.frame }
     var isKey: Bool { panel?.isKeyWindow == true }
+
+    func render() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    var contentSize: CGSize { panel?.contentViewController?.view.fittingSize ?? .zero }
+
+    func moveTopLeft(to point: CGPoint) {
+        guard let panel else { return }
+        panel.topEdge = nil
+        panel.setFrame(CGRect(x: point.x, y: point.y - panel.frame.height, width: panel.frame.width, height: panel.frame.height), display: true)
+        panel.topEdge = panel.frame.maxY
+    }
 
     func prepare(_ notes: WrittenFeedback) {
         self.notes = notes
@@ -48,11 +77,12 @@ final class NoteCardController {
 
     func show(anchor: NoteAnchor) {
         guard let panel, let notes else { return }
-        let size = panel.contentViewController?.view.fittingSize ?? CGSize(width: Self.width, height: 160)
+        let width = self.width
+        let size = panel.contentViewController?.view.fittingSize ?? CGSize(width: width, height: 160)
         let height = max(size.height, 120)
-        let origin = Self.place(anchor: anchor, height: height)
+        let origin = Self.place(anchor: anchor, width: width, height: height)
         panel.topEdge = nil
-        panel.setFrame(CGRect(x: origin.x, y: origin.y, width: Self.width, height: height), display: false)
+        panel.setFrame(CGRect(x: origin.x, y: origin.y, width: width, height: height), display: false)
         panel.topEdge = origin.y + height
         panel.alphaValue = 1
         panel.orderFrontRegardless()
@@ -99,9 +129,8 @@ final class NoteCardController {
         panel?.orderOut(nil)
     }
 
-    static func place(anchor: NoteAnchor, height: CGFloat) -> CGPoint {
+    static func place(anchor: NoteAnchor, width: CGFloat = NoteCardController.width, height: CGFloat) -> CGPoint {
         let primary = NoteAim.primaryHeight
-        let width = Self.width
         let gap: CGFloat = 12
         switch anchor {
         case .mark(let rect, let window):
@@ -250,6 +279,7 @@ struct NoteCardView: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
+        .scaled(by: notes.uiScale())
         .onChange(of: notes.focusToken, initial: true) { fieldFocused = true }
     }
 
@@ -428,6 +458,8 @@ private struct NoteThumb: View {
                         .foregroundStyle(Palette.onInk)
                         .frame(width: 16, height: 16)
                         .background(Palette.ink, in: Circle())
+                        .frame(width: 28, height: 28, alignment: .topTrailing)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .offset(x: 5, y: -5)

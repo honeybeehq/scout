@@ -59,50 +59,88 @@ nonisolated enum WebAccessibility {
 
     static let chromiumBundlePrefixes = ["com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac", "company.thebrowser", "com.vivaldi", "org.chromium", "com.operasoftware"]
     static let warmup: TimeInterval = 3.5
-    private static let state = Mutex<[pid_t: TimeInterval]>([:])
-
-    private static let watching = Mutex(false)
-
-    @discardableResult
-    static func enable(_ pid: pid_t) -> Bool {
-        watchTerminations()
-        let now = ProcessInfo.processInfo.systemUptime
-        guard state.withLock({ seen in
-            guard seen[pid] == nil else { return false }
-            seen[pid] = now
-            return true
-        }) else { return false }
-        guard let app = NSRunningApplication(processIdentifier: pid), let family = family(of: app) else {
-            state.withLock { $0[pid] = 0 }
-            return false
-        }
-        let attribute = family == .chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
-        let result = AXElement.application(pid).setBool(attribute, true)
-        NSLog("[scout-note] web accessibility for %@: %@ → AXError %d", app.localizedName ?? "\(pid)", attribute, result.rawValue)
-        return true
+    private struct Entry {
+        var since: TimeInterval = 0
+        var done = false
+        var attempts = 0
+        var retryAt: TimeInterval = 0
+        var family: Family?
+        var familyKnown = false
     }
 
-    private static func watchTerminations() {
-        guard watching.withLock({ started in
-            defer { started = true }
-            return !started
-        }) else { return }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: nil) { note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            let pid = app.processIdentifier
-            state.withLock { _ = $0.removeValue(forKey: pid) }
+    private static let state = Mutex<[String: Entry]>([:])
+
+    private static func key(_ pid: pid_t) -> String {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return "\(pid)" }
+        let start = info.kp_proc.p_un.__p_starttime
+        return "\(pid):\(start.tv_sec).\(start.tv_usec)"
+    }
+
+    @discardableResult
+    static func enable(_ pid: pid_t, unknownToo: Bool = false) -> Bool {
+        let key = key(pid)
+        let now = ProcessInfo.processInfo.systemUptime
+        let app = NSRunningApplication(processIdentifier: pid)
+        guard var entry = state.withLock({ entries -> Entry? in
+            if entries.count > 512 { entries = entries.filter { $0.value.retryAt > now || ($0.value.attempts > 0 && !$0.value.done && now - $0.value.retryAt < 30) || ($0.value.since > 0 && now - $0.value.since < warmup) } }
+            var entry = entries[key] ?? Entry()
+            if entry.done || entry.retryAt > now { return nil }
+            if !entry.familyKnown {
+                entry.family = app.flatMap(family(of:))
+                entry.familyKnown = app != nil
+            }
+            guard entry.family != nil || unknownToo else {
+                entries[key] = entry
+                return nil
+            }
+            var claimed = entry
+            claimed.retryAt = now + 1
+            entries[key] = claimed
+            return entry
+        }) else { return false }
+        let attribute = entry.family == .chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
+        let result = AXElement.application(pid).setBool(attribute, true)
+        let name = app?.localizedName ?? "\(pid)"
+        NSLog("[scout-note] web accessibility for %@%@: %@ → AXError %d", name, entry.family == nil ? " (not a known Chromium or Electron bundle)" : "", attribute, result.rawValue)
+        let known = entry.family != nil
+        switch result {
+        case .cannotComplete where entry.attempts < 4:
+            entry.attempts += 1
+            entry.retryAt = now + 0.25 * Double(1 << entry.attempts)
+        case .success:
+            entry.done = true
+            entry.since = now
+        default:
+            entry.done = true
+            if known { entry.since = now }
         }
+        state.withLock { $0[key] = entry }
+        return entry.since == now
+    }
+
+    static func pending(_ pid: pid_t?) -> Bool {
+        guard let pid, let entry = state.withLock({ $0[key(pid)] }) else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        return !entry.done && (entry.attempts > 0 || entry.retryAt > now)
     }
 
     static func warming(_ pid: pid_t?) -> Bool {
-        guard let pid, let since = state.withLock({ $0[pid] }), since > 0 else { return false }
-        return ProcessInfo.processInfo.systemUptime - since < warmup
+        guard let pid, let entry = state.withLock({ $0[key(pid)] }), entry.since > 0 else { return false }
+        return ProcessInfo.processInfo.systemUptime - entry.since < warmup
     }
 
     static func family(of app: NSRunningApplication) -> Family? {
         if let bundleID = app.bundleIdentifier, chromiumBundlePrefixes.contains(where: bundleID.hasPrefix) { return .chromium }
-        guard let bundleURL = app.bundleURL else { return nil }
-        return FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) ? .electron : nil
+        var bundles = [app.bundleURL].compactMap { $0 }
+        var url = app.executableURL?.resolvingSymlinksInPath()
+        while let current = url, current.path != "/" {
+            if current.pathExtension == "app" { bundles.append(current) }
+            url = current.deletingLastPathComponent()
+        }
+        return bundles.contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ? .electron : nil
     }
 }
 
@@ -130,6 +168,7 @@ final class NoteAim {
     private(set) var chain: [NoteElement] = []
     private(set) var level = 0
     private(set) var hoveredWindow: NoteWindow?
+    @ObservationIgnored private var hoveredTop: CGWindowID?
     private(set) var drag: CGRect?
     private(set) var pointer: CGPoint = .zero
     private(set) var capturing = false
@@ -336,9 +375,10 @@ final class NoteAim {
         guard signature != hoverSignature else { return }
         hoverSignature = signature
         let wantsElement = mode == .element
-        let (window, elements, fresh) = await Self.resolve(at: point, elements: wantsElement)
+        let (window, elements, fresh, top) = await Self.resolve(at: point, elements: wantsElement)
         guard isActive, dragStart == nil, hoverSignature == signature else { return }
         if hoveredWindow != window { hoveredWindow = window }
+        hoveredTop = top
         if elements != chain {
             let previous = hovered
             chain = elements
@@ -367,11 +407,14 @@ final class NoteAim {
     }
 
     @concurrent
-    nonisolated private static func resolve(at point: CGPoint, elements: Bool) async -> (NoteWindow?, [NoteElement], Bool) {
+    nonisolated private static func resolve(at point: CGPoint, elements: Bool) async -> (NoteWindow?, [NoteElement], Bool, CGWindowID?) {
         let window = NoteShooter.window(at: point)
-        guard elements else { return (window, [], false) }
+        guard elements else { return (window, [], false, NoteShooter.topWindowID(at: point)) }
         let fresh = (NoteShooter.ownerPID(at: point) ?? window?.pid).map { WebAccessibility.enable($0) } ?? false
-        return (window, chain(at: point, inside: window), fresh)
+        let before = NoteShooter.topWindowID(at: point)
+        let elements = chain(at: point, inside: window)
+        let after = NoteShooter.topWindowID(at: point)
+        return (window, elements, fresh, before == after ? after : nil)
     }
 
     nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
@@ -521,7 +564,7 @@ final class NoteAim {
         dragStart = nil
         if let drag, drag.width >= Self.minimumDrag, drag.height >= Self.minimumDrag {
             self.drag = nil
-            let window = NoteShooter.window(at: CGPoint(x: drag.midX, y: drag.midY))
+            let window = NoteShooter.captureWindow(at: CGPoint(x: drag.midX, y: drag.midY))
             commit(NoteAimMark(id: Self.newID(), kind: .region, rect: drag, window: window))
             return
         }
@@ -531,25 +574,59 @@ final class NoteAim {
     }
 
     private func pick(at point: CGPoint) {
-        if let pid = hoveredWindow?.pid, WebAccessibility.warming(pid), mode == .element, level == 0, coarse(hovered) {
-            holdClick(at: point, pid: pid)
+        guard mode == .element else {
+            if let mark = resolveMark(at: point) { commit(mark) }
             return
         }
-        if let mark = resolveMark(at: point) { commit(mark) }
+        guard let window = NoteShooter.window(at: point) else {
+            NSLog("[scout-note] no window under the click; nothing picked")
+            return
+        }
+        guard NoteShooter.topWindowID(at: point) == window.id else {
+            NSLog("[scout-note] the click landed on a floating window; not guessing which window to capture")
+            onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
+            return
+        }
+        if level > 0, hoveredWindow?.id == window.id, hoveredTop == window.id, hovered?.rect.insetBy(dx: -2, dy: -2).contains(point) == true {
+            if let mark = resolveMark(at: point) { commit(mark) }
+            return
+        }
+        let first = Self.chain(at: point, inside: window, inWindowApp: true).first
+        guard NoteShooter.topWindowID(at: point) == window.id else {
+            NSLog("[scout-note] a window appeared over the click while Scout read it; not guessing")
+            onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
+            return
+        }
+        if coarse(first, in: window) {
+            if !WebAccessibility.warming(window.pid) { WebAccessibility.enable(window.pid, unknownToo: true) }
+            if WebAccessibility.warming(window.pid) || WebAccessibility.pending(window.pid) {
+                holdClick(at: point, pid: window.pid, window: window)
+                return
+            }
+        }
+        if let first {
+            commit(NoteAimMark(id: Self.newID(), kind: .element(first), rect: first.rect, window: window))
+        } else {
+            commit(NoteAimMark(id: Self.newID(), kind: .window, rect: window.frame, window: window))
+        }
     }
 
     private func coarse(_ element: NoteElement?) -> Bool {
-        guard let element else { return true }
-        if ["Scroll area", "HTML content", "Web area", "Group"].contains(element.role ?? "") { return true }
-        guard let window = hoveredWindow?.frame else { return false }
-        return element.rect.area >= window.area * 0.5
+        coarse(element, in: hoveredWindow)
     }
 
-    private func holdClick(at point: CGPoint, pid: pid_t) {
+    private func coarse(_ element: NoteElement?, in window: NoteWindow?) -> Bool {
+        guard let element else { return true }
+        if ["Scroll area", "HTML content", "Web area", "Group"].contains(element.role ?? "") { return true }
+        guard let frame = window?.frame else { return false }
+        return element.rect.area >= frame.area * 0.5
+    }
+
+    private func holdClick(at point: CGPoint, pid: pid_t, window: NoteWindow?) {
         guard heldID == nil else { return }
         let id = Self.newID()
         let token = session
-        let window = hoveredWindow
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
         heldID = id
         holding = true
         onHold?(id, window)
@@ -557,8 +634,20 @@ final class NoteAim {
             var best: NoteElement?
             while !Task.isCancelled {
                 guard let self, self.session == token else { return }
-                best = Self.chain(at: point, inside: window).first ?? best
-                if !self.coarse(best) || !WebAccessibility.warming(pid) { break }
+                guard NoteShooter.ownerPID(at: point) == pid, NoteShooter.window(at: point)?.id == window?.id, NoteShooter.topWindowID(at: point) == window?.id else {
+                    NSLog("[scout-note] the window under a held click changed; dropped it")
+                    self.dropHold()
+                    return
+                }
+                let read = Self.chain(at: point, inside: window, inWindowApp: true).first
+                guard NoteShooter.topWindowID(at: point) == window?.id else {
+                    NSLog("[scout-note] a window appeared over a held click; dropped it")
+                    self.dropHold()
+                    return
+                }
+                best = read ?? best
+                if WebAccessibility.pending(pid) { WebAccessibility.enable(pid, unknownToo: true) }
+                if !self.coarse(best, in: window) || ProcessInfo.processInfo.systemUptime > deadline || !(WebAccessibility.warming(pid) || WebAccessibility.pending(pid)) { break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
             guard let self, !Task.isCancelled, self.isActive, self.session == token, self.heldID == id else { return }
@@ -566,13 +655,16 @@ final class NoteAim {
             self.holding = false
             self.holdTask = nil
             NSLog("[scout-note] held a click while the page woke up; picked %@", best?.title ?? "the window")
-            if self.coarse(best), let window {
+            if self.coarse(best, in: window), let window {
                 self.commit(NoteAimMark(id: id, kind: .window, rect: window.frame, window: window))
                 self.onNotice?("The page didn't share its elements in time, so Scout took the window. Drag over an area to be precise.")
             } else if let best {
                 self.commit(NoteAimMark(id: id, kind: .element(best), rect: best.rect, window: window))
             } else if let window {
                 self.commit(NoteAimMark(id: id, kind: .window, rect: window.frame, window: window))
+            } else {
+                self.onRelease?(id, false)
+                return
             }
             self.onRelease?(id, true)
         }
@@ -590,7 +682,7 @@ final class NoteAim {
     private func settle(_ index: Int) {
         if case .element = marks[index].kind { marks[index].kind = .region }
         if case .window = marks[index].kind { marks[index].kind = .region }
-        marks[index].window = NoteShooter.window(at: marks[index].rect.center)
+        marks[index].window = NoteShooter.captureWindow(at: marks[index].rect.center)
         onAdjust?(marks[index])
     }
 

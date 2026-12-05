@@ -80,6 +80,8 @@ enum NoteDrill {
             report["conflict"] = await drill.conflict()
         case "keys":
             report["keys"] = await drill.keys()
+        case "sizes":
+            report["sizes"] = await drill.sizes()
         case "card":
             report["card"] = await drill.cardLayouts()
         default:
@@ -545,6 +547,70 @@ enum NoteDrill {
             shotCard("relaunch-reopened")
             await key(53)
             return row
+        }
+
+        func sizes() async -> [String: Any] {
+            guard ScoutDataRoot.current.reason == "override", NoteStore.loadAll().isEmpty, notes.waitingDraft == nil else {
+                return ["error": "refusing: the sizes drill needs a fresh --data-root with no drafts"]
+            }
+            let original = model.preferences.uiSize
+            var rows: [[String: Any]] = []
+            func check(_ row: inout [String: Any], scale: CGFloat) {
+                guard notes.card.isOpen, let frame = notes.card.frame else {
+                    row["fits"] = false
+                    row["why"] = "the card didn't open"
+                    return
+                }
+                let visible = NSScreen.screens.first { $0.frame.intersects(frame) }?.visibleFrame ?? .zero
+                let needed = notes.card.contentSize
+                row["panel"] = [Int(frame.minX), Int(frame.minY), Int(frame.width), Int(frame.height)]
+                row["content"] = [Int(needed.width.rounded()), Int(needed.height.rounded())]
+                row["expectedWidth"] = Int(NoteCardController.width * scale)
+                row["onScreen"] = visible.contains(frame)
+                row["fits"] = abs(frame.width - NoteCardController.width * scale) < 1.5 && needed.width <= frame.width + 1 && needed.height <= frame.height + 1 && visible.contains(frame)
+            }
+            for scheme in NoteDrill.schemes {
+                NSApp.appearance = NSAppearance(named: scheme == "light" ? .aqua : .darkAqua)
+                for size in UISize.allCases {
+                    model.preferences.uiSize = size
+                    try? await Task.sleep(for: .milliseconds(150))
+                    notes.openCard()
+                    _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+                    notes.text = "The checkout total should line up with the item prices above it, and the pay button needs more room on narrow windows."
+                    try? await Task.sleep(for: .milliseconds(400))
+                    var row: [String: Any] = ["scheme": scheme, "size": size.rawValue, "scale": size.scale]
+                    check(&row, scale: size.scale)
+                    if let image = notes.card.render() {
+                        try? image.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("card-size-\(scheme)-\(size.rawValue).png"))
+                    }
+                    rows.append(row)
+                    notes.close()
+                    _ = await NoteDrill.waitFor(2) { !notes.card.isOpen }
+                }
+            }
+            var live: [[String: Any]] = []
+            model.preferences.uiSize = .small
+            notes.openCard()
+            _ = await NoteDrill.waitFor(2) { notes.card.isOpen }
+            notes.text = "Grow me while I'm open."
+            try? await Task.sleep(for: .milliseconds(300))
+            if let corner = NSScreen.main?.visibleFrame, let frame = notes.card.frame {
+                notes.card.moveTopLeft(to: CGPoint(x: corner.maxX - frame.width - 10, y: corner.minY + frame.height + 10))
+            }
+            for size in [UISize.small, .extraLarge] {
+                model.preferences.uiSize = size
+                try? await Task.sleep(for: .milliseconds(500))
+                var row: [String: Any] = ["size": size.rawValue, "whileOpen": true]
+                check(&row, scale: size.scale)
+                live.append(row)
+            }
+            if let image = notes.card.render() {
+                try? image.representation(using: .png, properties: [:])?.write(to: output.appendingPathComponent("card-size-live-extraLarge.png"))
+            }
+            notes.close()
+            model.preferences.uiSize = original
+            notes.discardDraft()
+            return ["rows": rows, "live": live]
         }
 
         func keys() async -> [String: Any] {
