@@ -85,12 +85,12 @@ nonisolated enum WebAccessibility {
         let now = ProcessInfo.processInfo.systemUptime
         let app = NSRunningApplication(processIdentifier: pid)
         guard var entry = state.withLock({ entries -> Entry? in
-            if entries.count > 512 { entries = entries.filter { $0.value.since > 0 && now - $0.value.since < warmup } }
+            if entries.count > 512 { entries = entries.filter { $0.value.retryAt > now || ($0.value.attempts > 0 && !$0.value.done) || ($0.value.since > 0 && now - $0.value.since < warmup) } }
             var entry = entries[key] ?? Entry()
             if entry.done || entry.retryAt > now { return nil }
             if !entry.familyKnown {
                 entry.family = app.flatMap(family(of:))
-                entry.familyKnown = true
+                entry.familyKnown = app != nil
             }
             guard entry.family != nil || unknownToo else {
                 entries[key] = entry
@@ -117,6 +117,11 @@ nonisolated enum WebAccessibility {
         }
         state.withLock { $0[key] = entry }
         return result == .success
+    }
+
+    static func retrying(_ pid: pid_t?) -> Bool {
+        guard let pid, let entry = state.withLock({ $0[key(pid)] }) else { return false }
+        return !entry.done && entry.attempts > 0
     }
 
     static func warming(_ pid: pid_t?) -> Bool {
@@ -561,28 +566,35 @@ final class NoteAim {
     }
 
     private func pick(at point: CGPoint) {
-        if let pid = hoveredWindow?.pid, mode == .element, level == 0, coarse(hovered), !WebAccessibility.warming(pid) {
-            WebAccessibility.enable(pid, unknownToo: true)
-        }
-        if let pid = hoveredWindow?.pid, WebAccessibility.warming(pid), mode == .element, level == 0, coarse(hovered) {
-            holdClick(at: point, pid: pid)
-            return
+        if mode == .element, level == 0, coarse(hovered) {
+            let window = NoteShooter.window(at: point)
+            if let pid = NoteShooter.ownerPID(at: point) ?? window?.pid, coarse(Self.chain(at: point, inside: window).first, in: window) {
+                if !WebAccessibility.warming(pid) { WebAccessibility.enable(pid, unknownToo: true) }
+                if WebAccessibility.warming(pid) || WebAccessibility.retrying(pid) {
+                    holdClick(at: point, pid: pid, window: window)
+                    return
+                }
+            }
         }
         if let mark = resolveMark(at: point) { commit(mark) }
     }
 
     private func coarse(_ element: NoteElement?) -> Bool {
-        guard let element else { return true }
-        if ["Scroll area", "HTML content", "Web area", "Group"].contains(element.role ?? "") { return true }
-        guard let window = hoveredWindow?.frame else { return false }
-        return element.rect.area >= window.area * 0.5
+        coarse(element, in: hoveredWindow)
     }
 
-    private func holdClick(at point: CGPoint, pid: pid_t) {
+    private func coarse(_ element: NoteElement?, in window: NoteWindow?) -> Bool {
+        guard let element else { return true }
+        if ["Scroll area", "HTML content", "Web area", "Group"].contains(element.role ?? "") { return true }
+        guard let frame = window?.frame else { return false }
+        return element.rect.area >= frame.area * 0.5
+    }
+
+    private func holdClick(at point: CGPoint, pid: pid_t, window: NoteWindow?) {
         guard heldID == nil else { return }
         let id = Self.newID()
         let token = session
-        let window = hoveredWindow
+        let deadline = ProcessInfo.processInfo.systemUptime + 8
         heldID = id
         holding = true
         onHold?(id, window)
@@ -591,7 +603,8 @@ final class NoteAim {
             while !Task.isCancelled {
                 guard let self, self.session == token else { return }
                 best = Self.chain(at: point, inside: window).first ?? best
-                if !self.coarse(best) || !WebAccessibility.warming(pid) { break }
+                if WebAccessibility.retrying(pid) { WebAccessibility.enable(pid, unknownToo: true) }
+                if !self.coarse(best, in: window) || ProcessInfo.processInfo.systemUptime > deadline || !(WebAccessibility.warming(pid) || WebAccessibility.retrying(pid)) { break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
             guard let self, !Task.isCancelled, self.isActive, self.session == token, self.heldID == id else { return }
@@ -599,7 +612,7 @@ final class NoteAim {
             self.holding = false
             self.holdTask = nil
             NSLog("[scout-note] held a click while the page woke up; picked %@", best?.title ?? "the window")
-            if self.coarse(best), let window {
+            if self.coarse(best, in: window), let window {
                 self.commit(NoteAimMark(id: id, kind: .window, rect: window.frame, window: window))
                 self.onNotice?("The page didn't share its elements in time, so Scout took the window. Drag over an area to be precise.")
             } else if let best {
