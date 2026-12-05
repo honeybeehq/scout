@@ -166,6 +166,7 @@ final class NoteAim {
     private(set) var chain: [NoteElement] = []
     private(set) var level = 0
     private(set) var hoveredWindow: NoteWindow?
+    @ObservationIgnored private var hoveredTop: CGWindowID?
     private(set) var drag: CGRect?
     private(set) var pointer: CGPoint = .zero
     private(set) var capturing = false
@@ -372,9 +373,10 @@ final class NoteAim {
         guard signature != hoverSignature else { return }
         hoverSignature = signature
         let wantsElement = mode == .element
-        let (window, elements, fresh) = await Self.resolve(at: point, elements: wantsElement)
+        let (window, elements, fresh, top) = await Self.resolve(at: point, elements: wantsElement)
         guard isActive, dragStart == nil, hoverSignature == signature else { return }
         if hoveredWindow != window { hoveredWindow = window }
+        hoveredTop = top
         if elements != chain {
             let previous = hovered
             chain = elements
@@ -403,11 +405,12 @@ final class NoteAim {
     }
 
     @concurrent
-    nonisolated private static func resolve(at point: CGPoint, elements: Bool) async -> (NoteWindow?, [NoteElement], Bool) {
+    nonisolated private static func resolve(at point: CGPoint, elements: Bool) async -> (NoteWindow?, [NoteElement], Bool, CGWindowID?) {
+        let top = NoteShooter.topWindowID(at: point)
         let window = NoteShooter.window(at: point)
-        guard elements else { return (window, [], false) }
+        guard elements else { return (window, [], false, top) }
         let fresh = (NoteShooter.ownerPID(at: point) ?? window?.pid).map { WebAccessibility.enable($0) } ?? false
-        return (window, chain(at: point, inside: window), fresh)
+        return (window, chain(at: point, inside: window), fresh, top)
     }
 
     nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
@@ -580,7 +583,7 @@ final class NoteAim {
             onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
             return
         }
-        if level > 0, hoveredWindow?.id == window.id {
+        if level > 0, hoveredWindow?.id == window.id, hoveredTop == window.id {
             if let mark = resolveMark(at: point) { commit(mark) }
             return
         }
@@ -622,7 +625,7 @@ final class NoteAim {
             var best: NoteElement?
             while !Task.isCancelled {
                 guard let self, self.session == token else { return }
-                guard NoteShooter.ownerPID(at: point) == pid, NoteShooter.window(at: point)?.id == window?.id else {
+                guard NoteShooter.ownerPID(at: point) == pid, NoteShooter.window(at: point)?.id == window?.id, NoteShooter.topWindowID(at: point) == window?.id else {
                     NSLog("[scout-note] the window under a held click changed; dropped it")
                     self.dropHold()
                     return
@@ -664,7 +667,7 @@ final class NoteAim {
     private func settle(_ index: Int) {
         if case .element = marks[index].kind { marks[index].kind = .region }
         if case .window = marks[index].kind { marks[index].kind = .region }
-        marks[index].window = NoteShooter.window(at: marks[index].rect.center)
+        marks[index].window = NoteShooter.captureWindow(at: marks[index].rect.center)
         onAdjust?(marks[index])
     }
 

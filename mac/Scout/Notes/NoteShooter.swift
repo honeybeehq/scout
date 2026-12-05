@@ -64,7 +64,8 @@ nonisolated enum NoteShooter {
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         for info in windows {
             guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != ownPID,
-                  (info[kCGWindowLayer as String] as? Int ?? 0) < 25,
+                  (info[kCGWindowLayer as String] as? Int ?? 0) < 1000,
+                  (info[kCGWindowOwnerName as String] as? String) != "Window Server",
                   (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds), rect.contains(point),
