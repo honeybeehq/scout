@@ -409,8 +409,10 @@ final class NoteAim {
         let window = NoteShooter.window(at: point)
         guard elements else { return (window, [], false, NoteShooter.topWindowID(at: point)) }
         let fresh = (NoteShooter.ownerPID(at: point) ?? window?.pid).map { WebAccessibility.enable($0) } ?? false
+        let before = NoteShooter.topWindowID(at: point)
         let elements = chain(at: point, inside: window)
-        return (window, elements, fresh, NoteShooter.topWindowID(at: point))
+        let after = NoteShooter.topWindowID(at: point)
+        return (window, elements, fresh, before == after ? after : nil)
     }
 
     nonisolated static func chain(at point: CGPoint, inside window: NoteWindow?, inWindowApp: Bool = false) -> [NoteElement] {
@@ -583,7 +585,7 @@ final class NoteAim {
             onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
             return
         }
-        if level > 0, hoveredWindow?.id == window.id, hoveredTop == window.id {
+        if level > 0, hoveredWindow?.id == window.id, hoveredTop == window.id, hovered?.rect.insetBy(dx: -2, dy: -2).contains(point) == true {
             if let mark = resolveMark(at: point) { commit(mark) }
             return
         }
