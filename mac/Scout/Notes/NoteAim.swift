@@ -105,18 +105,20 @@ nonisolated enum WebAccessibility {
         let result = AXElement.application(pid).setBool(attribute, true)
         let name = app?.localizedName ?? "\(pid)"
         NSLog("[scout-note] web accessibility for %@%@: %@ → AXError %d", name, entry.family == nil ? " (not a known Chromium or Electron bundle)" : "", attribute, result.rawValue)
+        let known = entry.family != nil
         switch result {
-        case .success:
-            entry.done = true
-            entry.since = now
         case .cannotComplete where entry.attempts < 4:
             entry.attempts += 1
             entry.retryAt = now + 0.25 * Double(1 << entry.attempts)
+        case .success:
+            entry.done = true
+            entry.since = now
         default:
             entry.done = true
+            if known { entry.since = now }
         }
         state.withLock { $0[key] = entry }
-        return result == .success
+        return entry.since == now
     }
 
     static func pending(_ pid: pid_t?) -> Bool {
