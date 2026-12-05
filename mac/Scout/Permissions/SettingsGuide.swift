@@ -259,9 +259,36 @@ private struct AppIconDragTile: View {
             .frame(width: 64, height: 64)
             .scaleEffect(hovering ? 1.06 : 1)
             .animation(Motion.snappy, value: hovering)
+            .overlay(BundleDragSource())
             .onHover { hovering = $0 }
-            .onDrag { NSItemProvider(object: Bundle.main.bundleURL as NSURL) }
             .help("Drag Scout into the list")
+    }
+}
+
+private struct BundleDragSource: NSViewRepresentable {
+    func makeNSView(context: Context) -> BundleDragView { BundleDragView() }
+    func updateNSView(_ view: BundleDragView, context: Context) {}
+}
+
+final class BundleDragView: NSView, NSDraggingSource {
+    private var dragging = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard !dragging else { return }
+        dragging = true
+        let item = NSDraggingItem(pasteboardWriter: Bundle.main.bundleURL as NSURL)
+        item.setDraggingFrame(bounds, contents: NSApp.applicationIconImage)
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .outsideApplication ? [.copy, .link, .generic] : []
     }
 }
 
