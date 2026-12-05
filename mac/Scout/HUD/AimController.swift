@@ -386,11 +386,11 @@ private struct AimOverlay: View {
                     .offset(x: local.minX - 3, y: local.minY - 3)
                     .animation(Motion.snappy, value: local)
 
-                if CGRect(origin: .zero, size: size).contains(CGPoint(x: local.midX, y: local.midY)) {
+                if AimLabelPlacement.shows(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height), onScreenAt: screenOrigin, size: size) {
                     AimChip(label: target.displayName)
                         .scaledToLiveUISize()
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { chipWidth = $0 }
-                        .offset(x: min(local.minX - 3, max(4, size.width - chipWidth - 4)), y: max(4, local.minY - 28 * LiveUIScale.value))
+                        .offset(x: max(4, min(local.minX - 3, size.width - chipWidth - 4)), y: max(4, local.minY - 28 * LiveUIScale.value))
                         .animation(Motion.snappy, value: local)
                 }
             }

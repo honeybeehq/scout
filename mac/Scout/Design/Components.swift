@@ -610,6 +610,20 @@ private struct DiscardOutlineStyle: ButtonStyle {
     }
 }
 
+enum AimLabelPlacement {
+    static func shows(_ target: CGRect, onScreenAt origin: CGPoint, size: CGSize) -> Bool {
+        let screen = CGRect(origin: origin, size: size)
+        let center = CGPoint(x: target.midX, y: target.midY)
+        var count: UInt32 = 0
+        var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+        _ = CGGetActiveDisplayList(16, &displays, &count)
+        let owned = displays.prefix(Int(count)).contains { CGDisplayBounds($0).contains(center) }
+        if owned { return screen.contains(center) }
+        guard let pointer = CGEvent(source: nil)?.location else { return false }
+        return screen.contains(pointer)
+    }
+}
+
 struct AimChip: View {
     var role: String?
     var label: String
