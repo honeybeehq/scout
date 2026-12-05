@@ -567,21 +567,34 @@ final class NoteAim {
     }
 
     private func pick(at point: CGPoint) {
-        if mode == .element, level == 0, coarse(hovered) {
-            let window = NoteShooter.window(at: point)
-            let first = Self.chain(at: point, inside: window).first
-            if let pid = NoteShooter.ownerPID(at: point) ?? window?.pid, coarse(first, in: window) {
-                if !WebAccessibility.warming(pid) { WebAccessibility.enable(pid, unknownToo: true) }
-                if WebAccessibility.warming(pid) || WebAccessibility.pending(pid) {
-                    holdClick(at: point, pid: pid, window: window)
-                    return
-                }
-            } else if let first, let window {
-                commit(NoteAimMark(id: Self.newID(), kind: .element(first), rect: first.rect, window: window))
+        let window = NoteShooter.window(at: point)
+        let stale = hoveredWindow?.id != window?.id
+        guard mode == .element, level == 0 || stale else {
+            if let mark = resolveMark(at: point) { commit(mark) }
+            return
+        }
+        if let owner = NoteShooter.ownerPID(at: point), let window, owner != window.pid {
+            NSLog("[scout-note] the click landed on another app's floating window; not guessing which window to capture")
+            onNotice?("Scout couldn't tell which window that is. Drag over it to mark an area.")
+            return
+        }
+        guard let window else {
+            if let mark = resolveMark(at: point) { commit(mark) }
+            return
+        }
+        let first = Self.chain(at: point, inside: window, inWindowApp: true).first
+        if coarse(first, in: window) {
+            if !WebAccessibility.warming(window.pid) { WebAccessibility.enable(window.pid, unknownToo: true) }
+            if WebAccessibility.warming(window.pid) || WebAccessibility.pending(window.pid) {
+                holdClick(at: point, pid: window.pid, window: window)
                 return
             }
         }
-        if let mark = resolveMark(at: point) { commit(mark) }
+        if let first {
+            commit(NoteAimMark(id: Self.newID(), kind: .element(first), rect: first.rect, window: window))
+        } else {
+            commit(NoteAimMark(id: Self.newID(), kind: .window, rect: window.frame, window: window))
+        }
     }
 
     private func coarse(_ element: NoteElement?) -> Bool {
