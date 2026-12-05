@@ -85,7 +85,7 @@ nonisolated enum WebAccessibility {
         let now = ProcessInfo.processInfo.systemUptime
         let app = NSRunningApplication(processIdentifier: pid)
         guard var entry = state.withLock({ entries -> Entry? in
-            if entries.count > 512 { entries = entries.filter { $0.value.retryAt > now || ($0.value.attempts > 0 && !$0.value.done) || ($0.value.since > 0 && now - $0.value.since < warmup) } }
+            if entries.count > 512 { entries = entries.filter { $0.value.retryAt > now || ($0.value.attempts > 0 && !$0.value.done && now - $0.value.retryAt < 30) || ($0.value.since > 0 && now - $0.value.since < warmup) } }
             var entry = entries[key] ?? Entry()
             if entry.done || entry.retryAt > now { return nil }
             if !entry.familyKnown {
@@ -119,9 +119,10 @@ nonisolated enum WebAccessibility {
         return result == .success
     }
 
-    static func retrying(_ pid: pid_t?) -> Bool {
+    static func pending(_ pid: pid_t?) -> Bool {
         guard let pid, let entry = state.withLock({ $0[key(pid)] }) else { return false }
-        return !entry.done && entry.attempts > 0
+        let now = ProcessInfo.processInfo.systemUptime
+        return !entry.done && (entry.attempts > 0 || entry.retryAt > now)
     }
 
     static func warming(_ pid: pid_t?) -> Bool {
@@ -568,12 +569,16 @@ final class NoteAim {
     private func pick(at point: CGPoint) {
         if mode == .element, level == 0, coarse(hovered) {
             let window = NoteShooter.window(at: point)
-            if let pid = NoteShooter.ownerPID(at: point) ?? window?.pid, coarse(Self.chain(at: point, inside: window).first, in: window) {
+            let first = Self.chain(at: point, inside: window).first
+            if let pid = NoteShooter.ownerPID(at: point) ?? window?.pid, coarse(first, in: window) {
                 if !WebAccessibility.warming(pid) { WebAccessibility.enable(pid, unknownToo: true) }
-                if WebAccessibility.warming(pid) || WebAccessibility.retrying(pid) {
+                if WebAccessibility.warming(pid) || WebAccessibility.pending(pid) {
                     holdClick(at: point, pid: pid, window: window)
                     return
                 }
+            } else if let first, let window {
+                commit(NoteAimMark(id: Self.newID(), kind: .element(first), rect: first.rect, window: window))
+                return
             }
         }
         if let mark = resolveMark(at: point) { commit(mark) }
@@ -602,9 +607,14 @@ final class NoteAim {
             var best: NoteElement?
             while !Task.isCancelled {
                 guard let self, self.session == token else { return }
-                best = Self.chain(at: point, inside: window).first ?? best
-                if WebAccessibility.retrying(pid) { WebAccessibility.enable(pid, unknownToo: true) }
-                if !self.coarse(best, in: window) || ProcessInfo.processInfo.systemUptime > deadline || !(WebAccessibility.warming(pid) || WebAccessibility.retrying(pid)) { break }
+                guard NoteShooter.ownerPID(at: point) == pid, NoteShooter.window(at: point)?.id == window?.id else {
+                    NSLog("[scout-note] the window under a held click changed; dropped it")
+                    self.dropHold()
+                    return
+                }
+                best = Self.chain(at: point, inside: window, inWindowApp: true).first ?? best
+                if WebAccessibility.pending(pid) { WebAccessibility.enable(pid, unknownToo: true) }
+                if !self.coarse(best, in: window) || ProcessInfo.processInfo.systemUptime > deadline || !(WebAccessibility.warming(pid) || WebAccessibility.pending(pid)) { break }
                 try? await Task.sleep(for: .milliseconds(200))
             }
             guard let self, !Task.isCancelled, self.isActive, self.session == token, self.heldID == id else { return }
@@ -619,6 +629,9 @@ final class NoteAim {
                 self.commit(NoteAimMark(id: id, kind: .element(best), rect: best.rect, window: window))
             } else if let window {
                 self.commit(NoteAimMark(id: id, kind: .window, rect: window.frame, window: window))
+            } else {
+                self.onRelease?(id, false)
+                return
             }
             self.onRelease?(id, true)
         }
