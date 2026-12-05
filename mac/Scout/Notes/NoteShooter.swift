@@ -60,15 +60,12 @@ nonisolated enum NoteShooter {
         return nil
     }
 
-    static let systemOverlayOwners: Set<String> = ["Window Server", "Notification Center", "NotificationCenter", "Control Center", "SystemUIServer"]
+    static let systemOverlayOwners: Set<String> = ["Window Server", "Notification Center", "NotificationCenter"]
 
     private static func overlay(_ info: [String: Any], rect: CGRect) -> Bool {
-        let layer = info[kCGWindowLayer as String] as? Int ?? 0
-        if let owner = info[kCGWindowOwnerName as String] as? String, systemOverlayOwners.contains(owner) { return true }
-        guard layer >= 20 else { return false }
+        guard let owner = info[kCGWindowOwnerName as String] as? String, systemOverlayOwners.contains(owner) else { return false }
         return NSScreen.screens.contains { screen in
-            let frame = screen.frame
-            return abs(rect.width - frame.width) < 2 && abs(rect.height - frame.height) < 2
+            abs(rect.minX - screen.frame.minX) < 2 && abs(rect.width - screen.frame.width) < 2 && abs(rect.height - screen.frame.height) < 2
         }
     }
 
