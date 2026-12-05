@@ -11,6 +11,11 @@ final class NoteCardPanel: NSPanel {
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var frame = frameRect
         if let topEdge { frame.origin.y = topEdge - frame.height }
+        if let visible = (screen ?? NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main)?.visibleFrame, frame.minX > -5_000 {
+            frame.origin.x = min(max(frame.minX, visible.minX + 8), max(visible.minX + 8, visible.maxX - frame.width - 8))
+            if frame.minY < visible.minY + 8 { frame.origin.y = visible.minY + 8 }
+            if frame.maxY > visible.maxY - 8 { frame.origin.y = max(visible.minY + 8, visible.maxY - 8 - frame.height) }
+        }
         super.setFrame(frame, display: flag)
     }
 }
@@ -34,10 +39,12 @@ final class NoteCardController {
         return rep
     }
 
-    func fit() -> [String: Any]? {
-        guard let panel, let view = panel.contentViewController?.view else { return nil }
-        let needed = view.fittingSize
-        return ["panel": [Int(panel.frame.width), Int(panel.frame.height)], "content": [Int(needed.width.rounded()), Int(needed.height.rounded())], "expectedWidth": Int(width), "fits": needed.width <= panel.frame.width + 1 && needed.height <= panel.frame.height + 1 && abs(panel.frame.width - width) < 1]
+    var contentSize: CGSize { panel?.contentViewController?.view.fittingSize ?? .zero }
+
+    func moveTopLeft(to point: CGPoint) {
+        guard let panel else { return }
+        panel.topEdge = point.y
+        panel.setFrame(CGRect(x: point.x, y: point.y - panel.frame.height, width: panel.frame.width, height: panel.frame.height), display: true)
     }
 
     func prepare(_ notes: WrittenFeedback) {
@@ -64,7 +71,7 @@ final class NoteCardController {
         guard let panel, let notes else { return }
         let width = self.width
         let size = panel.contentViewController?.view.fittingSize ?? CGSize(width: width, height: 160)
-        let height = max(size.height, 120 * (notes.uiScale()))
+        let height = max(size.height, 120)
         let origin = Self.place(anchor: anchor, width: width, height: height)
         panel.topEdge = nil
         panel.setFrame(CGRect(x: origin.x, y: origin.y, width: width, height: height), display: false)
@@ -443,9 +450,11 @@ private struct NoteThumb: View {
                         .foregroundStyle(Palette.onInk)
                         .frame(width: 16, height: 16)
                         .background(Palette.ink, in: Circle())
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .offset(x: 5, y: -5)
+                .offset(x: 11, y: -11)
                 .accessibilityLabel("Remove capture \(number)")
             }
         }
