@@ -836,7 +836,7 @@ struct BasketPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .scaledToLiveUISize()
     }

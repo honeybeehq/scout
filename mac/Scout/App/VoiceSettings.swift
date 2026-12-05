@@ -27,7 +27,7 @@ struct VoiceSection: View {
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Palette.sunken, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                 .padding(.bottom, 12)
         }
         .task {

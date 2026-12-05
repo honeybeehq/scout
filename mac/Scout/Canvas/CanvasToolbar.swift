@@ -115,7 +115,7 @@ struct CanvasToolbar: View {
                     .padding(.vertical, 6)
                     .frame(minHeight: 28)
                     .background(Palette.hud, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
                     .hitArea("toast", chrome)
                     .frame(maxWidth: 560)
@@ -204,7 +204,7 @@ struct CanvasToolbar: View {
         }
         .padding(5)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.22), radius: 8, y: 2)
         .fixedSize()
     }
@@ -237,7 +237,7 @@ struct CanvasToolbar: View {
         .padding(.trailing, 4)
         .padding(.vertical, 4)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.18), radius: 6, y: 1)
         .fixedSize()
     }
@@ -290,7 +290,7 @@ private struct CanvasShortcutCard: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         .fixedSize()
         .accessibilityElement(children: .combine)
@@ -339,10 +339,10 @@ private struct InkSwatch: View {
             VStack(spacing: 1) {
                 Circle()
                     .fill(Color(nsColor: ink.color))
-                    .overlay(Circle().strokeBorder(Palette.stroke, lineWidth: 1))
+                    .overlay(Circle().strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
                     .frame(width: 13, height: 13)
                     .padding(2)
-                    .overlay(Circle().strokeBorder(selected ? Palette.ink : .clear, lineWidth: 1.5))
+                    .overlay(Circle().strokeBorder(selected ? Palette.ink : .clear, lineWidth: 1.5).allowsHitTesting(false))
                     .frame(height: 17)
                 Text("\(number)")
                     .font(.system(size: 9.5, weight: .semibold).monospaced())
@@ -422,7 +422,7 @@ struct CanvasClearChip: View {
                 .foregroundStyle(hovering ? Palette.onInk : Palette.textSecondary)
                 .frame(width: 28, height: 28)
                 .background(hovering ? Palette.ink : Palette.hud, in: Circle())
-                .overlay(Circle().strokeBorder(Palette.stroke))
+                .overlay(Circle().strokeBorder(Palette.stroke).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
                 .contentShape(Circle())
         }

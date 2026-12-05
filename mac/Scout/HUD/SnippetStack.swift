@@ -79,7 +79,7 @@ private struct FormingCard: View {
         .overlay(alignment: .leading) { StateRail(color: Palette.recording) }
         .overlay {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-                .strokeBorder(Palette.accent, lineWidth: 1.5)
+                .strokeBorder(Palette.accent, lineWidth: 1.5).allowsHitTesting(false)
         }
         .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
@@ -156,7 +156,7 @@ struct SnippetCardView: View {
         .padding([.trailing, .vertical], 12)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.card, style: .continuous))
         .overlay(alignment: .leading) { StateRail(color: CardStateTag.color(for: card.state)) }
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
 

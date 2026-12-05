@@ -51,7 +51,7 @@ private struct LinearAccountSection: View {
                     .padding(.horizontal, 8)
                     .frame(height: 28)
                     .background(Palette.sunken, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                     .disabled(connecting)
                     .onSubmit { Task { await account.connect() } }
                 Button(connecting ? "Checking…" : "Connect") { Task { await account.connect() } }
@@ -263,7 +263,7 @@ private struct PickerLabel: View {
         .padding(.horizontal, 10)
         .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .fixedSize()
         .contentShape(.rect(cornerRadius: Radius.control))
     }
@@ -359,7 +359,7 @@ private struct TeamList: View {
                 .padding(.horizontal, 8)
                 .frame(height: 28)
                 .background(Palette.sunken, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(filtered) { team in

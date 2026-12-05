@@ -224,7 +224,7 @@ struct KeepBothBubble: View {
         .padding(.horizontal, 10)
         .frame(height: 28)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
         .fixedSize()
     }

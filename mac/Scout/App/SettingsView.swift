@@ -380,7 +380,7 @@ private struct SuggestionSection: View {
                             .padding(.horizontal, 8)
                             .frame(width: 170, height: 28)
                             .background(Palette.sunken, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                             .onSubmit { suggestions.saveKey() }
                         Button("Save") { suggestions.saveKey() }
                             .buttonStyle(SecondaryButtonStyle())

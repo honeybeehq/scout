@@ -57,7 +57,7 @@ struct SurfaceCard: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(fill, in: .rect(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(stroke))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(stroke).allowsHitTesting(false))
     }
 }
 
@@ -96,7 +96,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             .padding(.horizontal, 11)
             .frame(height: 28)
             .background(configuration.isPressed ? Palette.fillStrong : Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(Motion.snappy, value: configuration.isPressed)
             .contentShape(.rect(cornerRadius: Radius.control))
@@ -277,6 +277,7 @@ struct Keycap: View {
                     .overlay(
                         RoundedRectangle(cornerRadius: size * 0.18, style: .continuous)
                             .strokeBorder(pressed ? Palette.accent : Palette.stroke, lineWidth: 1)
+                            .allowsHitTesting(false)
                     )
                     .shadow(color: pressed ? .clear : Palette.stroke, radius: 0, y: 2)
             }
@@ -338,7 +339,7 @@ struct StatusBadge: View {
         .padding(.horizontal, 7)
         .frame(height: 20)
         .background(Palette.fill, in: .rect(cornerRadius: Radius.tag, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.hairline))
+        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.hairline).allowsHitTesting(false))
     }
 }
 
@@ -354,7 +355,7 @@ struct StateTag: View {
             .foregroundStyle(tone == .neutral ? Palette.textSecondary : tone == .active ? Palette.accentText : tone.color)
             .padding(.horizontal, 5)
             .frame(height: 16)
-            .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(tone == .neutral ? Palette.stroke : tone.color.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(tone == .neutral ? Palette.stroke : tone.color.opacity(0.6)).allowsHitTesting(false))
             .fixedSize()
     }
 }
@@ -371,7 +372,7 @@ struct IconOrb: View {
             .foregroundStyle(active ? Palette.onAccent : Palette.textSecondary)
             .frame(width: size, height: size)
             .background(active ? Palette.accent : Palette.raised, in: .rect(cornerRadius: size * 0.22, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous).strokeBorder(active ? Color.clear : Palette.hairline))
+            .overlay(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous).strokeBorder(active ? Color.clear : Palette.hairline).allowsHitTesting(false))
     }
 }
 
@@ -444,7 +445,7 @@ struct SegmentedChoice<Value: Hashable>: View {
         }
         .padding(2)
         .background(Palette.raised, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.hairline))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.hairline).allowsHitTesting(false))
         .fixedSize(horizontal: !fill, vertical: true)
     }
 }
@@ -472,7 +473,7 @@ struct ChoiceMenu<Value: Hashable>: View {
             .padding(.horizontal, 10)
             .frame(height: max(26, LiveUIScale.smallestHit))
             .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
             .fixedSize()
         }
         .fixedSize()
@@ -496,7 +497,7 @@ struct NumberStepper: View {
         }
         .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
         .fixedSize()
     }
 
@@ -592,7 +593,7 @@ private struct DangerKeyHint: View {
             .foregroundStyle(Color.white)
             .padding(.horizontal, 4)
             .frame(minHeight: 17)
-            .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Color.white.opacity(0.7), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Color.white.opacity(0.7), lineWidth: 1).allowsHitTesting(false))
             .fixedSize()
     }
 }
@@ -669,7 +670,7 @@ struct PinBadge: View {
             .foregroundStyle(Palette.onAccent)
             .frame(width: 22, height: 22)
             .background(Palette.accent, in: .rect(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white, lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white, lineWidth: 1.5).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
     }
 }

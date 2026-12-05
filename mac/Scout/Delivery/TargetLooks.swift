@@ -195,7 +195,7 @@ struct TargetIcon: View {
                     .foregroundStyle(Palette.textTertiary)
                     .frame(width: size, height: size)
                     .background(Palette.raised, in: .rect(cornerRadius: Self.radius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Palette.hairline))
+                    .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Palette.hairline).allowsHitTesting(false))
             } else if let look = target.look, let avatar = LookStore.shared.avatar(look) {
                 Image(nsImage: avatar.image)
                     .resizable()
@@ -215,14 +215,14 @@ struct TargetIcon: View {
                 }
                 .frame(width: size, height: size)
                 .background(Color(nsColor: tint.background), in: .rect(cornerRadius: Self.radius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color(nsColor: tint.foreground).opacity(0.22)))
+                .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color(nsColor: tint.foreground).opacity(0.22)).allowsHitTesting(false))
             } else {
                 Text(initial(target.look?.glyph))
                     .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.textSecondary)
                     .frame(width: size, height: size)
                     .background(Palette.raised, in: .rect(cornerRadius: Self.radius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
             }
         }
         .frame(width: size, height: size)

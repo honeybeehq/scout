@@ -192,7 +192,7 @@ private struct MockCheckout: View {
         }
         .foregroundStyle(Palette.text)
         .background(Palette.surface, in: .rect(cornerRadius: Radius.panel))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel).strokeBorder(Palette.stroke))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel).strokeBorder(Palette.stroke).allowsHitTesting(false))
     }
 }
 
@@ -228,7 +228,7 @@ private struct PinMarker: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(Palette.accent)
                 .frame(width: 14, height: 14)
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white, lineWidth: 2).allowsHitTesting(false))
         }
         .allowsHitTesting(false)
         .transition(.scale(scale: 0.2).combined(with: .opacity))

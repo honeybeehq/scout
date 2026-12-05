@@ -677,7 +677,7 @@ struct TargetPickerView: View {
         }
         .frame(width: TargetPickerController.size.width, height: model.isCompact ? 52 : model.height, alignment: .topLeading)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
         .scaledToLiveUISize()
         .onChange(of: model.focusToken, initial: true) { fieldFocused = true }
@@ -934,7 +934,7 @@ struct TargetPickerView: View {
                 .foregroundStyle(selected ? Palette.onInk : Palette.accentText)
                 .padding(.horizontal, 5)
                 .frame(height: 16)
-                .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(selected ? Palette.onInk.opacity(0.5) : Palette.accent.opacity(0.6)))
+                .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(selected ? Palette.onInk.opacity(0.5) : Palette.accent.opacity(0.6)).allowsHitTesting(false))
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Suggested via TypeSafe")
@@ -974,7 +974,7 @@ struct TargetPickerView: View {
         .background(selected ? Palette.ink : suggested ? Palette.accentWash : .clear, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay {
             if suggested, !selected {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.accent.opacity(0.45), lineWidth: 1)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.accent.opacity(0.45), lineWidth: 1).allowsHitTesting(false)
             }
         }
         .opacity(model.pending.map { $0.target.key == target.key ? 1 : 0.4 } ?? 1)

@@ -336,7 +336,7 @@ private struct ParentTitleEditor: View {
                 .padding(.horizontal, 8)
                 .frame(height: 30)
                 .background(Palette.sunken, in: .rect(cornerRadius: Radius.control, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                 .onSubmit { done() }
             if let plan {
                 Text("Files in \(plan.target.team.key) · \(plan.target.team.name) first, then \(plan.children.count == 1 ? "1 sub-issue" : "\(plan.children.count) sub-issues") in task order. No video on the parent.")
@@ -507,7 +507,7 @@ private struct TransportButton: View {
             .padding(.trailing, shortcut == nil ? 9 : 5)
             .frame(height: 26)
             .background(on == true ? Palette.fillStrong : Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(enabled ? Palette.stroke : Palette.hairline))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(enabled ? Palette.stroke : Palette.hairline).allowsHitTesting(false))
             .foregroundStyle(enabled ? Palette.text : Palette.textQuaternary)
             .contentShape(.rect(cornerRadius: Radius.control))
         }
@@ -567,7 +567,7 @@ private struct SecondaryLabel: ViewModifier {
             .padding(.horizontal, 11)
             .frame(height: 28)
             .background(caution ? Palette.cautionFill : Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(caution ? Color.clear : Palette.stroke))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(caution ? Color.clear : Palette.stroke).allowsHitTesting(false))
             .contentShape(.rect(cornerRadius: Radius.control))
     }
 }

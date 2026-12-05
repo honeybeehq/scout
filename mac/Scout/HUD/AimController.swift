@@ -417,7 +417,7 @@ private struct PinPulse: View {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(Palette.accent)
                 .frame(width: 16, height: 16)
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white, lineWidth: 2))
+                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white, lineWidth: 2).allowsHitTesting(false))
                 .scaleEffect(expanded ? 1 : 0.3)
         }
         .onAppear {

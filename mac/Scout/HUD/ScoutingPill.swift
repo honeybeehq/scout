@@ -85,7 +85,7 @@ struct ScoutingPill: View {
         .barSlot("bar")
         .frame(maxHeight: .infinity, alignment: .bottom)
         .background(Palette.hud, in: NotchShape(radius: Self.cornerRadius))
-        .overlay(NotchShape(radius: Self.cornerRadius).strokeBorder(Palette.stroke).padding(.top, -2).clipped())
+        .overlay(NotchShape(radius: Self.cornerRadius).strokeBorder(Palette.stroke).padding(.top, -2).clipped().allowsHitTesting(false))
         .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
         .padding(.bottom, Self.shadowMargin)
         .frame(width: Self.windowSize.width, alignment: .top)

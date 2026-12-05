@@ -144,7 +144,7 @@ struct LinearSection: View {
                 .padding(.horizontal, 7)
                 .frame(height: 22)
                 .background(Palette.fill, in: .rect(cornerRadius: Radius.tag, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.hairline))
+                .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.hairline).allowsHitTesting(false))
             }
             if !card.isLocked, !others.isEmpty {
                 ScoutMenu {
@@ -157,7 +157,7 @@ struct LinearSection: View {
                         .foregroundStyle(Palette.textSecondary)
                         .frame(width: max(22, LiveUIScale.smallestHit), height: max(22, LiveUIScale.smallestHit))
                         .background(Palette.surface, in: .rect(cornerRadius: Radius.tag, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.tag, style: .continuous).strokeBorder(Palette.stroke).allowsHitTesting(false))
                 }
                 .fixedSize()
                 .help("Add a label from \(target.team.key)")

@@ -975,7 +975,7 @@ private struct NoteMarkView: View {
                 ForEach(Array(handles.enumerated()), id: \.offset) { _, point in
                     Rectangle()
                         .fill(Palette.hud)
-                        .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5))
+                        .overlay(Rectangle().strokeBorder(Palette.accent, lineWidth: 1.5).allowsHitTesting(false))
                         .frame(width: 8, height: 8)
                         .offset(x: point.x - 4, y: point.y - 4)
                 }
@@ -1053,7 +1053,7 @@ private struct NoteAimHints: View {
         .padding(.trailing, 6)
         .frame(height: 38)
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1).allowsHitTesting(false))
         .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
         .fixedSize()
         .scaledToLiveUISize()
