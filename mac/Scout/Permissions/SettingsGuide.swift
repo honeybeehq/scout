@@ -16,7 +16,7 @@ final class SettingsGuide {
     private var tracking: Task<Void, Never>?
 
     private static let settingsBundleID = "com.apple.systempreferences"
-    private static let panelSize = CGSize(width: 320, height: 236)
+    private static var panelSize: CGSize { LiveUIScale.scaled(CGSize(width: 320, height: 236)) }
     private static let gap: CGFloat = 14
 
     func show(for permission: Permission, offAndOn: Bool = false) {
@@ -64,7 +64,7 @@ final class SettingsGuide {
         panel.hasShadow = false
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        let host = NSHostingView(rootView: SettingsGuideView(guide: self))
+        let host = NSHostingView(rootView: SettingsGuideView(guide: self).scaledToLiveUISize())
         host.sizingOptions = []
         panel.contentView = host
         self.panel = panel
@@ -87,7 +87,7 @@ final class SettingsGuide {
             return
         }
         let origin = Self.placement(beside: settingsFrame, size: Self.panelSize)
-        if panel.frame.origin != origin || !panel.isVisible {
+        if panel.frame.origin != origin || panel.frame.size != Self.panelSize || !panel.isVisible {
             panel.setFrame(CGRect(origin: origin, size: Self.panelSize), display: true)
             panel.orderFrontRegardless()
         }

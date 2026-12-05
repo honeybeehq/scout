@@ -504,6 +504,14 @@ final class BasketPanelController {
 
     var frame: CGRect? { panel?.isVisible == true ? panel?.frame : nil }
 
+    var contentFit: CGSize { panel?.contentView?.fittingSize ?? .zero }
+
+    func render() -> NSBitmapImageRep? {
+        guard let view = panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
     func reserve(below height: CGFloat) {
         guard let panel, panel.isVisible, let visible = panel.screen?.visibleFrame, panel.frame.minY - height < visible.minY, visible.minY + height + panel.frame.height <= visible.maxY else { return }
         panel.setFrameOrigin(NSPoint(x: panel.frame.minX, y: visible.minY + height))
@@ -521,10 +529,10 @@ final class BasketPanelController {
     var isKey: Bool { panel?.isKeyWindow == true }
 
     private var size: CGSize {
-        if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return CGSize(width: 460, height: 64) }
+        if model.pending?.automatic == true || (model.phase == .sending && model.automaticSending) { return LiveUIScale.scaled(CGSize(width: 460, height: 64)) }
         return switch model.phase {
-        case .added, .notice, .done: CGSize(width: 480, height: 52)
-        default: CGSize(width: 460, height: 580)
+        case .added, .notice, .done: LiveUIScale.scaled(CGSize(width: 480, height: 52))
+        default: LiveUIScale.scaled(CGSize(width: 460, height: 580))
         }
     }
 
@@ -544,6 +552,9 @@ final class BasketPanelController {
         panel.becomesKeyOnlyIfNeeded = false
         panel.sharingType = SimulationMode.panelSharing
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        NotificationCenter.default.addObserver(forName: LiveUIScale.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.resize() }
+        }
         let host = FirstMouseHostingView(rootView: BasketPanelView().environment(model))
         host.sizingOptions = []
         panel.contentView = host
@@ -800,6 +811,7 @@ struct BasketPanelView: View {
         .background(Palette.hud, in: .rect(cornerRadius: Radius.panel, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
+        .scaledToLiveUISize()
     }
 
     private func line(_ text: String, tone: Tone, symbol: String?, retry: Bool = false, closable: Bool = false, action: String? = nil, probe: String? = nil) -> some View {
@@ -964,7 +976,7 @@ struct BasketPanelView: View {
                 Button { model.delete(item) } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .frame(width: 20, height: 18)
+                        .frame(width: max(20, LiveUIScale.smallestHit), height: max(18, LiveUIScale.smallestHit))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)

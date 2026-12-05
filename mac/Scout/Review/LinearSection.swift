@@ -51,9 +51,11 @@ struct LinearSection: View {
         }
         .sheet(isPresented: $previewing) {
             IssuePreview(draft: model.dispatcher.previewIssue(for: card), target: target, outgoing: Self.outgoing(card, dispatcher: model.dispatcher)) { previewing = false }
+                .scaledToLiveUISize()
         }
         .sheet(isPresented: Binding(get: { card.redactionSheet != nil }, set: { if !$0 { card.redactionSheet = nil } })) {
             RedactionSheet(review: review, card: card)
+                .scaledToLiveUISize()
         }
     }
 

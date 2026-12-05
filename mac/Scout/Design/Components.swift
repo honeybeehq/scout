@@ -111,7 +111,7 @@ struct QuietButtonStyle: ButtonStyle {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(isEnabled ? Palette.textSecondary : Palette.textQuaternary)
             .padding(.horizontal, 8)
-            .frame(minHeight: 26)
+            .frame(minWidth: LiveUIScale.smallestHit, minHeight: max(26, LiveUIScale.smallestHit))
             .background(configuration.isPressed ? Palette.fillRaised : Color.white.opacity(0.001), in: .rect(cornerRadius: Radius.control, style: .continuous))
             .contentShape(.rect(cornerRadius: Radius.control))
     }
@@ -406,6 +406,7 @@ struct SignalToggleStyle: ToggleStyle {
                         .padding(3)
                 }
             }
+            .frame(minHeight: LiveUIScale.smallestHit)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -433,7 +434,7 @@ struct SegmentedChoice<Value: Hashable>: View {
                         .foregroundStyle(selected ? (isEnabled ? Palette.onInk : Palette.text) : isEnabled ? Palette.textSecondary : Palette.textTertiary)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: fill ? .infinity : nil)
-                        .frame(height: 24)
+                        .frame(height: max(24, LiveUIScale.smallestHit))
                         .background(selected ? (isEnabled ? Palette.ink : Palette.fillStrong) : Color.clear, in: .rect(cornerRadius: 4, style: .continuous))
                         .contentShape(.rect(cornerRadius: 4))
                 }
@@ -469,7 +470,7 @@ struct ChoiceMenu<Value: Hashable>: View {
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 10)
-            .frame(height: 26)
+            .frame(height: max(26, LiveUIScale.smallestHit))
             .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
             .fixedSize()
@@ -493,7 +494,7 @@ struct NumberStepper: View {
                 .contentTransition(.numericText(value: value))
             stepButton("plus", enabled: value < range.upperBound) { value = min(range.upperBound, value + 1) }
         }
-        .frame(height: 26)
+        .frame(height: max(26, LiveUIScale.smallestHit))
         .background(Palette.surface, in: .rect(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Palette.stroke))
         .fixedSize()
@@ -505,7 +506,7 @@ struct NumberStepper: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: 9.5, weight: .bold))
-                .frame(width: 26, height: 26)
+                .frame(width: max(26, LiveUIScale.smallestHit), height: max(26, LiveUIScale.smallestHit))
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)

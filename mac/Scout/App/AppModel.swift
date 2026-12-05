@@ -138,6 +138,7 @@ final class AppModel {
         picker.model.onChoose = { [weak self] target, mode, intent, reason in self?.choose(target, mode: mode, intent: intent, reason: reason) }
         picker.model.immediateShortcut = { [preferences] in preferences.immediateShortcut }
         picker.model.onCopy = { [weak self] intent in self?.copyFromPicker(intent) }
+        LiveUIScale.preferences = preferences
         picker.model.onDismiss = { [weak self] in self?.dismissPicker() }
         picker.model.onRevealDebug = { [weak self] url in self?.revealDebugData(at: url) }
         connectSuggestions()
@@ -203,6 +204,9 @@ final class AppModel {
         }
         if let output = CloseDrill.output {
             Task { await CloseDrill.run(model: self, output: output) }
+        }
+        if let output = SizeDrill.output {
+            Task { await SizeDrill.run(model: self, output: output) }
         }
         if let fixture = QueuedSendDrill.fixture {
             Task { await QueuedSendDrill.run(model: self, fixtureURL: fixture) }

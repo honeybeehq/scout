@@ -165,7 +165,10 @@ final class Preferences {
     }
 
     var uiSize: UISize {
-        didSet { defaults.set(uiSize.rawValue, forKey: "appearance.uiSize") }
+        didSet {
+            defaults.set(uiSize.rawValue, forKey: "appearance.uiSize")
+            if uiSize != oldValue { NotificationCenter.default.post(name: LiveUIScale.changed, object: nil) }
+        }
     }
 
     var keepsDebugData: Bool {

@@ -17,6 +17,26 @@ private struct ScaledLayout: Layout {
     }
 }
 
+@MainActor
+enum LiveUIScale {
+    static weak var preferences: Preferences?
+    static let changed = Notification.Name("ScoutUISizeChanged")
+
+    static var value: CGFloat { preferences?.uiSize.scale ?? 1 }
+
+    static var smallestHit: CGFloat { 24 / value }
+
+    static func scaled(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width * value, height: size.height * value)
+    }
+}
+
+private struct LiveScale: ViewModifier {
+    func body(content: Content) -> some View {
+        content.scaled(by: LiveUIScale.value)
+    }
+}
+
 private struct ScoutScale: ViewModifier {
     @Environment(AppModel.self) private var model
 
@@ -28,6 +48,10 @@ private struct ScoutScale: ViewModifier {
 extension View {
     func scaledToUISize() -> some View {
         modifier(ScoutScale())
+    }
+
+    func scaledToLiveUISize() -> some View {
+        modifier(LiveScale())
     }
 
     func scaled(by scale: CGFloat) -> some View {
