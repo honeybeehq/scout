@@ -72,13 +72,20 @@ nonisolated enum WebAccessibility {
             seen[pid] = now
             return true
         }) else { return false }
-        guard let app = NSRunningApplication(processIdentifier: pid), let family = family(of: app) else {
-            state.withLock { $0[pid] = 0 }
-            return false
+        let app = NSRunningApplication(processIdentifier: pid)
+        let name = app?.localizedName ?? "\(pid)"
+        guard let app, let family = family(of: app) else {
+            let result = AXElement.application(pid).setBool("AXManualAccessibility", true)
+            NSLog("[scout-note] web accessibility for %@ (not a known Chromium or Electron bundle): AXManualAccessibility → AXError %d", name, result.rawValue)
+            guard result == .success else {
+                state.withLock { $0[pid] = 0 }
+                return false
+            }
+            return true
         }
         let attribute = family == .chromium ? "AXEnhancedUserInterface" : "AXManualAccessibility"
         let result = AXElement.application(pid).setBool(attribute, true)
-        NSLog("[scout-note] web accessibility for %@: %@ → AXError %d", app.localizedName ?? "\(pid)", attribute, result.rawValue)
+        NSLog("[scout-note] web accessibility for %@: %@ → AXError %d", name, attribute, result.rawValue)
         return true
     }
 
@@ -101,8 +108,13 @@ nonisolated enum WebAccessibility {
 
     static func family(of app: NSRunningApplication) -> Family? {
         if let bundleID = app.bundleIdentifier, chromiumBundlePrefixes.contains(where: bundleID.hasPrefix) { return .chromium }
-        guard let bundleURL = app.bundleURL else { return nil }
-        return FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) ? .electron : nil
+        var bundles = [app.bundleURL].compactMap { $0 }
+        var url = app.executableURL?.resolvingSymlinksInPath()
+        while let current = url, current.path != "/" {
+            if current.pathExtension == "app" { bundles.append(current) }
+            url = current.deletingLastPathComponent()
+        }
+        return bundles.contains { FileManager.default.fileExists(atPath: $0.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path) } ? .electron : nil
     }
 }
 
