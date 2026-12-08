@@ -581,6 +581,12 @@ extension ScoutingSession {
         var errorDescription: String? { "timed out after \(Int(seconds)) s" }
     }
 
+    nonisolated struct EmptyTranscript: LocalizedError {
+        var errorDescription: String? { "heard no words" }
+    }
+
+    nonisolated static let minimumSecondPassShare = 0.5
+
     static func secondPassLimit(forAudio seconds: Double) -> Double {
         30 + seconds
     }
@@ -615,7 +621,9 @@ extension ScoutingSession {
 
     nonisolated private static func run(_ engine: any TranscriptionEngine, _ request: TranscriptionRequest, limit: Double) async throws -> EngineTranscript {
         try await withTimeout(prepareLimit) { try await engine.prepare() }
-        return try await withTimeout(limit) { try await engine.transcribe(request) }
+        let transcript = try await withTimeout(limit) { try await engine.transcribe(request) }
+        guard transcript.segments.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw EmptyTranscript() }
+        return transcript
     }
 
     nonisolated private static func withTimeout<T: Sendable>(_ seconds: Double, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
@@ -653,6 +661,12 @@ extension ScoutingSession {
         })
         guard !utterances.isEmpty || ledger.utterances.isEmpty else {
             keepLive("second pass heard no words", engine: transcript.engine)
+            return
+        }
+        let liveWords = ledger.utterances.reduce(0) { $0 + max($1.words.count, $1.text.split(whereSeparator: \.isWhitespace).count) }
+        let finalWords = utterances.reduce(0) { $0 + max($1.words.count, $1.text.split(whereSeparator: \.isWhitespace).count) }
+        guard liveWords < 20 || Double(finalWords) >= Double(liveWords) * Self.minimumSecondPassShare else {
+            keepLive("second pass has \(finalWords) words against \(liveWords) live", engine: transcript.engine)
             return
         }
         let final = FinalTranscript(engine: transcript.engine, locale: transcript.locale, audioSeconds: result.audioSeconds, elapsedSeconds: result.elapsed, utterances: utterances)

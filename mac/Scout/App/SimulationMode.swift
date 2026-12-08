@@ -67,6 +67,10 @@ enum SimulationMode {
         ProcessInfo.processInfo.arguments.contains("--simulate-whisper-failure")
     }
 
+    static var whisperIsEmpty: Bool {
+        ProcessInfo.processInfo.arguments.contains("--simulate-whisper-empty")
+    }
+
     static var whisperDrill: [String]? {
         argument("whisper-drill")?.split(separator: ",").map(String.init)
     }
@@ -1370,6 +1374,14 @@ private extension Signal {
         case .clock(let time):
             return .clock(time + offset)
         }
+    }
+}
+
+nonisolated struct EmptyTranscriptionEngine: TranscriptionEngine {
+    let name = "simulated-empty-whisper"
+
+    func transcribe(_ request: TranscriptionRequest) async throws -> EngineTranscript {
+        EngineTranscript(engine: name, locale: "en", segments: [])
     }
 }
 
