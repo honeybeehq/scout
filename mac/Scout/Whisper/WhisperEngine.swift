@@ -38,6 +38,7 @@ actor WhisperEngine: TranscriptionEngine {
         try Task.checkCancellation()
         var options = DecodingOptions(wordTimestamps: true)
         options.skipSpecialTokens = true
+        options.firstTokenLogProbThreshold = nil
         options.language = Self.language(for: request.locale)
         options.detectLanguage = options.language == nil
         if !request.contextualStrings.isEmpty {
