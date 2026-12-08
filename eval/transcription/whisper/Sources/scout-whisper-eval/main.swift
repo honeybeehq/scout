@@ -11,6 +11,8 @@ struct Arguments {
     var language = "en"
     var label = "whisper"
     var prewarm = false
+    var promptFile: URL?
+    var noFirstTokenThreshold = false
 
     init(_ argv: [String]) {
         var i = 1
@@ -24,6 +26,8 @@ struct Arguments {
             case "--language": language = next()
             case "--label": label = next()
             case "--prewarm": prewarm = true
+            case "--prompt-file": promptFile = URL(fileURLWithPath: next())
+            case "--no-first-token-threshold": noFirstTokenThreshold = true
             default: fail("unknown argument \(argv[i])")
             }
             i += 1
@@ -79,6 +83,11 @@ struct Metrics: Codable {
     var decodingFallbacks: Double
     var decodingWindows: Double
     var tokensPerSecond: Double
+    var promptTokens: Int
+    var segmentCount: Int
+    var highCompressionSegments: Int
+    var highCompressionWords: Int
+    var compressionRatios: [Double]
 }
 
 struct Output: Codable {
@@ -118,7 +127,7 @@ struct Main {
     static func main() async {
         let args = Arguments(CommandLine.arguments)
         guard let audio = args.audio, let modelFolder = args.modelFolder, let tokenizerFolder = args.tokenizerFolder else {
-            fail("usage: scout-whisper-eval --audio FILE --model-folder DIR --tokenizer-folder DIR [--out FILE] [--language en] [--label NAME] [--prewarm]")
+            fail("usage: scout-whisper-eval --audio FILE --model-folder DIR --tokenizer-folder DIR [--out FILE] [--language en] [--label NAME] [--prewarm] [--prompt-file FILE] [--no-first-token-threshold]")
         }
         guard FileManager.default.fileExists(atPath: tokenizerFolder.appendingPathComponent("tokenizer.json").path) else {
             fail("tokenizer.json missing in \(tokenizerFolder.path); refusing to run because WhisperKit would fall back to a Hub download")
@@ -138,17 +147,35 @@ struct Main {
             )
             let pipe = try await WhisperKit(config)
             let loaded = Date()
-            let options = DecodingOptions(task: .transcribe, language: args.language, wordTimestamps: true)
+            var options = DecodingOptions(task: .transcribe, language: args.language, wordTimestamps: true)
+            var promptTokenCount = 0
+            if args.noFirstTokenThreshold { options.firstTokenLogProbThreshold = nil }
+            if let promptFile = args.promptFile {
+                let prompt = try String(contentsOf: promptFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let tokenizer = pipe.tokenizer else { fail("tokenizer not loaded") }
+                let tokens = tokenizer.encode(text: " " + prompt).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+                options.promptTokens = tokens
+                options.usePrefillPrompt = true
+                promptTokenCount = tokens.count
+                log("prompt: \(prompt.count) chars, \(tokens.count) tokens")
+            }
             let results = try await pipe.transcribe(audioPath: audio.path, decodeOptions: options)
             let finished = Date()
 
             var segments: [SegmentOut] = []
             var words: [WordOut] = []
             var encoding = 0.0, decodingLoop = 0.0, fallbacks = 0.0, windows = 0.0, loops = 0.0, pipeline = 0.0
+            var highCompressionSegments = 0, highCompressionWords = 0
+            var compressionRatios: [Double] = []
             for result in results {
                 for segment in result.segments {
                     let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !text.isEmpty else { continue }
+                    compressionRatios.append(Double(segment.compressionRatio))
+                    if segment.compressionRatio > 2.4 {
+                        highCompressionSegments += 1
+                        highCompressionWords += text.split(whereSeparator: \.isWhitespace).count
+                    }
                     segments.append(SegmentOut(text: text, start: Double(segment.start), end: Double(segment.end), finalizedAt: finished.timeIntervalSince(started)))
                     for word in segment.words ?? [] {
                         let w = word.word.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -189,7 +216,12 @@ struct Main {
                 decodingLoopSeconds: decodingLoop,
                 decodingFallbacks: fallbacks,
                 decodingWindows: windows,
-                tokensPerSecond: pipeline > 0 ? loops / pipeline : 0
+                tokensPerSecond: pipeline > 0 ? loops / pipeline : 0,
+                promptTokens: promptTokenCount,
+                segmentCount: segments.count,
+                highCompressionSegments: highCompressionSegments,
+                highCompressionWords: highCompressionWords,
+                compressionRatios: compressionRatios
             )
             let output = Output(text: text, segments: segments, words: words, metrics: metrics)
             let encoder = JSONEncoder()
@@ -198,7 +230,7 @@ struct Main {
             if let out = args.out {
                 try data.write(to: out)
                 let m = metrics
-                log(String(format: "%@ audio=%.1fs load=%.2fs analysis=%.2fs rtf=%.3f peak=%.0fMB words=%d fallbacks=%.0f", m.engine, m.audioSeconds, m.loadSeconds, m.analysisSeconds, m.realTimeFactor, m.peakFootprintMB, words.count, m.decodingFallbacks))
+                log(String(format: "%@ audio=%.1fs load=%.2fs analysis=%.2fs rtf=%.3f peak=%.0fMB words=%d segments=%d fallbacks=%.0f promptTokens=%d highCompression=%d/%d words", m.engine, m.audioSeconds, m.loadSeconds, m.analysisSeconds, m.realTimeFactor, m.peakFootprintMB, words.count, m.segmentCount, m.decodingFallbacks, m.promptTokens, m.highCompressionSegments, m.highCompressionWords))
             } else {
                 FileHandle.standardOutput.write(data)
             }
