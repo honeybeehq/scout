@@ -98,6 +98,7 @@ targets:
       - path: ScoutTests
       - path: Scout/Whisper
       - path: Scout/Voice/TranscriptionEngine.swift
+      - path: Scout/Voice/TranscriptionModule.swift
     dependencies:
       - package: ScoutKit
         product: ScoutCore
