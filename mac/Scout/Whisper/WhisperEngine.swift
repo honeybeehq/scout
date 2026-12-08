@@ -40,8 +40,8 @@ actor WhisperEngine: TranscriptionEngine {
         options.skipSpecialTokens = true
         options.language = Self.language(for: request.locale)
         options.detectLanguage = options.language == nil
-        if let tokenizer = whisper.tokenizer, let prompt = Self.prompt(from: request.contextualStrings) {
-            options.promptTokens = tokenizer.encode(text: " " + prompt).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+        if !request.contextualStrings.isEmpty {
+            NSLog("[scout-transcript] %@ ignores %d contextual strings: a decoder prompt shares the %d-token window budget and truncates speech", name, request.contextualStrings.count, Constants.maxTokenContext)
         }
         let started = Date()
         let results: [TranscriptionResult]
@@ -54,7 +54,9 @@ actor WhisperEngine: TranscriptionEngine {
         let duration = Self.duration(of: request.audio)
         let decoded = results.flatMap(\.segments)
         let segments = decoded.compactMap { Self.segment(from: $0, within: duration) }
-        NSLog("[scout-transcript] %@ decoded %d segments in %.1f s (language %@); kept %d within %.1f s of audio", name, decoded.count, Date().timeIntervalSince(started), results.first?.language ?? "?", segments.count, duration)
+        let words = segments.reduce(0) { $0 + $1.words.count }
+        let fallbacks = results.reduce(0.0) { $0 + $1.timings.totalDecodingFallbacks }
+        NSLog("[scout-transcript] %@ decoded %d segments (%d words, %.0f fallbacks) in %.1f s (language %@); kept %d within %.1f s of audio", name, decoded.count, words, fallbacks, Date().timeIntervalSince(started), results.first?.language ?? "?", segments.count, duration)
         return EngineTranscript(engine: name, locale: results.first?.language, segments: segments)
     }
 
@@ -90,16 +92,6 @@ actor WhisperEngine: TranscriptionEngine {
         return Constants.languageCodes.contains(code) ? code : nil
     }
 
-    static func prompt(from strings: [String]) -> String? {
-        var seen: Set<String> = []
-        let terms = strings
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
-        guard !terms.isEmpty else { return nil }
-        return String(terms.joined(separator: ", ").prefix(600))
-    }
-
-    static let noSpeechThreshold: Float = 0.6
     static let logProbThreshold: Float = -1.0
     static let compressionRatioThreshold: Float = 2.4
 
@@ -110,8 +102,7 @@ actor WhisperEngine: TranscriptionEngine {
 
     static func segment(from segment: TranscriptionSegment, within duration: Double) -> TranscribedSegment? {
         guard Double(segment.start) < duration else { return nil }
-        if segment.noSpeechProb > noSpeechThreshold, segment.avgLogprob < logProbThreshold { return nil }
-        if segment.compressionRatio > compressionRatioThreshold { return nil }
+        if segment.compressionRatio > compressionRatioThreshold, segment.avgLogprob < logProbThreshold { return nil }
         let words: [Word] = (segment.words ?? []).compactMap { timing in
             let text = timing.word.trimmingCharacters(in: .whitespacesAndNewlines)
             let start = Double(timing.start)

@@ -370,6 +370,11 @@ final class AppModel {
             session.fallbackEngine = AppleTranscriptionEngine()
             return
         }
+        if SimulationMode.whisperIsEmpty {
+            session.transcriptionEngine = EmptyTranscriptionEngine()
+            session.fallbackEngine = AppleTranscriptionEngine()
+            return
+        }
         guard preferences.transcriptionEngine == .whisper else { return }
         if let engine = whisperModels.readyEngine {
             session.transcriptionEngine = engine
