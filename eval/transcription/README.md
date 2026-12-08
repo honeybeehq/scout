@@ -45,6 +45,12 @@ with `(deny network*)` so WhisperKit's tokenizer Hub fallback can never fire.
 the app would. `screen_terms_check.py walkthrough.json` checks a walkthrough transcript against the
 on-screen labels of its pointers when there is no audio to score.
 
+## Without a corrected reference
+`agreement.py --hyps <out> --extra <live-dir> --variants live,secondpass,a,...` reports each variant's distance from the
+words the first two variants agree on, plus pairwise word distances. That is agreement, not accuracy.
+`side_by_side.py <data-dir> <session> [variant]` writes a local HTML view of one session, three columns aligned by time
+with words that appear in neither other column highlighted. It contains transcript text and stays with the data.
+
 ## Benchmark clip
 `bench/refs/bench.txt` is a non-private script rendered with `say -v Samantha` into
 `bench/bench-samantha.wav` (not committed). `bench/run-bench.sh <out> [repeats] [variants]` runs it and
