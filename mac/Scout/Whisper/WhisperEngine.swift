@@ -92,9 +92,6 @@ actor WhisperEngine: TranscriptionEngine {
         return Constants.languageCodes.contains(code) ? code : nil
     }
 
-    static let logProbThreshold: Float = -1.0
-    static let compressionRatioThreshold: Float = 2.4
-
     static func duration(of audio: URL) -> Double {
         guard let file = try? AVAudioFile(forReading: audio), file.processingFormat.sampleRate > 0 else { return .infinity }
         return Double(file.length) / file.processingFormat.sampleRate
@@ -102,7 +99,6 @@ actor WhisperEngine: TranscriptionEngine {
 
     static func segment(from segment: TranscriptionSegment, within duration: Double) -> TranscribedSegment? {
         guard Double(segment.start) < duration else { return nil }
-        if segment.compressionRatio > compressionRatioThreshold, segment.avgLogprob < logProbThreshold { return nil }
         let words: [Word] = (segment.words ?? []).compactMap { timing in
             let text = timing.word.trimmingCharacters(in: .whitespacesAndNewlines)
             let start = Double(timing.start)
