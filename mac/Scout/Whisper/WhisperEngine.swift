@@ -11,6 +11,7 @@ actor WhisperEngine: ModelEngine {
     private var loading: Task<Void, Never>?
     private var loadFailure: (any Error)?
     private var generation = 0
+    private var verified = false
 
     init(modelFolder: URL, tokenizerFolder: URL) {
         self.modelFolder = modelFolder
@@ -21,6 +22,10 @@ actor WhisperEngine: ModelEngine {
 
     func prepare() async throws {
         _ = try await load()
+    }
+
+    func allowLoading() {
+        verified = true
     }
 
     func unload() {
@@ -76,6 +81,7 @@ actor WhisperEngine: ModelEngine {
 
     private func load() async throws -> WhisperKit {
         if let whisper { return whisper }
+        guard verified else { throw ModelNotVerified() }
         if loading == nil {
             loadFailure = nil
             let config = WhisperKitConfig(

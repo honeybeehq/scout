@@ -3,7 +3,12 @@ import Observation
 
 nonisolated protocol ModelEngine: TranscriptionEngine {
     var isLoaded: Bool { get async }
+    func allowLoading() async
     func unload() async
+}
+
+nonisolated struct ModelNotVerified: LocalizedError {
+    var errorDescription: String? { "the model files have not been verified yet" }
 }
 
 @MainActor
@@ -49,6 +54,7 @@ final class ModelStore {
     let folder: URL
     let tokenizerFolder: URL
     let partialFolder: URL
+    let managesFolder: Bool
     private let makeEngine: @Sendable (URL, URL) -> any ModelEngine
     private(set) var state: State = .notInstalled {
         didSet {
@@ -67,7 +73,7 @@ final class ModelStore {
     private(set) var installedBytes: Int64 = 0
     private(set) var partialBytes: Int64 = 0
     private(set) var preparingSince: Date?
-    private(set) var engine: (any ModelEngine)?
+    private var engine: (any ModelEngine)?
     private(set) var isLoaded = false
     private(set) var lastLoadSeconds: Double?
     @ObservationIgnored private var job: Task<Void, Never>?
@@ -78,10 +84,11 @@ final class ModelStore {
     var downloadBytes: Int64 { model.totalBytes }
     var attribution: String { model.attribution }
 
-    init(model: PinnedModel, folder: URL, tokenizerFolder: URL? = nil, makeEngine: @escaping @Sendable (URL, URL) -> any ModelEngine) {
+    init(model: PinnedModel, folder: URL, tokenizerFolder: URL? = nil, managesFolder: Bool = true, makeEngine: @escaping @Sendable (URL, URL) -> any ModelEngine) {
         self.model = model
         self.folder = folder
         self.tokenizerFolder = tokenizerFolder ?? folder
+        self.managesFolder = managesFolder
         self.makeEngine = makeEngine
         partialFolder = folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + ".partial", isDirectory: true)
         installedBytes = PinnedModelFiles.diskUsage(of: folder)
@@ -164,7 +171,8 @@ final class ModelStore {
         if !filesComplete {
             do {
                 try await downloadFiles()
-                try await verifyFiles()
+                let partial = partialFolder
+                try await verifyFiles(removingMismatches: true) { _ in partial }
                 try moveIntoPlace()
             } catch {
                 if error is CancellationError || (error as? URLError)?.code == .cancelled {
@@ -213,9 +221,8 @@ final class ModelStore {
         }
     }
 
-    private func verifyFiles(in partial: URL? = nil) async throws {
+    private func verifyFiles(removingMismatches: Bool, locate: @escaping @Sendable (PinnedFile) -> URL) async throws {
         state = .verifying(progress: 0)
-        let partial = partial ?? partialFolder
         let files = model.files
         let tag = model.id
         let reporter: @Sendable (Int64) -> Void = { [weak self] bytes in
@@ -228,8 +235,9 @@ final class ModelStore {
             var hashed: Int64 = 0
             var lastReport: Int64 = 0
             for file in files {
+                let home = locate(file)
                 do {
-                    try PinnedModelFiles.verify(file, in: partial) { bytes in
+                    try PinnedModelFiles.verify(file, in: home) { bytes in
                         hashed += bytes
                         if hashed - lastReport >= 8 << 20 {
                             lastReport = hashed
@@ -237,8 +245,10 @@ final class ModelStore {
                         }
                     }
                 } catch let mismatch as PinnedModelFiles.Mismatch {
-                    try? FileManager.default.removeItem(at: partial.appendingPathComponent(file.path))
-                    NSLog("[scout-%@] removed %@ after a failed check", tag, file.path)
+                    if removingMismatches {
+                        try? FileManager.default.removeItem(at: home.appendingPathComponent(file.path))
+                        NSLog("[scout-%@] removed %@ after a failed check", tag, file.path)
+                    }
                     throw mismatch
                 }
             }
@@ -247,14 +257,16 @@ final class ModelStore {
 
     private func verifyInstalledFiles() async throws {
         let started = Date()
+        let modelFolder = folder
+        let tokenizer = tokenizerFolder
         do {
-            try await verifyFiles(in: folder)
+            try await verifyFiles(removingMismatches: managesFolder) { $0.isTokenizer ? tokenizer : modelFolder }
             NSLog("[scout-%@] verified %d installed files in %.2f s", model.id, model.files.count, Date().timeIntervalSince(started))
         } catch let mismatch as PinnedModelFiles.Mismatch {
             await engine?.unload()
             engine = nil
             isLoaded = false
-            if !FileManager.default.fileExists(atPath: partialFolder.path) {
+            if managesFolder, !FileManager.default.fileExists(atPath: partialFolder.path) {
                 try? FileManager.default.moveItem(at: folder, to: partialFolder)
             }
             throw mismatch
@@ -269,22 +281,23 @@ final class ModelStore {
     }
 
     private func prepare(_ engine: any ModelEngine) async {
-        if await engine.isLoaded {
-            isLoaded = true
-            state = .ready
-            refresh()
-            return
-        }
         if !verifiedThisLaunch {
             do {
                 try await verifyInstalledFiles()
                 verifiedThisLaunch = true
+                await engine.allowLoading()
             } catch {
                 NSLog("[scout-%@] installed files failed verification: %@", model.id, error.localizedDescription)
                 state = .failed(error.localizedDescription)
                 refresh()
                 return
             }
+        }
+        if await engine.isLoaded {
+            isLoaded = true
+            state = .ready
+            refresh()
+            return
         }
         state = .preparing
         preparingSince = .now

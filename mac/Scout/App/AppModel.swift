@@ -34,8 +34,8 @@ final class AppModel {
     @ObservationIgnored private var dropsCheckedAt: ContinuousClock.Instant?
     let preferences = Preferences()
     let immediateRecorder = ShortcutRecorder()
-    let whisperModels = ModelStore(model: WhisperPins.model, folder: SimulationMode.whisperModelFolder ?? WhisperPins.model.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder) { WhisperEngine(modelFolder: $0, tokenizerFolder: $1) }
-    let parakeetModels = ModelStore(model: ParakeetPins.model, folder: SimulationMode.parakeetModelFolder ?? ParakeetPins.model.installFolder(under: ScoutPaths.support)) { folder, _ in ParakeetEngine(modelFolder: folder) }
+    let whisperModels = ModelStore(model: WhisperPins.model, folder: SimulationMode.whisperModelFolder ?? WhisperPins.model.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder, managesFolder: SimulationMode.whisperModelFolder == nil) { WhisperEngine(modelFolder: $0, tokenizerFolder: $1) }
+    let parakeetModels = ModelStore(model: ParakeetPins.model, folder: SimulationMode.parakeetModelFolder ?? ParakeetPins.model.installFolder(under: ScoutPaths.support), managesFolder: SimulationMode.parakeetModelFolder == nil) { folder, _ in ParakeetEngine(modelFolder: folder) }
     let linear: LinearAccount
     private(set) var session: ScoutingSession?
     private(set) var lastWalkthrough: FinishedWalkthrough?

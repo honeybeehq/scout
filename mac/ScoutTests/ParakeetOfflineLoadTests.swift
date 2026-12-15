@@ -30,6 +30,7 @@ nonisolated final class ParakeetOfflineLoadTests: XCTestCase {
 
     func testModelLoadsWithoutAnyNetworkRequest() async throws {
         let engine = ParakeetEngine(modelFolder: try ParakeetTestFolders.model())
+        await engine.allowLoading()
         try await engine.prepare()
         let loaded = await engine.isLoaded
         XCTAssertTrue(loaded, "FluidAudio did not finish loading")
@@ -46,6 +47,7 @@ nonisolated final class ParakeetOfflineLoadTests: XCTestCase {
             try FileManager.default.createSymbolicLink(at: partial.appendingPathComponent(name), withDestinationURL: model.appendingPathComponent(name))
         }
         let engine = ParakeetEngine(modelFolder: partial)
+        await engine.allowLoading()
         do {
             try await engine.prepare()
             XCTFail("loading succeeded without every pinned file")

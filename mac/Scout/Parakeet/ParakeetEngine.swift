@@ -17,6 +17,7 @@ actor ParakeetEngine: ModelEngine {
     private var loading: Task<Void, Never>?
     private var loadFailure: (any Error)?
     private var generation = 0
+    private var verified = false
 
     init(modelFolder: URL) {
         self.modelFolder = modelFolder
@@ -26,6 +27,10 @@ actor ParakeetEngine: ModelEngine {
 
     func prepare() async throws {
         _ = try await load()
+    }
+
+    func allowLoading() {
+        verified = true
     }
 
     func unload() {
@@ -82,6 +87,7 @@ actor ParakeetEngine: ModelEngine {
 
     private func load() async throws -> AsrManager {
         if let manager { return manager }
+        guard verified else { throw ModelNotVerified() }
         if loading == nil {
             loadFailure = nil
             let folder = modelFolder

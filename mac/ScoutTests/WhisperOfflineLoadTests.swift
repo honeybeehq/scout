@@ -64,6 +64,7 @@ nonisolated final class WhisperOfflineLoadTests: XCTestCase {
         let model = try WhisperTestFolders.model()
         let tokenizer = try WhisperTestFolders.tokenizer()
         let engine = WhisperEngine(modelFolder: model, tokenizerFolder: tokenizer)
+        await engine.allowLoading()
         try await engine.prepare()
         let loaded = await engine.isLoaded
         XCTAssertTrue(loaded, "WhisperKit did not finish loading")
@@ -79,6 +80,7 @@ nonisolated final class WhisperOfflineLoadTests: XCTestCase {
         try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: empty) }
         let engine = WhisperEngine(modelFolder: model, tokenizerFolder: empty)
+        await engine.allowLoading()
         do {
             try await engine.prepare()
             XCTFail("loading succeeded without a local tokenizer")
