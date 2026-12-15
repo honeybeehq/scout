@@ -10,6 +10,7 @@ actor WhisperEngine: ModelEngine {
     private var whisper: WhisperKit?
     private var loading: Task<Void, Never>?
     private var loadFailure: (any Error)?
+    private var generation = 0
 
     init(modelFolder: URL, tokenizerFolder: URL) {
         self.modelFolder = modelFolder
@@ -23,6 +24,7 @@ actor WhisperEngine: ModelEngine {
     }
 
     func unload() {
+        generation += 1
         loading?.cancel()
         loading = nil
         whisper = nil
@@ -85,17 +87,19 @@ actor WhisperEngine: ModelEngine {
                 load: true,
                 download: false
             )
+            let requested = generation
             loading = Task {
-                defer { loading = nil }
                 let started = Date()
-                do {
-                    let loaded = try await WhisperKit(config)
-                    guard loaded.tokenizer != nil else { throw WhisperError.tokenizerUnavailable() }
-                    NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", WhisperPins.engineName, modelFolder.lastPathComponent, Date().timeIntervalSince(started))
-                    whisper = loaded
-                } catch {
-                    loadFailure = error
-                }
+                let outcome = await Task.detached(priority: .userInitiated) { () -> Result<Transfer<WhisperKit>, any Error> in
+                    do {
+                        let loaded = try await WhisperKit(config)
+                        guard loaded.tokenizer != nil else { throw WhisperError.tokenizerUnavailable() }
+                        return .success(Transfer(loaded))
+                    } catch {
+                        return .failure(error)
+                    }
+                }.value
+                publish(outcome, requested: requested, started: started)
             }
         }
         while whisper == nil, loadFailure == nil {
@@ -103,6 +107,18 @@ actor WhisperEngine: ModelEngine {
         }
         if let whisper { return whisper }
         throw loadFailure ?? WhisperError.modelsUnavailable("The model did not load.")
+    }
+
+    private func publish(_ outcome: Result<Transfer<WhisperKit>, any Error>, requested: Int, started: Date) {
+        loading = nil
+        guard requested == generation else { return }
+        switch outcome {
+        case .success(let transfer):
+            whisper = transfer.value
+            NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", name, modelFolder.lastPathComponent, Date().timeIntervalSince(started))
+        case .failure(let error):
+            loadFailure = error
+        }
     }
 
     static func language(for locale: Locale) -> String? {

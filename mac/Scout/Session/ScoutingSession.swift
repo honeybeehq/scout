@@ -613,7 +613,12 @@ extension ScoutingSession {
         switch error {
         case is SecondPassTimeout: .timedOut
         case is EmptyTranscript: .emptyResult
-        case is PrepareFailed: .loadFailed
+        case let failed as PrepareFailed:
+            switch failed.underlying {
+            case is SecondPassTimeout: .timedOut
+            case is CancellationError: .cancelled
+            default: .loadFailed
+            }
         case is CancellationError: .cancelled
         default: .failed
         }
