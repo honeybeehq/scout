@@ -36,6 +36,8 @@ mac/Sparkle.expected (script/verify-sparkle.sh) before anything is built.
 Output goes to build/release/<version>/. Nothing is installed or opened.
 --publish (alias --publish-only) verifies and uploads the existing output without
 building, bumping, signing or notarizing again. It implies --no-bump.
+After uploading, it lands the version bump on main: it cherry-picks the bump
+commit onto origin/main, opens a PR, waits for its checks and rebase-merges it.
 
 Environment:
   SCOUT_SIGN_IDENTITY        default: $identity
@@ -115,6 +117,56 @@ run_to() {
   else
     "$@" > "$dest"
   fi
+}
+
+build_on_origin_main() {
+  git -C "$root" show origin/main:mac/project.yml \
+    | sed -n 's/^ *CURRENT_PROJECT_VERSION: *\([0-9][0-9]*\) *$/\1/p' | head -n 1
+}
+
+land_bump_on_main() {
+  local branch="release-bump/$version" main_build landing pr check_count
+  if [[ "$dry_run" == true ]]; then
+    run git -C "$root" fetch origin main
+    echo "    if origin/main is below build $build_number: cherry-pick the bump commit onto origin/main,"
+    echo "    push it to $branch, open a PR, wait for its checks to pass and rebase-merge it"
+    return
+  fi
+  git -C "$root" fetch -q origin main
+  main_build="$(build_on_origin_main)"
+  if [[ -n "$main_build" && "$main_build" -ge "$build_number" ]]; then
+    echo "    main is already at build $main_build"
+    return
+  fi
+  if [[ "$(git -C "$root" diff --name-only "$source_sha^" "$source_sha")" != mac/project.yml ]]; then
+    echo "Published, but main is at build ${main_build:-unknown} and $source_sha is not a version-bump-only commit." >&2
+    echo "Land Release $version (build $build_number) on main by hand." >&2
+    exit 1
+  fi
+  landing="$(mktemp -d)"
+  git -C "$root" worktree add -q --detach "$landing" origin/main
+  if ! git -C "$landing" cherry-pick "$source_sha" >/dev/null; then
+    git -C "$landing" cherry-pick --abort
+    git -C "$root" worktree remove --force "$landing"
+    echo "Published, but the bump commit $source_sha does not apply to origin/main." >&2
+    echo "Land Release $version (build $build_number) on main by hand." >&2
+    exit 1
+  fi
+  git -C "$landing" push -q origin "HEAD:refs/heads/$branch"
+  git -C "$root" worktree remove "$landing"
+  pr="$(gh pr create --repo honeybeehq/scout --base main --head "$branch" \
+    --title "Release $version (build $build_number)" \
+    --body "Version bump for the published release v$version, built from $source_sha.")"
+  echo "    opened $pr"
+  for _ in $(seq 1 60); do
+    check_count="$(gh pr checks "$pr" --repo honeybeehq/scout --json name --jq length 2>/dev/null || true)"
+    [[ "${check_count:-0}" -gt 0 ]] && break
+    sleep 5
+  done
+  gh pr checks "$pr" --repo honeybeehq/scout --watch --fail-fast --interval 10 \
+    || { echo "Published, but checks did not pass on $pr; fix and merge it" >&2; exit 1; }
+  gh pr merge "$pr" --repo honeybeehq/scout --rebase --delete-branch
+  echo "    merged $pr: main is at build $build_number"
 }
 
 notarize() {
@@ -558,14 +610,14 @@ if [[ "$publish" == true ]]; then
     run git -C "$root" status --porcelain --untracked-files=all
     run git -C "$root" branch -r --contains "$source_sha" --list 'origin/*'
     echo "    require clean HEAD=$source_sha and a containing origin branch"
-    echo "    if missing: git -C $(printf '%q' "$root") push origin HEAD; land the bump, then build and verify from the landed commit before --version $version --publish"
+    echo "    if missing: git -C $(printf '%q' "$root") push origin HEAD:refs/heads/release/$version, then --version $version --publish"
   else
     [[ "$(git -C "$root" rev-parse HEAD)" == "$source_sha" && -z "$(git -C "$root" status --porcelain --untracked-files=all)" ]] \
       || { echo "Publishing requires unchanged, clean HEAD at $source_sha" >&2; exit 1; }
     if [[ -z "$(git -C "$root" branch -r --contains HEAD --list 'origin/*')" ]]; then
       echo "Push this commit first: $source_sha" >&2
-      printf '  git -C %q push origin HEAD\n' "$root" >&2
-      echo "Land the bump commit, build and verify from the landed commit, then run:" >&2
+      printf '  git -C %q push origin HEAD:refs/heads/release/%s\n' "$root" "$version" >&2
+      echo "Then run:" >&2
       printf '  script/release.sh --version %q --build %q --no-bump --publish\n' "$version" "$build_number" >&2
       exit 1
     fi
@@ -588,8 +640,15 @@ else
   echo "    skipped (use --publish to upload verified assets)"
 fi
 
+step "Land the version bump on main"
+if [[ "$publish" == true ]]; then
+  land_bump_on_main
+else
+  echo "    skipped (runs after --publish)"
+fi
+
 step "Done"
 echo "    $dmg"
 echo "    $update_zip"
 echo "    $out/appcast.xml"
-echo "    Nothing was installed or opened. Publish requested: $publish. Source commit: $source_sha. Push and land the bump before publishing."
+echo "    Nothing was installed or opened. Publish requested: $publish. Source commit: $source_sha. Push it to an origin branch before publishing; publishing lands the bump on main."
