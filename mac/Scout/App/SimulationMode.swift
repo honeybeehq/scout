@@ -111,6 +111,11 @@ enum SimulationMode {
                 await wait(upTo: 120) { store.state == .notInstalled && !FileManager.default.fileExists(atPath: store.folder.path) && !FileManager.default.fileExists(atPath: store.partialFolder.path) }
             case "wait-ready":
                 await wait { store.state == .ready }
+            case "remove-ready":
+                await wait { store.state == .ready }
+                NSLog("[scout-%@] drill: remove at %@", store.model.id, store.state.summary)
+                store.remove()
+                await wait(upTo: 120) { store.state == .notInstalled && !FileManager.default.fileExists(atPath: store.folder.path) }
             default:
                 NSLog("[scout-whisper] drill: unknown step %@", step)
             }
