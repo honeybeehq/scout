@@ -33,49 +33,51 @@ See [Building from source](docs/guide/building-from-source.md) for requirements,
 
 ## Developer checks
 
+These checks run the staged `~/Applications/Scout.app`, which carries the release bundle id, so they pass `--allow-release-simulation`: without it a release-id Scout refuses every launch flag and quits, so a stray test build can never touch the release defaults or data. Test copies built with `PRODUCT_BUNDLE_IDENTIFIER=com.trmdy.scout.dev.<task>` need no opt-in; put that setting on every `xcodebuild` line, `test` included, because a test run without it rebuilds the host app with the release id in the same DerivedData.
+
 Snapshots of every onboarding step (for visual checks, no screen-recording permission needed):
 
 ```bash
-open -n ~/Applications/Scout.app --args --reset-onboarding --snapshot-dir=/tmp/scout-shots
+open -n ~/Applications/Scout.app --args --allow-release-simulation --reset-onboarding --snapshot-dir=/tmp/scout-shots
 ```
 
 End-to-end checks without a human at the machine:
 
 ```bash
 say -o /tmp/narration.aiff "The pay button is too small. [[slnc 2500]] Next thing, the footer overlaps."
-open -n ~/Applications/Scout.app --args --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-pin --simulate-output=/tmp/scout-simulation
+open -n ~/Applications/Scout.app --args --allow-release-simulation --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-pin --simulate-output=/tmp/scout-simulation
 cat /tmp/scout-simulation/report.json
 
 # manual mode with a ⌃⌥B at 11 s, plus scripted review edits and review screenshots (each ⌃⌥B adds a pill-break-<s>.png and an entry under "breaks" in report.json; with --simulate-result=walkthrough it records a break in the walkthrough)
-open -g -n ~/Applications/Scout.app --args --simulate-session=/tmp/narration.aiff --dry-run-delivery --segmentation=manual --simulate-break=11 --simulate-review --simulate-output=/tmp/scout-manual
+open -g -n ~/Applications/Scout.app --args --allow-release-simulation --simulate-session=/tmp/narration.aiff --dry-run-delivery --segmentation=manual --simulate-break=11 --simulate-review --simulate-output=/tmp/scout-manual
 
 # any run above at another interface size, without saving it; --simulate-ui-size=<size>@<seconds> switches size mid-session as the Settings picker does (and saves it), and records pill and stack frames in report.json
-open -g -n ~/Applications/Scout.app --args --ui-size=extraLarge --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-ui-size=small@6 --simulate-output=/tmp/scout-size
+open -g -n ~/Applications/Scout.app --args --allow-release-simulation --ui-size=extraLarge --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-ui-size=small@6 --simulate-output=/tmp/scout-size
 
 # press Discard and confirm it at 6 s, then write discard.json: files left, deliveries, clipboard (--simulate-result=walkthrough records a walkthrough, as ⌃⌥S does)
 # --simulate-discard-hotkey presses ⌃⌥X, Esc, then ⌃⌥X twice through the registered hotkeys; --simulate-discard-after-send sends the first task before pressing, which must refuse the discard
-open -g -n ~/Applications/Scout.app --args --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-result=walkthrough --simulate-discard=6 --simulate-discard-hotkey --simulate-output=/tmp/scout-discard
+open -g -n ~/Applications/Scout.app --args --allow-release-simulation --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-result=walkthrough --simulate-discard=6 --simulate-discard-hotkey --simulate-output=/tmp/scout-discard
 
 # design review without a screen: renders every surface in light and dark at all four sizes, plus a recording-bar frame sequence and bar-frames.json (add --appearance=light|dark to force one appearance for the app itself)
-open -g -n ~/Applications/Scout.app --args --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-review --simulate-output=/tmp/scout-gallery-sim --design-gallery=/tmp/scout-gallery
+open -g -n ~/Applications/Scout.app --args --allow-release-simulation --simulate-session=/tmp/narration.aiff --dry-run-delivery --simulate-review --simulate-output=/tmp/scout-gallery-sim --design-gallery=/tmp/scout-gallery
 
 # the menu bar panel in fixed states (empty, busy, recording), light and dark, all four sizes
-~/Applications/Scout.app/Contents/MacOS/Scout --panel-gallery=/tmp/scout-panel
+~/Applications/Scout.app/Contents/MacOS/Scout --allow-release-simulation --panel-gallery=/tmp/scout-panel
 
 # read-only live destination search, picker images and search report; no hotkeys, delivery or clipboard changes
-~/Applications/Scout.app/Contents/MacOS/Scout --panel-gallery=/tmp/scout-picker --picker-query=checkout
+~/Applications/Scout.app/Contents/MacOS/Scout --allow-release-simulation --panel-gallery=/tmp/scout-picker --picker-query=checkout
 
 # the review window from fixture sessions (1, 3 and 8 tasks, every delivery state, a 5-minute session, leftover speech only, no session), light and dark, all four sizes, at the default and the minimum window size, plus live-window frames after split, join, delete and undo
-~/Applications/Scout.app/Contents/MacOS/Scout --review-gallery=/tmp/scout-review
+~/Applications/Scout.app/Contents/MacOS/Scout --allow-release-simulation --review-gallery=/tmp/scout-review
 
 # capture UX: hotkey, follow, keep-both, ⌃⌥E/⌃⌥⇧E, pin, draw, finish, with timings (add --capture-ux-video for flow.mp4)
-~/Applications/Scout.app/Contents/MacOS/Scout --capture-ux-demo=$HOME/.cache/scout-capture-ux --capture-ux-audio=/tmp/narration.aiff --dry-run-delivery
+~/Applications/Scout.app/Contents/MacOS/Scout --allow-release-simulation --capture-ux-demo=$HOME/.cache/scout-capture-ux --capture-ux-audio=/tmp/narration.aiff --dry-run-delivery
 ```
 
 A walkthrough from a fixture (audio, a test recording and timed pins, dwells and strokes, as JSON), through the same recorder and writer. `Fixtures/walkthrough/make_fixture.py <dir>` builds one with `say`, headless Chrome and ffmpeg:
 
 ```bash
-open -g -n ~/Applications/Scout.app --args --simulate-walkthrough=<dir>/session.json --simulate-output=/tmp/scout-walkthrough
+open -g -n ~/Applications/Scout.app --args --allow-release-simulation --simulate-walkthrough=<dir>/session.json --simulate-output=/tmp/scout-walkthrough
 cat /tmp/scout-walkthrough/walkthrough-report.json
 ```
 
