@@ -96,6 +96,7 @@ targets:
     platform: macOS
     sources:
       - path: ScoutTests
+      - path: Scout/Models
       - path: Scout/Whisper
       - path: Scout/Voice/TranscriptionEngine.swift
       - path: Scout/Voice/TranscriptionModule.swift

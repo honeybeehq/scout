@@ -98,7 +98,7 @@ nonisolated final class WhisperOfflineLoadTests: XCTestCase {
         XCTAssertEqual(WhisperPins.totalBytes, 648_662_093)
         for file in WhisperPins.files {
             XCTAssertTrue(file.url.absoluteString.contains("/resolve/\(file.path.hasPrefix("tokenizer") ? WhisperPins.tokenizerRevision : WhisperPins.modelRevision)/"), file.url.absoluteString)
-            XCTAssertNoThrow(try WhisperModelFiles.verify(file, in: file.path.hasPrefix("tokenizer") ? tokenizer : model), file.path)
+            XCTAssertNoThrow(try PinnedModelFiles.verify(file, in: file.path.hasPrefix("tokenizer") ? tokenizer : model), file.path)
         }
     }
 }

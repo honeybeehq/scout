@@ -1,11 +1,11 @@
 import SwiftUI
 
 struct WhisperModelSnapshot: Equatable {
-    var state: WhisperModelStore.State
+    var state: ModelStore.State
     var installedBytes: Int64 = 0
     var partialBytes: Int64 = 0
     var preparingSince: Date?
-    var downloadBytes: Int64 = WhisperModelStore.downloadBytes
+    var downloadBytes: Int64 = WhisperPins.totalBytes
 
     var isPaused: Bool {
         state == .notInstalled && partialBytes > 0
@@ -55,13 +55,13 @@ struct WhisperModelSnapshot: Equatable {
     }
 }
 
-extension WhisperModelStore {
+extension ModelStore {
     var snapshot: WhisperModelSnapshot {
         WhisperModelSnapshot(state: state, installedBytes: installedBytes, partialBytes: partialBytes, preparingSince: preparingSince)
     }
 }
 
-extension WhisperModelStore.State {
+extension ModelStore.State {
     var isDownloading: Bool {
         if case .downloading = self { return true }
         return false

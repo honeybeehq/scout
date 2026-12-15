@@ -1,9 +1,14 @@
 import Foundation
 import Observation
 
+nonisolated protocol ModelEngine: TranscriptionEngine {
+    var isLoaded: Bool { get async }
+    func unload() async
+}
+
 @MainActor
 @Observable
-final class WhisperModelStore {
+final class ModelStore {
     enum State: Equatable {
         case notInstalled
         case downloading(progress: Double)
@@ -40,46 +45,48 @@ final class WhisperModelStore {
         }
     }
 
-    static let downloadBytes = WhisperPins.totalBytes
-    static let displayName = WhisperPins.displayName
-
+    let model: PinnedModel
     let folder: URL
     let tokenizerFolder: URL
     let partialFolder: URL
+    private let makeEngine: @Sendable (URL, URL) -> any ModelEngine
     private(set) var state: State = .notInstalled {
         didSet {
             guard logsStateChanges, state != oldValue else { return }
             switch (oldValue, state) {
             case (.downloading, .downloading(let progress)), (.verifying, .verifying(let progress)):
                 guard oldValue.logStep != state.logStep else { return }
-                NSLog("[scout-whisper] %@ (%lld of %lld bytes)", state.summary, Int64(progress * Double(Self.downloadBytes)), Self.downloadBytes)
+                NSLog("[scout-%@] %@ (%lld of %lld bytes)", model.id, state.summary, Int64(progress * Double(downloadBytes)), downloadBytes)
             case (_, .downloading(let progress)), (_, .verifying(let progress)):
-                NSLog("[scout-whisper] %@ (%lld of %lld bytes)", state.summary, Int64(progress * Double(Self.downloadBytes)), Self.downloadBytes)
+                NSLog("[scout-%@] %@ (%lld of %lld bytes)", model.id, state.summary, Int64(progress * Double(downloadBytes)), downloadBytes)
             default:
-                NSLog("[scout-whisper] %@", state.summary)
+                NSLog("[scout-%@] %@", model.id, state.summary)
             }
         }
     }
     private(set) var installedBytes: Int64 = 0
     private(set) var partialBytes: Int64 = 0
     private(set) var preparingSince: Date?
-    private(set) var engine: WhisperEngine?
+    private(set) var engine: (any ModelEngine)?
     private(set) var isLoaded = false
+    private(set) var lastLoadSeconds: Double?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var logsStateChanges = false
 
-    nonisolated static func installFolder(under support: URL) -> URL {
-        support.appendingPathComponent("Models/whisper/\(WhisperPins.installName)", isDirectory: true)
-    }
+    var displayName: String { model.displayName }
+    var downloadBytes: Int64 { model.totalBytes }
+    var attribution: String { model.attribution }
 
-    init(folder: URL, tokenizerFolder: URL? = nil) {
+    init(model: PinnedModel, folder: URL, tokenizerFolder: URL? = nil, makeEngine: @escaping @Sendable (URL, URL) -> any ModelEngine) {
+        self.model = model
         self.folder = folder
         self.tokenizerFolder = tokenizerFolder ?? folder
+        self.makeEngine = makeEngine
         partialFolder = folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + ".partial", isDirectory: true)
-        installedBytes = WhisperModelFiles.diskUsage(of: folder)
-        partialBytes = WhisperModelFiles.diskUsage(of: partialFolder)
+        installedBytes = PinnedModelFiles.diskUsage(of: folder)
+        partialBytes = PinnedModelFiles.diskUsage(of: partialFolder)
         state = installedEngine() == nil ? .notInstalled : .installed
-        NSLog("[scout-whisper] %@ at %@", state.summary, folder.path)
+        NSLog("[scout-%@] %@ at %@", model.id, state.summary, folder.path)
         logsStateChanges = true
     }
 
@@ -90,24 +97,32 @@ final class WhisperModelStore {
         }
     }
 
-    var readyEngine: WhisperEngine? {
+    var readyEngine: (any ModelEngine)? {
         isInstalled ? engine : nil
     }
 
     func refresh() {
-        installedBytes = WhisperModelFiles.diskUsage(of: folder)
-        partialBytes = WhisperModelFiles.diskUsage(of: partialFolder)
+        installedBytes = PinnedModelFiles.diskUsage(of: folder)
+        partialBytes = PinnedModelFiles.diskUsage(of: partialFolder)
         guard !state.isBusy else { return }
         if case .failed = state { return }
         state = installedEngine() == nil ? .notInstalled : (isLoaded ? .ready : .installed)
     }
 
-    private func installedEngine() -> WhisperEngine? {
-        guard WhisperModelFiles.isComplete(model: folder, tokenizer: tokenizerFolder) else {
+    private func locate(_ file: PinnedFile) -> URL {
+        file.isTokenizer ? tokenizerFolder : folder
+    }
+
+    private var filesComplete: Bool {
+        PinnedModelFiles.isComplete(model.files, in: folder, locate: locate)
+    }
+
+    private func installedEngine() -> (any ModelEngine)? {
+        guard filesComplete else {
             engine = nil
             return nil
         }
-        if engine == nil { engine = WhisperEngine(modelFolder: folder, tokenizerFolder: tokenizerFolder) }
+        if engine == nil { engine = makeEngine(folder, tokenizerFolder) }
         return engine
     }
 
@@ -145,19 +160,19 @@ final class WhisperModelStore {
     }
 
     private func install() async {
-        if !WhisperModelFiles.isComplete(model: folder, tokenizer: tokenizerFolder) {
+        if !filesComplete {
             do {
                 try await downloadFiles()
                 try await verifyFiles()
                 try moveIntoPlace()
             } catch {
                 if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                    NSLog("[scout-whisper] download cancelled with %lld bytes kept for resume", WhisperModelFiles.diskUsage(of: partialFolder))
+                    NSLog("[scout-%@] download cancelled with %lld bytes kept for resume", model.id, PinnedModelFiles.diskUsage(of: partialFolder))
                     state = .notInstalled
                     refresh()
                     return
                 }
-                NSLog("[scout-whisper] install failed: %@", error.localizedDescription)
+                NSLog("[scout-%@] install failed: %@", model.id, error.localizedDescription)
                 state = .failed(error.localizedDescription)
                 refresh()
                 return
@@ -172,16 +187,20 @@ final class WhisperModelStore {
     }
 
     private func downloadFiles() async throws {
-        partialBytes = WhisperModelFiles.diskUsage(of: partialFolder)
-        state = .downloading(progress: Self.fraction(of: partialBytes))
-        let downloader = WhisperDownloader(destination: partialFolder) { [weak self] bytes in
+        partialBytes = PinnedModelFiles.diskUsage(of: partialFolder)
+        state = .downloading(progress: fraction(of: partialBytes))
+        let downloader = ModelDownloader(files: model.files, destination: partialFolder, tag: model.id) { [weak self] bytes in
             Task { @MainActor in
                 guard let self, self.state.isBusy else { return }
                 self.partialBytes = bytes
-                self.state = .downloading(progress: Self.fraction(of: bytes))
+                self.state = .downloading(progress: self.fraction(of: bytes))
             }
         }
         try await Self.detachedCancellable { try await downloader.run() }
+    }
+
+    private func fraction(of bytes: Int64) -> Double {
+        min(1, Double(bytes) / Double(downloadBytes))
     }
 
     private static func detachedCancellable(_ body: @escaping @Sendable () async throws -> Void) async throws {
@@ -193,34 +212,32 @@ final class WhisperModelStore {
         }
     }
 
-    private static func fraction(of bytes: Int64) -> Double {
-        min(1, Double(bytes) / Double(downloadBytes))
-    }
-
     private func verifyFiles() async throws {
         state = .verifying(progress: 0)
         let partial = partialFolder
+        let files = model.files
+        let tag = model.id
         let reporter: @Sendable (Int64) -> Void = { [weak self] bytes in
             Task { @MainActor in
                 guard let self, self.state.isBusy else { return }
-                self.state = .verifying(progress: Self.fraction(of: bytes))
+                self.state = .verifying(progress: self.fraction(of: bytes))
             }
         }
         try await Self.detachedCancellable {
             var hashed: Int64 = 0
             var lastReport: Int64 = 0
-            for file in WhisperPins.files {
+            for file in files {
                 do {
-                    try WhisperModelFiles.verify(file, in: partial) { bytes in
+                    try PinnedModelFiles.verify(file, in: partial) { bytes in
                         hashed += bytes
                         if hashed - lastReport >= 8 << 20 {
                             lastReport = hashed
                             reporter(hashed)
                         }
                     }
-                } catch let mismatch as WhisperModelFiles.Mismatch {
+                } catch let mismatch as PinnedModelFiles.Mismatch {
                     try? FileManager.default.removeItem(at: partial.appendingPathComponent(file.path))
-                    NSLog("[scout-whisper] removed %@ after a failed check", file.path)
+                    NSLog("[scout-%@] removed %@ after a failed check", tag, file.path)
                     throw mismatch
                 }
             }
@@ -234,7 +251,7 @@ final class WhisperModelStore {
         try manager.moveItem(at: partialFolder, to: folder)
     }
 
-    private func prepare(_ engine: WhisperEngine) async {
+    private func prepare(_ engine: any ModelEngine) async {
         if await engine.isLoaded {
             isLoaded = true
             state = .ready
@@ -244,15 +261,16 @@ final class WhisperModelStore {
         state = .preparing
         preparingSince = .now
         defer { preparingSince = nil }
+        let started = Date()
         do {
             try await engine.prepare()
+            lastLoadSeconds = Date().timeIntervalSince(started)
             isLoaded = true
             state = .ready
         } catch {
-            NSLog("[scout-whisper] the model did not load: %@", error.localizedDescription)
+            NSLog("[scout-%@] the model did not load: %@", model.id, error.localizedDescription)
             state = .failed("The model did not load: \(error.localizedDescription)")
         }
         refresh()
     }
-
 }

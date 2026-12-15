@@ -75,7 +75,7 @@ enum SimulationMode {
         argument("whisper-drill")?.split(separator: ",").map(String.init)
     }
 
-    static func runWhisperDrill(store: WhisperModelStore, steps: [String]) async {
+    static func runWhisperDrill(store: ModelStore, steps: [String]) async {
         func wait(upTo seconds: Double = 600, until condition: () -> Bool) async {
             let deadline = Date().addingTimeInterval(seconds)
             while !condition(), Date() < deadline {

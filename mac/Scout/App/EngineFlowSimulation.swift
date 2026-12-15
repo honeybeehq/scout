@@ -103,7 +103,7 @@ enum EngineFlowSimulation: String {
         return true
     }
 
-    private static func tamper(_ store: WhisperModelStore) {
+    private static func tamper(_ store: ModelStore) {
         guard let largest = WhisperPins.files.max(by: { $0.bytes < $1.bytes }) else { return }
         let file = store.partialFolder.appendingPathComponent(largest.path)
         guard let handle = try? FileHandle(forWritingTo: file) else {
@@ -155,7 +155,7 @@ enum EngineFlowSimulation: String {
     }
 }
 
-extension WhisperModelStore.State {
+extension ModelStore.State {
     var isFailed: Bool {
         if case .failed = self { return true }
         return false

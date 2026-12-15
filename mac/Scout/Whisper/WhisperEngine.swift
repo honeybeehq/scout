@@ -3,7 +3,7 @@ import Foundation
 import ScoutCore
 import WhisperKit
 
-actor WhisperEngine: TranscriptionEngine {
+actor WhisperEngine: ModelEngine {
     nonisolated let name = WhisperPins.engineName
     let modelFolder: URL
     let tokenizerFolder: URL

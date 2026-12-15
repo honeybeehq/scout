@@ -47,7 +47,7 @@ struct TranscriberStepContent: View {
                     }
                     EngineCard(
                         symbol: "text.magnifyingglass",
-                        title: "\(WhisperModelStore.displayName), on device",
+                        title: "\(WhisperPins.displayName), on device",
                         subtitle: "\(whisper.downloadSize) download",
                         message: "Writes the whole transcript again after you stop. Apple still shows your words live.",
                         selected: engine == .whisper

@@ -1,16 +1,6 @@
-import CryptoKit
 import Foundation
 
 nonisolated enum WhisperPins {
-    struct File: Hashable, Sendable {
-        var path: String
-        var bytes: Int64
-        var sha256: String
-        var url: URL
-
-        var isTokenizer: Bool { path.hasPrefix("tokenizer") }
-    }
-
     static let variant = "openai_whisper-large-v3-v20240930_turbo_632MB"
     static let modelRevision = "0f63a7800b00dd0226abd051b906c246e1907482"
     static let tokenizerRevision = "41f01f3fe87f28c78e2fbf8b568835947dd65ed9"
@@ -21,13 +11,18 @@ nonisolated enum WhisperPins {
     static let modelBase = "https://huggingface.co/argmaxinc/whisperkit-coreml/resolve/\(modelRevision)/\(variant)/"
     static let tokenizerBase = "https://huggingface.co/openai/whisper-large-v3-turbo/resolve/\(tokenizerRevision)/"
 
-    static let files: [File] = modelFiles.map { pin(base: modelBase, $0) } + tokenizerFiles.map { pin(base: tokenizerBase, $0) }
+    static let model = PinnedModel(
+        id: "whisper",
+        displayName: displayName,
+        engineName: engineName,
+        folderName: "whisper",
+        installName: installName,
+        files: PinnedModel.files(base: modelBase, modelFiles) + PinnedModel.files(base: tokenizerBase, tokenizerFiles),
+        attribution: "Whisper large-v3-turbo by OpenAI, converted to Core ML by Argmax (MIT). Runs through WhisperKit (MIT, © 2024 Argmax, Inc.)."
+    )
 
-    static let totalBytes: Int64 = files.reduce(0) { $0 + $1.bytes }
-
-    private static func pin(base: String, _ entry: (String, Int64, String)) -> File {
-        File(path: entry.0, bytes: entry.1, sha256: entry.2, url: URL(string: base + entry.0)!)
-    }
+    static var files: [PinnedFile] { model.files }
+    static var totalBytes: Int64 { model.totalBytes }
 
     private static let modelFiles: [(String, Int64, String)] = [
         ("AudioEncoder.mlmodelc/analytics/coremldata.bin", 243, "0dd9f529c744ed3c6be67f699588f7aadc4f366b5b7301dc31bd3f199944fbcc"),
@@ -60,61 +55,6 @@ nonisolated enum WhisperPins {
     ]
 }
 
-nonisolated enum WhisperModelFiles {
-    struct Mismatch: LocalizedError {
-        var path: String
-        var detail: String
-
-        var errorDescription: String? { "\(path) \(detail)" }
-    }
-
-    static func size(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64
-    }
-
-    static func isComplete(_ folder: URL) -> Bool {
-        isComplete(model: folder, tokenizer: folder)
-    }
-
-    static func isComplete(model: URL, tokenizer: URL) -> Bool {
-        WhisperPins.files.allSatisfy { file in
-            size(of: (file.isTokenizer ? tokenizer : model).appendingPathComponent(file.path)) == file.bytes
-        }
-    }
-
-    static func diskUsage(of folder: URL) -> Int64 {
-        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
-        var total: Int64 = 0
-        for case let file as URL in files {
-            guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), values.isRegularFile == true else { continue }
-            total += Int64(values.fileSize ?? 0)
-        }
-        return total
-    }
-
-    static func verify(_ file: WhisperPins.File, in folder: URL, progress: (Int64) -> Void = { _ in }) throws {
-        let url = folder.appendingPathComponent(file.path)
-        guard size(of: url) == file.bytes else {
-            throw Mismatch(path: file.path, detail: "has \(size(of: url) ?? 0) bytes, expected \(file.bytes)")
-        }
-        let digest = try sha256(of: url, progress: progress)
-        guard digest == file.sha256 else {
-            NSLog("[scout-whisper] rejected %@: sha256 %@, expected %@", file.path, digest, file.sha256)
-            throw Mismatch(path: file.path, detail: "failed its SHA-256 check")
-        }
-    }
-
-    static func sha256(of url: URL, progress: (Int64) -> Void = { _ in }) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            try Task.checkCancellation()
-            let chunk = try handle.read(upToCount: 4 << 20) ?? Data()
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-            progress(Int64(chunk.count))
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
+nonisolated extension PinnedFile {
+    var isTokenizer: Bool { path.hasPrefix("tokenizer") }
 }

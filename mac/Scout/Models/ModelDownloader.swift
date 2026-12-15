@@ -1,41 +1,41 @@
 import Foundation
 
-nonisolated struct WhisperDownloader: Sendable {
+nonisolated struct ModelDownloader: Sendable {
     enum DownloadError: LocalizedError {
         case badResponse(String, Int)
         case shortFile(String, Int64, Int64)
-        case insecureRedirect
 
         var errorDescription: String? {
             switch self {
             case .badResponse(let path, let status): "The server answered \(status) for \(path)."
             case .shortFile(let path, let got, let expected): "\(path) stopped at \(got) of \(expected) bytes."
-            case .insecureRedirect: "The download was redirected away from HTTPS."
             }
         }
     }
 
     static let chunkBytes = 256 << 10
 
+    var files: [PinnedFile]
     var destination: URL
+    var tag: String
     var onProgress: @Sendable (Int64) -> Void
 
     func run() async throws {
         let session = URLSession(configuration: .ephemeral, delegate: SecureRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
-        let progress = Progress(onDisk: WhisperModelFiles.diskUsage(of: destination), report: onProgress)
-        for file in WhisperPins.files {
+        let progress = Progress(onDisk: PinnedModelFiles.diskUsage(of: destination), report: onProgress)
+        for file in files {
             try Task.checkCancellation()
             let target = destination.appendingPathComponent(file.path)
             try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            var existing = WhisperModelFiles.size(of: target) ?? 0
+            var existing = PinnedModelFiles.size(of: target) ?? 0
             if existing > file.bytes {
                 try FileManager.default.removeItem(at: target)
                 progress.discarded(existing)
                 existing = 0
             }
             if existing < file.bytes {
-                NSLog("[scout-whisper] fetching %@ from byte %lld of %lld", file.path, existing, file.bytes)
+                NSLog("[scout-%@] fetching %@ from byte %lld of %lld", tag, file.path, existing, file.bytes)
                 try await fetch(file, into: target, resumingFrom: existing, session: session, progress: progress)
             }
         }
@@ -61,7 +61,7 @@ nonisolated struct WhisperDownloader: Sendable {
         }
     }
 
-    private func fetch(_ file: WhisperPins.File, into target: URL, resumingFrom existing: Int64, session: URLSession, progress: Progress) async throws {
+    private func fetch(_ file: PinnedFile, into target: URL, resumingFrom existing: Int64, session: URLSession, progress: Progress) async throws {
         var request = URLRequest(url: file.url)
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if existing > 0 { request.setValue("bytes=\(existing)-", forHTTPHeaderField: "Range") }

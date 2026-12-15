@@ -71,7 +71,7 @@ private struct WhisperModelSection: View {
         SettingsSection(title: "Whisper model") {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(WhisperModelStore.displayName)
+                    Text(WhisperPins.displayName)
                         .font(Typography.headline)
                         .foregroundStyle(Palette.text)
                     status

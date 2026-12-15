@@ -34,7 +34,7 @@ final class AppModel {
     @ObservationIgnored private var dropsCheckedAt: ContinuousClock.Instant?
     let preferences = Preferences()
     let immediateRecorder = ShortcutRecorder()
-    let whisperModels = WhisperModelStore(folder: SimulationMode.whisperModelFolder ?? WhisperModelStore.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder)
+    let whisperModels = ModelStore(model: WhisperPins.model, folder: SimulationMode.whisperModelFolder ?? WhisperPins.model.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder) { WhisperEngine(modelFolder: $0, tokenizerFolder: $1) }
     let linear: LinearAccount
     private(set) var session: ScoutingSession?
     private(set) var lastWalkthrough: FinishedWalkthrough?
