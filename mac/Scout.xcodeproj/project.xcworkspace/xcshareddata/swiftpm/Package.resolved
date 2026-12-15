@@ -1,6 +1,15 @@
 {
-  "originHash" : "6a6c322304ca0dfbb4c7feab7aa99c38a422bb02a5d113517069512f4d642a0b",
+  "originHash" : "4246972aa51243356ffaa2545c6c66da5cd7c1b783f6f2e1360b410b66ec2d39",
   "pins" : [
+    {
+      "identity" : "fluidaudio",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/honeybeehq/FluidAudio",
+      "state" : {
+        "revision" : "70c7ef2c92f3efc31ae11dcd2962e3e342549d44",
+        "version" : "0.18.3-scout.1"
+      }
+    },
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",

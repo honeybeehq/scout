@@ -121,6 +121,18 @@ enum SimulationMode {
         NSApp.terminate(nil)
     }
 
+    static var parakeetDownloads: Bool {
+        ProcessInfo.processInfo.arguments.contains("--parakeet-download")
+    }
+
+    static var parakeetDrill: [String]? {
+        argument("parakeet-drill")?.split(separator: ",").map(String.init)
+    }
+
+    static var parakeetModelFolder: URL? {
+        argument("parakeet-model").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
     static var whisperWaitsReady: Bool {
         ProcessInfo.processInfo.arguments.contains("--whisper-wait-ready")
     }
@@ -156,6 +168,26 @@ enum SimulationMode {
             report["outcome"] = "none"
         }
         report["enginesTried"] = session?.secondPassFailures ?? []
+        if let finishing = session?.finishing {
+            let timings = finishing.timings
+            var timingReport: [String: Double] = [:]
+            timingReport["transcriberStop"] = timings.transcriberStop ?? -1
+            timingReport["recorderStop"] = timings.recorderStop ?? -1
+            timingReport["segmentation"] = timings.segmentation ?? -1
+            timingReport["secondPass"] = timings.secondPass ?? -1
+            timingReport["waitedForSecondPass"] = timings.waitedForSecondPass ?? -1
+            timingReport["writing"] = timings.writing ?? -1
+            timingReport["total"] = timings.total ?? -1
+            let fallbacks: [[String: String]] = finishing.fallbacks.map { ["from": $0.from, "to": $0.to, "reason": $0.reason.rawValue, "detail": $0.detail] }
+            var finishingReport: [String: Any] = [:]
+            finishingReport["engine"] = finishing.engine
+            finishingReport["phase"] = String(describing: finishing.phase)
+            finishingReport["fraction"] = finishing.fraction ?? -1
+            finishingReport["estimatedSeconds"] = finishing.estimatedSeconds ?? -1
+            finishingReport["fallbacks"] = fallbacks
+            finishingReport["timings"] = timingReport
+            report["finishing"] = finishingReport
+        }
         report["ledgerUtterances"] = session?.ledger.utterances.map(\.id) ?? []
         return report
     }
@@ -802,12 +834,12 @@ enum SimulationMode {
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         try? await Task.sleep(for: .seconds(1))
 
-        if whisperWaitsReady {
+        if whisperWaitsReady, let store = model.modelStore(for: model.preferences.transcriptionEngine) {
             let waiting = Date()
-            while model.whisperModels.state != .ready, Date().timeIntervalSince(waiting) < 600 {
+            while store.state != .ready, Date().timeIntervalSince(waiting) < 600 {
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            NSLog("[scout-whisper] simulation waited %.1f s for the model: %@", Date().timeIntervalSince(waiting), model.whisperModels.state.summary)
+            NSLog("[scout-%@] simulation waited %.1f s for the model: %@", store.model.id, Date().timeIntervalSince(waiting), store.state.summary)
         }
         var finished = false
         let pasteboardBefore = (NSPasteboard.general.changeCount, NSPasteboard.general.string(forType: .string))
