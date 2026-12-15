@@ -92,21 +92,21 @@ enum SimulationMode {
             switch parts.first.map(String.init) {
             case "cancel":
                 await wait { downloaded(atLeast: value) }
-                NSLog("[scout-whisper] drill: cancel at %@", store.state.summary)
+                NSLog("[scout-%@] drill: cancel at %@", store.model.id, store.state.summary)
                 store.cancel()
                 await wait(upTo: 60) { !store.state.isBusy }
             case "verify-cancel":
                 await wait { if case .verifying = store.state { return true } else { return false } }
-                NSLog("[scout-whisper] drill: cancel at %@", store.state.summary)
+                NSLog("[scout-%@] drill: cancel at %@", store.model.id, store.state.summary)
                 store.cancel()
                 await wait(upTo: 60) { !store.state.isBusy }
             case "resume":
                 try? await Task.sleep(for: .seconds(value))
-                NSLog("[scout-whisper] drill: resume from %@", store.state.summary)
+                NSLog("[scout-%@] drill: resume from %@", store.model.id, store.state.summary)
                 store.download()
             case "remove":
                 await wait { downloaded(atLeast: value) }
-                NSLog("[scout-whisper] drill: remove at %@", store.state.summary)
+                NSLog("[scout-%@] drill: remove at %@", store.model.id, store.state.summary)
                 store.remove()
                 await wait(upTo: 120) { store.state == .notInstalled && !FileManager.default.fileExists(atPath: store.folder.path) && !FileManager.default.fileExists(atPath: store.partialFolder.path) }
             case "wait-ready":
@@ -117,10 +117,10 @@ enum SimulationMode {
                 store.remove()
                 await wait(upTo: 120) { store.state == .notInstalled && !FileManager.default.fileExists(atPath: store.folder.path) }
             default:
-                NSLog("[scout-whisper] drill: unknown step %@", step)
+                NSLog("[scout-%@] drill: unknown step %@", store.model.id, step)
             }
             store.refresh()
-            NSLog("[scout-whisper] drill %@ done: state %@, partial %lld bytes (%@), installed %lld bytes (%@)", step, store.state.summary, store.partialBytes, FileManager.default.fileExists(atPath: store.partialFolder.path) ? "exists" : "absent", store.installedBytes, FileManager.default.fileExists(atPath: store.folder.path) ? "exists" : "absent")
+            NSLog("[scout-%@] drill %@ done: state %@, partial %lld bytes (%@), installed %lld bytes (%@)", store.model.id, step, store.state.summary, store.partialBytes, FileManager.default.fileExists(atPath: store.partialFolder.path) ? "exists" : "absent", store.installedBytes, FileManager.default.fileExists(atPath: store.folder.path) ? "exists" : "absent")
         }
         try? await Task.sleep(for: .seconds(2))
         NSApp.terminate(nil)
