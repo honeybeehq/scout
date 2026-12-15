@@ -14,7 +14,8 @@ actor ParakeetEngine: ModelEngine {
     let modelFolder: URL
     private var manager: AsrManager?
     private var decoderLayers = 2
-    private var loading: Task<Void, Error>?
+    private var loading: Task<Void, Never>?
+    private var loadFailure: (any Error)?
 
     init(modelFolder: URL) {
         self.modelFolder = modelFolder
@@ -30,6 +31,7 @@ actor ParakeetEngine: ModelEngine {
         loading?.cancel()
         loading = nil
         manager = nil
+        loadFailure = nil
     }
 
     func transcribe(_ request: TranscriptionRequest) async throws -> EngineTranscript {
@@ -79,24 +81,31 @@ actor ParakeetEngine: ModelEngine {
     private func load() async throws -> AsrManager {
         if let manager { return manager }
         if loading == nil {
+            loadFailure = nil
             let folder = modelFolder
             loading = Task {
+                defer { loading = nil }
                 let started = Date()
-                for required in ParakeetPins.requiredFolders + [ParakeetPins.vocabulary] where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(required).path) {
-                    throw LoadError(detail: "\(required) is missing from the model folder")
+                do {
+                    for required in ParakeetPins.requiredFolders + [ParakeetPins.vocabulary] where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(required).path) {
+                        throw LoadError(detail: "\(required) is missing from the model folder")
+                    }
+                    let models = try AsrModels.loadLocal(from: folder, version: .v2)
+                    let loaded = AsrManager(config: .default)
+                    try await loaded.loadModels(models)
+                    decoderLayers = models.version.decoderLayers
+                    manager = loaded
+                    NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", ParakeetPins.engineName, folder.lastPathComponent, Date().timeIntervalSince(started))
+                } catch {
+                    loadFailure = error
                 }
-                let models = try AsrModels.loadLocal(from: folder, version: .v2)
-                let loaded = AsrManager(config: .default)
-                try await loaded.loadModels(models)
-                decoderLayers = models.version.decoderLayers
-                manager = loaded
-                NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", ParakeetPins.engineName, folder.lastPathComponent, Date().timeIntervalSince(started))
             }
         }
-        defer { loading = nil }
-        try await loading?.value
-        guard let manager else { throw LoadError(detail: "The model did not load.") }
-        return manager
+        while manager == nil, loadFailure == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        if let manager { return manager }
+        throw loadFailure ?? LoadError(detail: "The model did not load.")
     }
 
     static func duration(of audio: URL) -> Double {

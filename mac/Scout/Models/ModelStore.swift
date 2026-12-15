@@ -71,6 +71,7 @@ final class ModelStore {
     private(set) var isLoaded = false
     private(set) var lastLoadSeconds: Double?
     @ObservationIgnored private var job: Task<Void, Never>?
+    @ObservationIgnored private var verifiedThisLaunch = false
     @ObservationIgnored private var logsStateChanges = false
 
     var displayName: String { model.displayName }
@@ -212,9 +213,9 @@ final class ModelStore {
         }
     }
 
-    private func verifyFiles() async throws {
+    private func verifyFiles(in partial: URL? = nil) async throws {
         state = .verifying(progress: 0)
-        let partial = partialFolder
+        let partial = partial ?? partialFolder
         let files = model.files
         let tag = model.id
         let reporter: @Sendable (Int64) -> Void = { [weak self] bytes in
@@ -244,6 +245,22 @@ final class ModelStore {
         }
     }
 
+    private func verifyInstalledFiles() async throws {
+        let started = Date()
+        do {
+            try await verifyFiles(in: folder)
+            NSLog("[scout-%@] verified %d installed files in %.2f s", model.id, model.files.count, Date().timeIntervalSince(started))
+        } catch let mismatch as PinnedModelFiles.Mismatch {
+            await engine?.unload()
+            engine = nil
+            isLoaded = false
+            if !FileManager.default.fileExists(atPath: partialFolder.path) {
+                try? FileManager.default.moveItem(at: folder, to: partialFolder)
+            }
+            throw mismatch
+        }
+    }
+
     private func moveIntoPlace() throws {
         let manager = FileManager.default
         try manager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -257,6 +274,17 @@ final class ModelStore {
             state = .ready
             refresh()
             return
+        }
+        if !verifiedThisLaunch {
+            do {
+                try await verifyInstalledFiles()
+                verifiedThisLaunch = true
+            } catch {
+                NSLog("[scout-%@] installed files failed verification: %@", model.id, error.localizedDescription)
+                state = .failed(error.localizedDescription)
+                refresh()
+                return
+            }
         }
         state = .preparing
         preparingSince = .now

@@ -8,7 +8,8 @@ actor WhisperEngine: ModelEngine {
     let modelFolder: URL
     let tokenizerFolder: URL
     private var whisper: WhisperKit?
-    private var loading: Task<Void, Error>?
+    private var loading: Task<Void, Never>?
+    private var loadFailure: (any Error)?
 
     init(modelFolder: URL, tokenizerFolder: URL) {
         self.modelFolder = modelFolder
@@ -25,6 +26,7 @@ actor WhisperEngine: ModelEngine {
         loading?.cancel()
         loading = nil
         whisper = nil
+        loadFailure = nil
     }
 
     func encode(_ text: String) async throws -> [Int] {
@@ -73,6 +75,7 @@ actor WhisperEngine: ModelEngine {
     private func load() async throws -> WhisperKit {
         if let whisper { return whisper }
         if loading == nil {
+            loadFailure = nil
             let config = WhisperKitConfig(
                 modelFolder: modelFolder.path,
                 tokenizerFolder: tokenizerFolder,
@@ -83,17 +86,23 @@ actor WhisperEngine: ModelEngine {
                 download: false
             )
             loading = Task {
+                defer { loading = nil }
                 let started = Date()
-                let loaded = try await WhisperKit(config)
-                guard loaded.tokenizer != nil else { throw WhisperError.tokenizerUnavailable() }
-                NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", WhisperPins.engineName, modelFolder.lastPathComponent, Date().timeIntervalSince(started))
-                whisper = loaded
+                do {
+                    let loaded = try await WhisperKit(config)
+                    guard loaded.tokenizer != nil else { throw WhisperError.tokenizerUnavailable() }
+                    NSLog("[scout-transcript] %@ loaded from %@ in %.1f s", WhisperPins.engineName, modelFolder.lastPathComponent, Date().timeIntervalSince(started))
+                    whisper = loaded
+                } catch {
+                    loadFailure = error
+                }
             }
         }
-        defer { loading = nil }
-        try await loading?.value
-        guard let whisper else { throw WhisperError.modelsUnavailable("The model did not load.") }
-        return whisper
+        while whisper == nil, loadFailure == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        if let whisper { return whisper }
+        throw loadFailure ?? WhisperError.modelsUnavailable("The model did not load.")
     }
 
     static func language(for locale: Locale) -> String? {
