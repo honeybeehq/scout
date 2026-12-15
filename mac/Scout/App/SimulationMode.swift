@@ -841,7 +841,7 @@ enum SimulationMode {
 
         if whisperWaitsReady, let store = model.modelStore(for: model.preferences.transcriptionEngine) {
             let waiting = Date()
-            while store.state != .ready, Date().timeIntervalSince(waiting) < 600 {
+            while store.state != .ready, store.state.isBusy || store.state == .installed, Date().timeIntervalSince(waiting) < 600 {
                 try? await Task.sleep(for: .milliseconds(250))
             }
             NSLog("[scout-%@] simulation waited %.1f s for the model: %@", store.model.id, Date().timeIntervalSince(waiting), store.state.summary)
