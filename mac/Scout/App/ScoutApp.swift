@@ -1,6 +1,5 @@
 import SwiftUI
 
-@main
 struct ScoutApp: App {
     static let onboardingWindowID = "onboarding"
     static let reviewWindowID = "review"
