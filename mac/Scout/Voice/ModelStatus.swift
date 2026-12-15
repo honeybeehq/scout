@@ -77,6 +77,11 @@ extension ModelStore.State {
         if case .failed = self { return true }
         return false
     }
+
+    var isVerifying: Bool {
+        if case .verifying = self { return true }
+        return false
+    }
 }
 
 struct ModelActions {

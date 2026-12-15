@@ -6,6 +6,7 @@ enum EngineFlowSimulation: String {
     case decline
     case settings
     case offer
+    case install
 
     static var requested: EngineFlowSimulation? {
         argument("--simulate-engine-flow=").flatMap(EngineFlowSimulation.init(rawValue:))
@@ -35,6 +36,7 @@ enum EngineFlowSimulation: String {
         case .decline: await decline(model)
         case .settings: await settings(model, choice)
         case .offer: await offer(model)
+        case .install: await install(model, choice)
         }
         log("done: model \(summary(model, choice)), engine \(model.preferences.transcriptionEngine.rawValue), offer \(model.parakeetOffer.stage.rawValue)")
         try? await Task.sleep(for: hold)
@@ -97,6 +99,41 @@ enum EngineFlowSimulation: String {
         model.removeModel(choice)
         _ = await wait(model, choice, until: "not installed", { $0.state == .notInstalled && $0.partialBytes == 0 })
         try? await Task.sleep(for: hold)
+    }
+
+    private static func install(_ model: AppModel, _ choice: TranscriptionEngineChoice) async {
+        model.openVoiceSettings()
+        try? await Task.sleep(for: hold)
+        shoot("1-before")
+        step("Download")
+        model.install(choice)
+        guard await wait(model, choice, until: "20% downloaded", { ($0.progress ?? 0) >= 0.2 }) else { return }
+        shoot("2-downloading")
+        guard await wait(model, choice, until: "the check", { $0.state.isVerifying || $0.isInstalled }) else { return }
+        if model.modelSnapshot(for: choice)?.state.isVerifying == true { shoot("3-verifying") }
+        guard await wait(model, choice, until: "preparing or ready", { $0.state == .preparing || $0.state == .ready }) else { return }
+        if model.modelSnapshot(for: choice)?.state == .preparing { shoot("4-preparing") }
+        guard await wait(model, choice, until: "ready", { $0.state == .ready }) else { return }
+        try? await Task.sleep(for: .seconds(1))
+        shoot("5-ready")
+    }
+
+    private static var shotsDirectory: URL? {
+        argument("--engine-flow-shots=").map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    private static func shoot(_ name: String) {
+        guard let directory = shotsDirectory else { return }
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.identifier?.rawValue.contains("Settings") == true }),
+              let image = SnapshotMode.offscreenImage(of: window)
+        else {
+            log("shot \(name) skipped: no Settings window")
+            return
+        }
+        let url = directory.appendingPathComponent("settings-\(name).png")
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+        log("shot \(url.path)")
     }
 
     private static func offer(_ model: AppModel) async {
