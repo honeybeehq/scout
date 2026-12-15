@@ -82,8 +82,9 @@ enum EngineGallery {
             ("2-transcribing", FinishingProgress(phase: .transcribing, engine: whisper, fraction: 0.4, estimatedSeconds: 45)),
             ("3-writing", FinishingProgress(phase: .writing, engine: parakeet, fraction: 1, estimatedSeconds: 3)),
             ("4-fallback", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.3, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .timedOut, detail: "")])),
-            ("5-not-installed", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.6, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .notInstalled, detail: "model is not installed")])),
+            ("5-not-downloaded", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.6, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .notInstalled, detail: "model is not installed")])),
             ("6-kept-live", FinishingProgress(phase: .writing, engine: apple, fraction: 1, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: apple, to: "live transcript", reason: .underHalfOfLive, detail: "")])),
+            ("7-cancelled", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.1, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .cancelled, detail: "")])),
         ]
     }
 

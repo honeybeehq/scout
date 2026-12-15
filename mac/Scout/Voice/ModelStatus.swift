@@ -44,7 +44,8 @@ struct ModelSnapshot: Equatable {
     }
 
     var verifyingLine: String {
-        "Checking the download · \(Int((progress ?? 0) * 100))%"
+        let what = installedBytes > 0 && partialBytes == 0 ? "Checking the model files" : "Checking the download"
+        return "\(what) · \(Int((progress ?? 0) * 100))%"
     }
 
     var installedLine: String {

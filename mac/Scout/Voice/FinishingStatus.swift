@@ -11,7 +11,7 @@ enum FinishingText {
 
     static func reason(_ reason: FallbackReason) -> String {
         switch reason {
-        case .notInstalled: "isn't installed"
+        case .notInstalled: "isn't downloaded"
         case .loadFailed: "didn't load"
         case .emptyResult: "returned nothing"
         case .underHalfOfLive: "missed too many words"
