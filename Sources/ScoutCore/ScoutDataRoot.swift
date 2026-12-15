@@ -4,6 +4,11 @@ public enum ScoutDataRoot {
     public static let releaseBundleID = "com.trmdy.scout"
     public static let environmentKey = "SCOUT_DATA_ROOT"
     public static let argumentPrefix = "--data-root="
+    public static let allowReleaseSimulationFlag = "--allow-release-simulation"
+
+    public static func launchFlags(in arguments: [String]) -> [String] {
+        arguments.dropFirst().filter { $0.hasPrefix("--") }
+    }
 
     public struct Resolution: Equatable, Sendable {
         public var root: URL
@@ -22,7 +27,7 @@ public enum ScoutDataRoot {
     public static var url: URL { current.root }
 
     public static func resolve(bundleID: String?, environment: [String: String], arguments: [String], home: URL) -> Resolution {
-        let flags = arguments.dropFirst().filter { $0.hasPrefix("--") }
+        let flags = launchFlags(in: arguments)
         let isRelease = bundleID == releaseBundleID
         if let override = override(environment: environment, arguments: arguments) {
             return Resolution(root: override, isRelease: isRelease, allowsPruning: false, reason: "override")
