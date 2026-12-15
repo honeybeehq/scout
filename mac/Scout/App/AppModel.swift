@@ -35,6 +35,7 @@ final class AppModel {
     let preferences = Preferences()
     let immediateRecorder = ShortcutRecorder()
     let whisperModels = ModelStore(model: WhisperPins.model, folder: SimulationMode.whisperModelFolder ?? WhisperPins.model.installFolder(under: ScoutPaths.support), tokenizerFolder: SimulationMode.whisperTokenizerFolder) { WhisperEngine(modelFolder: $0, tokenizerFolder: $1) }
+    let parakeetModels: ModelStore? = nil
     let linear: LinearAccount
     private(set) var session: ScoutingSession?
     private(set) var lastWalkthrough: FinishedWalkthrough?
@@ -375,14 +376,26 @@ final class AppModel {
             session.fallbackEngine = AppleTranscriptionEngine()
             return
         }
-        guard preferences.transcriptionEngine == .whisper else { return }
-        if let engine = whisperModels.readyEngine {
+        guard let store = modelStore(for: preferences.transcriptionEngine) else { return }
+        if let engine = store.readyEngine {
             session.transcriptionEngine = engine
             session.fallbackEngine = AppleTranscriptionEngine()
-            if whisperModels.state != .ready { NSLog("[scout-transcript] Whisper is %@; this session falls back to the Apple pass unless it is ready %d s after the session ends", whisperModels.state.summary, Int(ScoutingSession.prepareLimit)) }
+            if store.state != .ready {
+                store.warmUp()
+                NSLog("[scout-transcript] %@ is %@; this session falls back to the Apple pass unless it is ready %d s after the session ends", store.displayName, store.state.summary, Int(ScoutingSession.prepareLimit))
+            }
         } else {
-            NSLog("[scout-transcript] Whisper is selected but the model is %@; using the Apple pass", whisperModels.state.summary)
-            session.skippedEngines.append(SkippedEngine(engine: "Whisper", reason: "model is \(whisperModels.state.summary)"))
+            NSLog("[scout-transcript] %@ is selected but the model is %@; using the Apple pass", store.displayName, store.state.summary)
+            session.skippedEngines.append(SkippedEngine(engine: store.displayName, reason: "model is \(store.state.summary)"))
+            session.plannedFallbacks.append(FallbackEvent(from: store.model.engineName, to: AppleTranscriptionEngine().name, reason: .notInstalled, detail: "model is \(store.state.summary)"))
+        }
+    }
+
+    func modelStore(for choice: TranscriptionEngineChoice) -> ModelStore? {
+        switch choice {
+        case .whisper: whisperModels
+        case .parakeet: parakeetModels
+        case .apple: nil
         }
     }
 
@@ -392,7 +405,7 @@ final class AppModel {
         } onChange: {
             Task { @MainActor [weak self] in self?.watchTranscriptionEngine() }
         }
-        if choice == .whisper { whisperModels.warmUp() }
+        modelStore(for: choice)?.warmUp()
     }
 
     @ObservationIgnored private var prefetched = TargetDirectory(targets: [], source: .loading)

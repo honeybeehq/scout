@@ -185,6 +185,7 @@ extension TranscriptionEngineChoice {
         switch self {
         case .apple: "Apple"
         case .whisper: "Whisper"
+        case .parakeet: "Parakeet"
         }
     }
 
@@ -192,6 +193,7 @@ extension TranscriptionEngineChoice {
         switch self {
         case .apple: "Apple's built-in transcriber writes down your words live, on this Mac."
         case .whisper: "Apple still shows your words live. After you stop, Whisper writes the whole transcript again on this Mac."
+        case .parakeet: "Apple still shows your words live. After you stop, Parakeet writes the whole transcript again on this Mac."
         }
     }
 }

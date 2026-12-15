@@ -7,6 +7,7 @@ nonisolated struct TranscriptionRequest: Sendable {
     var locale: Locale
     var contextualStrings: [String] = []
     var module: TranscriptionModule = .speech
+    var progress: (@Sendable (Double) -> Void)? = nil
 }
 
 nonisolated struct EngineTranscript: Sendable {

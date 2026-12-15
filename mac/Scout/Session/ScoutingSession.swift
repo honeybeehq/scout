@@ -50,6 +50,8 @@ final class ScoutingSession {
     var skippedEngines: [SkippedEngine] = []
     private(set) var transcriptPass: TranscriptPass?
     private(set) var secondPassFailures: [String] = []
+    private(set) var finishing: FinishingProgress?
+    var plannedFallbacks: [FallbackEvent] = []
     @ObservationIgnored private var secondPassStart: (request: TranscriptionRequest, limit: Double, at: SessionTime)?
 
     enum TranscriptPass {
@@ -250,20 +252,37 @@ final class ScoutingSession {
         contextTracker?.stop()
         pointerTracker?.stop()
         debug?.mark("stopRequested", at: stopRequestedAt)
+        let finishingStarted = Date()
+        var timings = FinishingTimings()
         await transcriber.stop()
+        timings.transcriberStop = Date().timeIntervalSince(finishingStarted)
         transcriber.run?.write(to: directory)
         debug?.mark("transcriberStopped")
         debug?.updateLive(liveSetupForDebug)
         let secondPass = refiningTranscript ? startSecondPass() : nil
+        let recorderStopStarted = Date()
         await recorder?.stop()
+        timings.recorderStop = Date().timeIntervalSince(recorderStopStarted)
         let end = clock.now
         ledger.extend(to: end)
+        let segmentationStarted = Date()
         handle(segmenter.finish(at: end))
+        timings.segmentation = Date().timeIntervalSince(segmentationStarted)
         if let secondPass {
+            let waitStarted = Date()
             let result = await secondPass.value
+            timings.waitedForSecondPass = Date().timeIntervalSince(waitStarted)
+            timings.secondPass = result.elapsed
+            let writingStarted = Date()
             apply(result)
+            timings.writing = Date().timeIntervalSince(writingStarted)
             recordSecondPassForDebug(result)
         }
+        timings.total = Date().timeIntervalSince(finishingStarted)
+        finishing?.timings = timings
+        finishing?.phase = .done
+        finishing?.fraction = 1
+        NSLog("[scout-transcript] finishing: %@", timings.summary)
         log.close()
         captureLog.close()
         transcriptLog.close()
@@ -585,6 +604,21 @@ extension ScoutingSession {
         var errorDescription: String? { "heard no words" }
     }
 
+    nonisolated struct PrepareFailed: LocalizedError {
+        var underlying: any Error
+        var errorDescription: String? { "did not load: \(underlying.localizedDescription)" }
+    }
+
+    nonisolated static func fallbackReason(for error: any Error) -> FallbackReason {
+        switch error {
+        case is SecondPassTimeout: .timedOut
+        case is EmptyTranscript: .emptyResult
+        case is PrepareFailed: .loadFailed
+        case is CancellationError: .cancelled
+        default: .failed
+        }
+    }
+
     nonisolated static let minimumSecondPassShare = 0.5
 
     static func secondPassLimit(forAudio seconds: Double) -> Double {
@@ -599,28 +633,56 @@ extension ScoutingSession {
             return nil
         }
         let locale = transcriber.localeIdentifier.map(Locale.init(identifier:)) ?? Locale.current
-        let request = TranscriptionRequest(audio: audio.url, locale: locale, contextualStrings: transcriber.terms.all, module: transcriber.modulePreference)
+        var request = TranscriptionRequest(audio: audio.url, locale: locale, contextualStrings: transcriber.terms.all, module: transcriber.modulePreference)
+        request.progress = { [weak self] fraction in
+            Task { @MainActor in self?.finishing?.fraction = fraction }
+        }
         let engines = [transcriptionEngine] + (fallbackEngine.map { [$0] } ?? [])
         let limit = Self.secondPassLimit(forAudio: audio.seconds)
         secondPassStart = (request, limit, clock.now)
+        finishing = FinishingProgress(phase: .preparing, engine: transcriptionEngine.name, fraction: 0, estimatedSeconds: audio.seconds * SecondPassSpeed.realTimeFactor(for: transcriptionEngine.name), fallbacks: plannedFallbacks)
+        let audioSeconds = audio.seconds
+        let update: @Sendable (@escaping @Sendable @MainActor (inout FinishingProgress) -> Void) -> Void = { [weak self] change in
+            Task { @MainActor in
+                guard let self, var progress = self.finishing else { return }
+                change(&progress)
+                self.finishing = progress
+            }
+        }
         return Task.detached(priority: .userInitiated) {
             let started = Date()
             var failures: [String] = []
-            for engine in engines {
+            for (index, engine) in engines.enumerated() {
+                update { progress in
+                    progress.phase = .preparing
+                    progress.engine = engine.name
+                    progress.fraction = 0
+                    progress.estimatedSeconds = audioSeconds * SecondPassSpeed.realTimeFactor(for: engine.name)
+                }
                 do {
-                    let transcript = try await Self.run(engine, request, limit: limit)
-                    return SecondPassResult(transcript: transcript, failures: failures, audioSeconds: audio.seconds, elapsed: Date().timeIntervalSince(started))
+                    let transcript = try await Self.run(engine, request, limit: limit) { update { $0.phase = .transcribing } }
+                    update { $0.phase = .writing }
+                    return SecondPassResult(transcript: transcript, failures: failures, audioSeconds: audioSeconds, elapsed: Date().timeIntervalSince(started))
                 } catch {
+                    let reason = Self.fallbackReason(for: error)
+                    let next = engines.indices.contains(index + 1) ? engines[index + 1].name : "live transcript"
+                    let event = FallbackEvent(from: engine.name, to: next, reason: reason, detail: error.localizedDescription)
+                    update { $0.fallbacks.append(event) }
                     failures.append("\(engine.name): \(error.localizedDescription)")
-                    NSLog("[scout-transcript] %@ second pass failed: %@", engine.name, error.localizedDescription)
+                    NSLog("[scout-transcript] %@ second pass failed (%@): %@; next: %@", engine.name, reason.rawValue, error.localizedDescription, next)
                 }
             }
-            return SecondPassResult(failures: failures, audioSeconds: audio.seconds, elapsed: Date().timeIntervalSince(started))
+            return SecondPassResult(failures: failures, audioSeconds: audioSeconds, elapsed: Date().timeIntervalSince(started))
         }
     }
 
-    nonisolated private static func run(_ engine: any TranscriptionEngine, _ request: TranscriptionRequest, limit: Double) async throws -> EngineTranscript {
-        try await withTimeout(prepareLimit) { try await engine.prepare() }
+    nonisolated private static func run(_ engine: any TranscriptionEngine, _ request: TranscriptionRequest, limit: Double, prepared: @escaping @Sendable () -> Void) async throws -> EngineTranscript {
+        do {
+            try await withTimeout(prepareLimit) { try await engine.prepare() }
+        } catch {
+            throw PrepareFailed(underlying: error)
+        }
+        prepared()
         let transcript = try await withTimeout(limit) { try await engine.transcribe(request) }
         guard transcript.segments.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { throw EmptyTranscript() }
         return transcript
@@ -666,9 +728,11 @@ extension ScoutingSession {
         let liveWords = ledger.utterances.reduce(0) { $0 + max($1.words.count, $1.text.split(whereSeparator: \.isWhitespace).count) }
         let finalWords = utterances.reduce(0) { $0 + max($1.words.count, $1.text.split(whereSeparator: \.isWhitespace).count) }
         guard liveWords < 20 || Double(finalWords) >= Double(liveWords) * Self.minimumSecondPassShare else {
+            finishing?.fallbacks.append(FallbackEvent(from: transcript.engine, to: "live transcript", reason: .underHalfOfLive, detail: "\(finalWords) words against \(liveWords) live"))
             keepLive("second pass has \(finalWords) words against \(liveWords) live", engine: transcript.engine)
             return
         }
+        SecondPassSpeed.record(engine: transcript.engine, audioSeconds: result.audioSeconds, elapsed: result.elapsed)
         let final = FinalTranscript(engine: transcript.engine, locale: transcript.locale, audioSeconds: result.audioSeconds, elapsedSeconds: result.elapsed, utterances: utterances)
         do {
             try final.write(to: directory)

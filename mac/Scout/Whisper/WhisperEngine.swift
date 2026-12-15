@@ -46,6 +46,15 @@ actor WhisperEngine: ModelEngine {
         }
         let started = Date()
         let results: [TranscriptionResult]
+        let reporter = request.progress
+        let progress = whisper.progress
+        let poller = Task { @Sendable in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                reporter?(min(0.99, progress.fractionCompleted))
+            }
+        }
+        defer { poller.cancel() }
         do {
             results = try await whisper.transcribe(audioPath: request.audio.path, decodeOptions: options)
         } catch {

@@ -101,15 +101,19 @@ enum UISize: String, CaseIterable, Identifiable {
 }
 
 enum TranscriptionEngineChoice: String, CaseIterable, Identifiable {
-    case apple
+    case parakeet
     case whisper
+    case apple
 
     var id: String { rawValue }
+
+    static let defaultChoice: TranscriptionEngineChoice = .parakeet
 
     var title: String {
         switch self {
         case .apple: "Built-in Apple transcriber"
         case .whisper: WhisperPins.displayName
+        case .parakeet: ParakeetPins.displayName
         }
     }
 
@@ -117,7 +121,12 @@ enum TranscriptionEngineChoice: String, CaseIterable, Identifiable {
         switch self {
         case .apple: "Transcribes live on this Mac with Apple's speech recognizer."
         case .whisper: "Transcribes the whole recording again on this Mac with Whisper once you stop. Needs a one-time download of about 650 MB."
+        case .parakeet: "Transcribes the whole recording again on this Mac with Parakeet once you stop. Needs a one-time download of about 465 MB."
         }
+    }
+
+    var usesDownloadedModel: Bool {
+        self != .apple
     }
 
     static var requested: TranscriptionEngineChoice? {
@@ -219,7 +228,7 @@ final class Preferences {
             "review.opening": ReviewOpening.whenNeeded.rawValue,
             "appearance.uiSize": UISize.standard.rawValue,
             "appearance.colorMode": ColorMode.system.rawValue,
-            "voice.engine": TranscriptionEngineChoice.apple.rawValue,
+            "voice.engine": TranscriptionEngineChoice.defaultChoice.rawValue,
             "voice.module": TranscriptionModule.speech.rawValue,
             "voice.locale": TranscriptionLocale.automatic,
             "voice.terms": "",
@@ -236,7 +245,7 @@ final class Preferences {
         keepsDebugData = defaults.bool(forKey: "debug.keepData")
         uiSize = UISize.requested ?? UISize(rawValue: defaults.string(forKey: "appearance.uiSize") ?? "") ?? .standard
         colorMode = ColorMode.requested ?? ColorMode(rawValue: defaults.string(forKey: "appearance.colorMode") ?? "") ?? .system
-        transcriptionEngine = TranscriptionEngineChoice.requested ?? TranscriptionEngineChoice(rawValue: defaults.string(forKey: "voice.engine") ?? "") ?? .apple
+        transcriptionEngine = TranscriptionEngineChoice.requested ?? TranscriptionEngineChoice(rawValue: defaults.string(forKey: "voice.engine") ?? "") ?? .defaultChoice
         transcriptionModule = TranscriptionModule(rawValue: defaults.string(forKey: "voice.module") ?? "") ?? .speech
         transcriptionLocale = defaults.string(forKey: "voice.locale") ?? TranscriptionLocale.automatic
         transcriptionTerms = defaults.string(forKey: "voice.terms") ?? ""
