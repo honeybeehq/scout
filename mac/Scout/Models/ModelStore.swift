@@ -73,7 +73,9 @@ final class ModelStore {
     private(set) var installedBytes: Int64 = 0
     private(set) var partialBytes: Int64 = 0
     private(set) var preparingSince: Date?
-    private var engine: (any ModelEngine)?
+    private var engine: (any ModelEngine)? {
+        didSet { verifiedThisLaunch = false }
+    }
     private(set) var isLoaded = false
     private(set) var lastLoadSeconds: Double?
     @ObservationIgnored private var job: Task<Void, Never>?
