@@ -51,6 +51,7 @@ struct MenuBarPanelState {
     var updatesUnavailable: String?
     var update: Updates.Available?
     var hasDebugData = false
+    var parakeetOffer: String?
 }
 
 extension MenuBarPanelState.RecentTask {
@@ -82,17 +83,25 @@ struct MenuBarPanelActions {
     var checkForUpdates: () -> Void = {}
     var showUpdate: () -> Void = {}
     var quit: () -> Void = {}
+    var setUpParakeet: () -> Void = {}
+    var dismissParakeetOffer: () -> Void = {}
 }
 
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     var dropsExpanded = false
+    @State private var offerShownAt: Date?
 
     var body: some View {
         @Bindable var preferences = model.preferences
         MenuBarPanelContent(state: state, segmentation: $preferences.segmentation, actions: actions)
             .scaledToUISize()
             .task { await model.integrations.refresh() }
+            .onAppear { offerShownAt = state.parakeetOffer == nil ? nil : .now }
+            .onDisappear {
+                if let shown = offerShownAt, Date().timeIntervalSince(shown) > 1 { model.parakeetOffer.close() }
+                offerShownAt = nil
+            }
             .task {
                 while !Task.isCancelled {
                     await model.refreshDrops()
@@ -133,7 +142,10 @@ struct MenuBarPanel: View {
             canCheckForUpdates: model.updates.canCheckNow,
             updatesUnavailable: model.updates.unavailableReason,
             update: model.updates.available,
-            hasDebugData: model.canRevealDebugData
+            hasDebugData: model.canRevealDebugData,
+            parakeetOffer: model.parakeetOffer.isShown(engine: model.preferences.transcriptionEngine, parakeetInstalled: model.parakeetModels.isInstalled, isScouting: model.isScouting)
+                ? "On device, about \(ModelSnapshot.roundedMegabytes(model.parakeetModels.downloadBytes)) MB. Nothing downloads until you set it up."
+                : nil
         )
     }
 
@@ -166,7 +178,12 @@ struct MenuBarPanel: View {
             openSettings: { model.openSettingsWindow?() },
             checkForUpdates: { model.updates.check() },
             showUpdate: { model.updates.showAvailable() },
-            quit: { NSApp.terminate(nil) }
+            quit: { NSApp.terminate(nil) },
+            setUpParakeet: {
+                model.parakeetOffer.close()
+                model.openVoiceSettings()
+            },
+            dismissParakeetOffer: { model.parakeetOffer.close() }
         )
     }
 
@@ -206,6 +223,10 @@ struct MenuBarPanelContent: View {
                 .padding(.bottom, 14)
             recordGroup
                 .padding(.bottom, 14)
+            if let offer = state.parakeetOffer {
+                ParakeetOfferCard(detail: offer, actions: actions)
+                    .padding(.bottom, 14)
+            }
             if state.basketCount > 0 {
                 divider
                 basketGroup
@@ -818,5 +839,36 @@ private struct SendingMark: View {
         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
             .strokeBorder(Palette.textSecondary, lineWidth: 1.5)
             .frame(width: 7, height: 7)
+    }
+}
+
+private struct ParakeetOfferCard: View {
+    var detail: String
+    var actions: MenuBarPanelActions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "bird")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.textSecondary)
+                Text("Cleaner transcripts with Parakeet")
+                    .font(Typography.headline)
+                    .foregroundStyle(Palette.text)
+            }
+            Text(detail)
+                .font(Typography.caption)
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Spacer()
+                Button("Not now", action: actions.dismissParakeetOffer)
+                    .buttonStyle(QuietButtonStyle())
+                Button("Set up", action: actions.setUpParakeet)
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+        .padding(12)
+        .surfaceCard(Palette.surface)
     }
 }

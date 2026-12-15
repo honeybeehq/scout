@@ -1,11 +1,16 @@
 import SwiftUI
 
-struct WhisperModelSnapshot: Equatable {
+struct ModelSnapshot: Equatable {
+    var choice: TranscriptionEngineChoice
+    var name: String
     var state: ModelStore.State
     var installedBytes: Int64 = 0
     var partialBytes: Int64 = 0
     var preparingSince: Date?
-    var downloadBytes: Int64 = WhisperPins.totalBytes
+    var downloadBytes: Int64
+    var attribution = ""
+
+    var shortName: String { choice.shortTitle }
 
     var isPaused: Bool {
         state == .notInstalled && partialBytes > 0
@@ -51,13 +56,13 @@ struct WhisperModelSnapshot: Equatable {
     }
 
     static func roundedMegabytes(_ bytes: Int64) -> Int {
-        Int((Double(bytes) / 50_000_000).rounded()) * 50
+        Int((Double(bytes) / 5_000_000).rounded()) * 5
     }
 }
 
 extension ModelStore {
-    var snapshot: WhisperModelSnapshot {
-        WhisperModelSnapshot(state: state, installedBytes: installedBytes, partialBytes: partialBytes, preparingSince: preparingSince)
+    func snapshot(as choice: TranscriptionEngineChoice) -> ModelSnapshot {
+        ModelSnapshot(choice: choice, name: displayName, state: state, installedBytes: installedBytes, partialBytes: partialBytes, preparingSince: preparingSince, downloadBytes: downloadBytes, attribution: attribution)
     }
 }
 
@@ -66,9 +71,14 @@ extension ModelStore.State {
         if case .downloading = self { return true }
         return false
     }
+
+    var isFailed: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }
 
-struct WhisperModelActions {
+struct ModelActions {
     var download: () -> Void = {}
     var cancel: () -> Void = {}
     var remove: () -> Void = {}
@@ -76,6 +86,7 @@ struct WhisperModelActions {
 
 struct DownloadMeter: View {
     var progress: Double
+    var label = "Download progress"
 
     var body: some View {
         GeometryReader { proxy in
@@ -90,7 +101,7 @@ struct DownloadMeter: View {
         .clipShape(.rect(cornerRadius: 1.5))
         .animation(Motion.smooth, value: progress)
         .accessibilityElement()
-        .accessibilityLabel("Download progress")
+        .accessibilityLabel(label)
         .accessibilityValue("\(Int(progress * 100)) percent")
     }
 }

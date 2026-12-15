@@ -9,21 +9,20 @@ struct VoiceSettings: View {
         ScrollViewReader { proxy in
             ScoutScroll {
                 VStack(alignment: .leading, spacing: 16) {
-                    TranscriberSettingsContent(
-                        engine: $preferences.transcriptionEngine,
-                        whisper: model.whisperModels.snapshot,
-                        actions: WhisperModelActions(
-                            download: model.installWhisper,
-                            cancel: model.whisperModels.cancel,
-                            remove: model.removeWhisper
-                        ),
-                        confirmingRemove: $model.confirmingWhisperRemoval
-                    )
+                    if let parakeet = model.modelSnapshot(for: .parakeet), let whisper = model.modelSnapshot(for: .whisper) {
+                        TranscriberSettingsContent(
+                            engine: $preferences.transcriptionEngine,
+                            models: [parakeet, whisper],
+                            actions: model.modelActions(for:),
+                            confirmingRemove: $model.confirmingModelRemoval
+                        )
+                    }
                     VoiceSection().id("recognition")
                 }
                 .padding(20)
             }
             .onAppear {
+                model.parakeetModels.refresh()
                 model.whisperModels.refresh()
                 if let anchor = SnapshotMode.settingsScrollAnchor { proxy.scrollTo(anchor, anchor: .top) }
             }
@@ -33,9 +32,13 @@ struct VoiceSettings: View {
 
 struct TranscriberSettingsContent: View {
     @Binding var engine: TranscriptionEngineChoice
-    var whisper: WhisperModelSnapshot
-    var actions: WhisperModelActions
-    @Binding var confirmingRemove: Bool
+    var models: [ModelSnapshot]
+    var actions: (TranscriptionEngineChoice) -> ModelActions
+    @Binding var confirmingRemove: TranscriptionEngineChoice?
+
+    private var selected: ModelSnapshot? {
+        models.first { $0.choice == engine }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -44,10 +47,10 @@ struct TranscriberSettingsContent: View {
                     SegmentedChoice(options: TranscriptionEngineChoice.allCases, selection: $engine, title: \.shortTitle)
                 }
                 SettingNote(text: engine.settingsNote)
-                if engine == .whisper && !whisper.isInstalled {
+                if let selected, !selected.isInstalled {
                     HStack(spacing: 6) {
                         StatusDot(tone: .caution)
-                        Text("Scout uses Apple until the Whisper model is installed.")
+                        Text("Scout uses Apple until the \(selected.shortName) model is installed.")
                             .font(Typography.caption)
                             .foregroundStyle(Palette.caution)
                     }
@@ -55,40 +58,67 @@ struct TranscriberSettingsContent: View {
                     .transition(.opacity)
                 }
             }
-            WhisperModelSection(whisper: whisper, actions: actions, confirmingRemove: $confirmingRemove)
+            SettingsSection(title: "Models") {
+                ForEach(Array(models.enumerated()), id: \.element.choice) { index, model in
+                    ModelRow(model: model, actions: actions(model.choice), divider: index > 0, confirmingRemove: Binding(
+                        get: { confirmingRemove == model.choice },
+                        set: { confirmingRemove = $0 ? model.choice : nil }
+                    ))
+                }
+                SettingNote(text: "Downloaded once, checked before use, and kept on this Mac. Your audio never leaves it.")
+            }
         }
-        .animation(Motion.smooth, value: whisper)
+        .animation(Motion.smooth, value: models)
         .animation(Motion.smooth, value: engine)
     }
 }
 
-private struct WhisperModelSection: View {
-    var whisper: WhisperModelSnapshot
-    var actions: WhisperModelActions
+private struct ModelRow: View {
+    var model: ModelSnapshot
+    var actions: ModelActions
+    var divider: Bool
     @Binding var confirmingRemove: Bool
 
     var body: some View {
-        SettingsSection(title: "Whisper model") {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 16) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(WhisperPins.displayName)
-                        .font(Typography.headline)
-                        .foregroundStyle(Palette.text)
+                    HStack(spacing: 6) {
+                        Text(model.name)
+                            .font(Typography.headline)
+                            .foregroundStyle(Palette.text)
+                        Text(model.downloadSize)
+                            .font(Typography.caption.monospacedDigit())
+                            .foregroundStyle(Palette.textTertiary)
+                    }
                     status
                 }
                 Spacer(minLength: 12)
                 trailing
             }
             .padding(.vertical, 10)
-            if let progress = whisper.progress {
+            if let progress = model.progress {
                 DownloadMeter(progress: progress)
                     .padding(.bottom, 12)
                     .transition(.opacity)
             }
-            SettingNote(text: note)
+            if case .preparing = model.state {
+                SettingNote(text: "Scout loads the model onto this Mac's Neural Engine. \(PreparingLine.expectation) You can close Settings.")
+            }
+            if !model.attribution.isEmpty {
+                Text(model.attribution)
+                    .font(Typography.caption)
+                    .foregroundStyle(Palette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .padding(.bottom, 10)
+            }
         }
-        .onChange(of: whisper.state) { _, state in
-            if !whisper.isInstalled || state.isBusy { confirmingRemove = false }
+        .overlay(alignment: .top) {
+            if divider { Rectangle().fill(Palette.hairline).frame(height: 1) }
+        }
+        .onChange(of: model.state) { _, state in
+            if !model.isInstalled || state.isBusy { confirmingRemove = false }
         }
         .task(id: confirmingRemove) {
             guard confirmingRemove else { return }
@@ -97,16 +127,9 @@ private struct WhisperModelSection: View {
         }
     }
 
-    private var note: String {
-        switch whisper.state {
-        case .preparing: "Scout loads the model onto this Mac's Neural Engine. \(PreparingLine.expectation) You can close Settings."
-        default: "Downloaded once, checked before use, and kept on this Mac. Your audio never leaves it."
-        }
-    }
-
     @ViewBuilder
     private var status: some View {
-        if case .preparing = whisper.state, let since = whisper.preparingSince {
+        if case .preparing = model.state, let since = model.preparingSince {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 statusText(Text("Preparing model… \(PreparingLine.elapsed(from: since, to: context.date))"))
             }
@@ -116,14 +139,14 @@ private struct WhisperModelSection: View {
     }
 
     private var statusLine: Text {
-        switch whisper.state {
-        case .notInstalled where whisper.isPaused: Text(whisper.pausedLine)
-        case .notInstalled: Text("Not installed · \(whisper.downloadSize) download")
-        case .downloading: Text(whisper.downloadingLine)
-        case .verifying: Text(whisper.verifyingLine)
+        switch model.state {
+        case .notInstalled where model.isPaused: Text(model.pausedLine)
+        case .notInstalled: Text("Not installed")
+        case .downloading: Text(model.downloadingLine)
+        case .verifying: Text(model.verifyingLine)
         case .preparing: Text("Preparing model…")
-        case .installed, .ready: Text(whisper.installedLine)
-        case .failed(let reason): Text("\(Text("Scout couldn't set up Whisper.").foregroundStyle(Palette.negative)) \(reason)")
+        case .installed, .ready: Text(model.installedLine)
+        case .failed(let reason): Text("\(Text("Scout couldn't set up \(model.shortName).").foregroundStyle(Palette.negative)) \(reason)")
         }
     }
 
@@ -139,8 +162,8 @@ private struct WhisperModelSection: View {
     @ViewBuilder
     private var trailing: some View {
         HStack(spacing: 8) {
-            switch whisper.state {
-            case .notInstalled where whisper.isPaused:
+            switch model.state {
+            case .notInstalled where model.isPaused:
                 Button("Remove", action: actions.remove)
                     .buttonStyle(QuietButtonStyle())
                 Button("Resume", action: actions.download)
@@ -168,7 +191,7 @@ private struct WhisperModelSection: View {
                 Button("Remove") { confirmingRemove = true }
                     .buttonStyle(SecondaryButtonStyle())
             case .failed:
-                if whisper.partialBytes > 0 {
+                if model.partialBytes > 0 {
                     Button("Remove", action: actions.remove)
                         .buttonStyle(QuietButtonStyle())
                 }

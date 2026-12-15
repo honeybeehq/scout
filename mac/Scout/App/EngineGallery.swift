@@ -8,34 +8,82 @@ enum EngineGallery {
     }
 
     private static let megabyte: Int64 = 1_000_000
-    private static let installed = 649 * megabyte
 
-    private static var onboarding: [(String, TranscriptionEngineChoice, WhisperModelSnapshot)] {
+    private static func snapshot(_ choice: TranscriptionEngineChoice, _ state: ModelStore.State, partial: Int64 = 0, since: Date? = nil) -> ModelSnapshot {
+        let model = choice == .whisper ? WhisperPins.model : ParakeetPins.model
+        let installed: Bool = switch state {
+        case .installed, .preparing, .ready: true
+        default: false
+        }
+        return ModelSnapshot(choice: choice, name: model.displayName, state: state, installedBytes: installed ? model.totalBytes : 0, partialBytes: partial, preparingSince: since, downloadBytes: model.totalBytes, attribution: model.attribution)
+    }
+
+    private static func parakeet(_ state: ModelStore.State, partial: Int64 = 0, since: Date? = nil) -> ModelSnapshot {
+        snapshot(.parakeet, state, partial: partial, since: since)
+    }
+
+    private static func whisper(_ state: ModelStore.State, partial: Int64 = 0) -> ModelSnapshot {
+        snapshot(.whisper, state, partial: partial)
+    }
+
+    private struct OnboardingFixture {
+        var name: String
+        var engine: TranscriptionEngineChoice
+        var parakeet: ModelSnapshot
+        var whisper: ModelSnapshot
+        var otherOptions = false
+    }
+
+    private static var onboarding: [OnboardingFixture] {
         [
-            ("1-offer", .apple, .init(state: .notInstalled)),
-            ("2-downloading", .whisper, .init(state: .downloading(progress: 0.42))),
-            ("3-verifying", .whisper, .init(state: .verifying(progress: 0.7))),
-            ("4-preparing", .whisper, .init(state: .preparing, installedBytes: installed, preparingSince: .now.addingTimeInterval(-42))),
-            ("5-ready", .whisper, .init(state: .ready, installedBytes: installed)),
-            ("6-paused", .whisper, .init(state: .notInstalled, partialBytes: 211 * megabyte)),
-            ("7-failed", .whisper, .init(state: .failed("The network connection was lost."), partialBytes: 120 * megabyte)),
-            ("8-apple-with-model", .apple, .init(state: .installed, installedBytes: installed)),
-            ("9-installed-not-loaded", .whisper, .init(state: .installed, installedBytes: installed)),
+            .init(name: "01-offer", engine: .parakeet, parakeet: parakeet(.notInstalled), whisper: whisper(.notInstalled)),
+            .init(name: "02-other-options", engine: .parakeet, parakeet: parakeet(.notInstalled), whisper: whisper(.notInstalled), otherOptions: true),
+            .init(name: "03-downloading", engine: .parakeet, parakeet: parakeet(.downloading(progress: 0.42)), whisper: whisper(.notInstalled)),
+            .init(name: "04-verifying", engine: .parakeet, parakeet: parakeet(.verifying(progress: 0.7)), whisper: whisper(.notInstalled)),
+            .init(name: "05-preparing", engine: .parakeet, parakeet: parakeet(.preparing, since: .now.addingTimeInterval(-42)), whisper: whisper(.notInstalled)),
+            .init(name: "06-ready", engine: .parakeet, parakeet: parakeet(.ready), whisper: whisper(.notInstalled)),
+            .init(name: "07-paused", engine: .parakeet, parakeet: parakeet(.notInstalled, partial: 190 * megabyte), whisper: whisper(.notInstalled)),
+            .init(name: "08-failed", engine: .parakeet, parakeet: parakeet(.failed("The network connection was lost."), partial: 120 * megabyte), whisper: whisper(.notInstalled)),
+            .init(name: "09-whisper-downloading", engine: .whisper, parakeet: parakeet(.notInstalled), whisper: whisper(.downloading(progress: 0.3)), otherOptions: true),
+            .init(name: "10-apple-chosen", engine: .apple, parakeet: parakeet(.notInstalled), whisper: whisper(.notInstalled)),
         ]
     }
 
-    private static var settings: [(String, TranscriptionEngineChoice, WhisperModelSnapshot, Bool)] {
+    private struct SettingsFixture {
+        var name: String
+        var engine: TranscriptionEngineChoice
+        var parakeet: ModelSnapshot
+        var whisper: ModelSnapshot
+        var confirming: TranscriptionEngineChoice? = nil
+    }
+
+    private static var settings: [SettingsFixture] {
         [
-            ("1-apple", .apple, .init(state: .notInstalled), false),
-            ("2-whisper-missing", .whisper, .init(state: .notInstalled), false),
-            ("3-downloading", .whisper, .init(state: .downloading(progress: 0.42)), false),
-            ("4-paused", .whisper, .init(state: .notInstalled, partialBytes: 211 * megabyte), false),
-            ("5-verifying", .whisper, .init(state: .verifying(progress: 0.7)), false),
-            ("6-preparing", .whisper, .init(state: .preparing, installedBytes: installed, preparingSince: .now.addingTimeInterval(-42)), false),
-            ("7-ready", .whisper, .init(state: .ready, installedBytes: installed), false),
-            ("8-remove-confirm", .whisper, .init(state: .ready, installedBytes: installed), true),
-            ("9-failed", .whisper, .init(state: .failed("AudioEncoder.mlmodelc/weights/weight.bin failed its SHA-256 check"), partialBytes: 226 * megabyte), false),
-            ("10-installed-not-loaded", .apple, .init(state: .installed, installedBytes: installed), false),
+            .init(name: "01-parakeet-not-installed", engine: .parakeet, parakeet: parakeet(.notInstalled), whisper: whisper(.notInstalled)),
+            .init(name: "02-apple", engine: .apple, parakeet: parakeet(.notInstalled), whisper: whisper(.notInstalled)),
+            .init(name: "03-downloading", engine: .parakeet, parakeet: parakeet(.downloading(progress: 0.42)), whisper: whisper(.notInstalled)),
+            .init(name: "04-paused", engine: .parakeet, parakeet: parakeet(.notInstalled, partial: 190 * megabyte), whisper: whisper(.notInstalled)),
+            .init(name: "05-verifying", engine: .parakeet, parakeet: parakeet(.verifying(progress: 0.7)), whisper: whisper(.notInstalled)),
+            .init(name: "06-preparing", engine: .parakeet, parakeet: parakeet(.preparing, since: .now.addingTimeInterval(-42)), whisper: whisper(.notInstalled)),
+            .init(name: "07-ready", engine: .parakeet, parakeet: parakeet(.ready), whisper: whisper(.notInstalled)),
+            .init(name: "08-remove-confirm", engine: .parakeet, parakeet: parakeet(.ready), whisper: whisper(.notInstalled), confirming: .parakeet),
+            .init(name: "09-failed", engine: .parakeet, parakeet: parakeet(.failed("Encoder.mlmodelc/weights/weight.bin failed its SHA-256 check"), partial: 226 * megabyte), whisper: whisper(.notInstalled)),
+            .init(name: "10-whisper-kept", engine: .whisper, parakeet: parakeet(.notInstalled), whisper: whisper(.ready)),
+            .init(name: "11-both-installed", engine: .parakeet, parakeet: parakeet(.ready), whisper: whisper(.installed)),
+        ]
+    }
+
+    private static var finishing: [(String, FinishingProgress)] {
+        let parakeet = ParakeetPins.engineName
+        let whisper = WhisperPins.engineName
+        let apple = "Apple.file"
+        return [
+            ("1-loading", FinishingProgress(phase: .preparing, engine: parakeet, fraction: 0, estimatedSeconds: 3)),
+            ("2-transcribing", FinishingProgress(phase: .transcribing, engine: whisper, fraction: 0.4, estimatedSeconds: 45)),
+            ("3-writing", FinishingProgress(phase: .writing, engine: parakeet, fraction: 1, estimatedSeconds: 3)),
+            ("4-fallback", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.3, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .timedOut, detail: "")])),
+            ("5-not-installed", FinishingProgress(phase: .transcribing, engine: apple, fraction: 0.6, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: parakeet, to: apple, reason: .notInstalled, detail: "model is not installed")])),
+            ("6-kept-live", FinishingProgress(phase: .writing, engine: apple, fraction: 1, estimatedSeconds: 30, fallbacks: [FallbackEvent(from: apple, to: "live transcript", reason: .underHalfOfLive, detail: "")])),
         ]
     }
 
@@ -45,15 +93,24 @@ enum EngineGallery {
         for scheme in DesignGallery.schemes {
             NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
             try? await Task.sleep(for: .milliseconds(80))
-            for size in [UISize.standard, .extraLarge] {
+            for size in UISize.allCases {
                 let suffix = "\(scheme == .dark ? "dark" : "light")-\(size.rawValue)"
-                for (name, engine, whisper) in onboarding {
-                    let view = OnboardingFrame(engine: engine, whisper: whisper).environment(model).scaled(by: size.scale)
-                    render(view, scheme: scheme, to: directory.appendingPathComponent("onboarding-\(name)-\(suffix).png"))
+                for fixture in onboarding {
+                    let view = OnboardingFrame(fixture: fixture).environment(model).scaled(by: size.scale)
+                    render(view, scheme: scheme, to: directory.appendingPathComponent("onboarding-\(fixture.name)-\(suffix).png"))
                 }
-                for (name, engine, whisper, confirming) in settings {
-                    let view = SettingsFrame(engine: engine, whisper: whisper, confirmingRemove: confirming).scaled(by: size.scale)
-                    render(view, scheme: scheme, to: directory.appendingPathComponent("settings-\(name)-\(suffix).png"))
+                for fixture in settings {
+                    let view = SettingsFrame(fixture: fixture).scaled(by: size.scale)
+                    render(view, scheme: scheme, to: directory.appendingPathComponent("settings-\(fixture.name)-\(suffix).png"))
+                }
+                let offer = MenuBarPanelState(parakeetOffer: "On device, about \(ModelSnapshot.roundedMegabytes(ParakeetPins.model.totalBytes)) MB. Nothing downloads until you set it up.")
+                render(MenuBarPanelContent(state: offer, segmentation: .constant(.automatic), actions: MenuBarPanelActions()).scaled(by: size.scale), scheme: scheme, to: directory.appendingPathComponent("menu-parakeet-offer-\(suffix).png"))
+                for (name, progress) in finishing {
+                    let picker = TargetPickerModel()
+                    picker.reset()
+                    picker.finishing = progress
+                    let view = TargetPickerView().environment(picker).frame(width: TargetPickerController.size.width, height: TargetPickerController.size.height).scaled(by: size.scale)
+                    render(view, scheme: scheme, to: directory.appendingPathComponent("finishing-\(name)-\(suffix).png"))
                 }
             }
         }
@@ -68,8 +125,7 @@ enum EngineGallery {
     }
 
     private struct OnboardingFrame: View {
-        var engine: TranscriptionEngineChoice
-        var whisper: WhisperModelSnapshot
+        var fixture: OnboardingFixture
 
         var body: some View {
             ZStack {
@@ -77,7 +133,7 @@ enum EngineGallery {
                 VStack(spacing: 0) {
                     StepRail(current: .transcriber)
                         .padding(.top, 22)
-                    TranscriberStepContent(engine: engine, whisper: whisper, useApple: {}, useWhisper: {}, actions: WhisperModelActions(), onContinue: {})
+                    TranscriberStepContent(engine: fixture.engine, parakeet: fixture.parakeet, whisper: fixture.whisper, actions: TranscriberStepActions(), showsOtherOptions: fixture.otherOptions)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -86,12 +142,10 @@ enum EngineGallery {
     }
 
     private struct SettingsFrame: View {
-        var engine: TranscriptionEngineChoice
-        var whisper: WhisperModelSnapshot
-        var confirmingRemove: Bool
+        var fixture: SettingsFixture
 
         var body: some View {
-            TranscriberSettingsContent(engine: .constant(engine), whisper: whisper, actions: WhisperModelActions(), confirmingRemove: .constant(confirmingRemove))
+            TranscriberSettingsContent(engine: .constant(fixture.engine), models: [fixture.parakeet, fixture.whisper], actions: { _ in ModelActions() }, confirmingRemove: .constant(fixture.confirming))
                 .padding(20)
                 .frame(width: SettingsView.size.width, alignment: .top)
                 .background(Palette.canvas)

@@ -65,7 +65,8 @@ final class AppModel {
     private(set) var isScouting = false {
         didSet { updates.isRecording = isScouting }
     }
-    var confirmingWhisperRemoval = false
+    var confirmingModelRemoval: TranscriptionEngineChoice?
+    let parakeetOffer = ParakeetOffer()
     var confirmingDiscard = false {
         didSet {
             guard confirmingDiscard != oldValue else { return }
@@ -119,6 +120,7 @@ final class AppModel {
         dispatcher.onCardChanged = { [weak self] card in self?.cardChanged(card) }
         dispatcher.linearParent = { [weak self] card in try await self?.reviews[card.sessionID]?.ensureLinearParent(for: card) }
         if !Self.rendersOnly { bridge.start() }
+        EngineMigration.run(preferences: preferences, offer: parakeetOffer)
         watchTranscriptionEngine()
         if SimulationMode.whisperDownloads { whisperModels.download() }
         if SimulationMode.parakeetDownloads { parakeetModels.download() }
@@ -395,6 +397,19 @@ final class AppModel {
         }
     }
 
+    private func watchFinishing(of session: ScoutingSession, walkthroughID: String) {
+        let progress = withObservationTracking {
+            session.finishing
+        } onChange: {
+            Task { @MainActor [weak self, weak session] in
+                guard let self, let session else { return }
+                self.watchFinishing(of: session, walkthroughID: walkthroughID)
+            }
+        }
+        guard pickerWalkthroughID == walkthroughID else { return }
+        picker.model.finishing = progress
+    }
+
     func modelStore(for choice: TranscriptionEngineChoice) -> ModelStore? {
         switch choice {
         case .whisper: whisperModels
@@ -497,8 +512,10 @@ final class AppModel {
     func stopScouting(handedOff: (() -> Void)? = nil) {
         guard isScouting, let session else { return }
         endScoutingControls()
+        parakeetOffer.sessionFinished()
         if let walkthrough = session.walkthrough {
             let pressed = ContinuousClock.now
+            watchFinishing(of: session, walkthroughID: walkthrough.bundle.id)
             if let target = boundTarget {
                 boundTarget = nil
                 openBound(target, expecting: walkthrough.bundle.id, pressedAt: pressed)

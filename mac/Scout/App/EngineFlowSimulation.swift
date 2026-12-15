@@ -5,43 +5,53 @@ enum EngineFlowSimulation: String {
     case accept
     case decline
     case settings
+    case offer
 
     static var requested: EngineFlowSimulation? {
-        let prefix = "--simulate-engine-flow="
-        return ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.flatMap { EngineFlowSimulation(rawValue: String($0.dropFirst(prefix.count))) }
+        argument("--simulate-engine-flow=").flatMap(EngineFlowSimulation.init(rawValue:))
+    }
+
+    static var engine: TranscriptionEngineChoice {
+        argument("--simulate-engine=").flatMap(TranscriptionEngineChoice.init(rawValue:)).flatMap { $0.usesDownloadedModel ? $0 : nil } ?? .parakeet
+    }
+
+    private static func argument(_ prefix: String) -> String? {
+        ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
     }
 
     private static let hold = Duration.seconds(4)
     private static let longest = Duration.seconds(45 * 60)
 
     static func run(_ flow: EngineFlowSimulation, model: AppModel) async {
-        log("start \(flow.rawValue): model \(model.whisperModels.state.summary), engine \(model.preferences.transcriptionEngine.rawValue), data root \(ScoutPaths.support.path)")
+        let choice = engine
+        log("start \(flow.rawValue) with \(choice.rawValue): model \(summary(model, choice)), engine \(model.preferences.transcriptionEngine.rawValue), offer \(model.parakeetOffer.stage.rawValue), data root \(ScoutPaths.support.path)")
         guard await waitForWindows(model) else {
             log("stopped: the menu bar item never set up its window openers")
             NSApp.terminate(nil)
             return
         }
         switch flow {
-        case .accept: await accept(model)
+        case .accept: await accept(model, choice)
         case .decline: await decline(model)
-        case .settings: await settings(model)
+        case .settings: await settings(model, choice)
+        case .offer: await offer(model)
         }
-        log("done: model \(model.whisperModels.state.summary), engine \(model.preferences.transcriptionEngine.rawValue)")
+        log("done: model \(summary(model, choice)), engine \(model.preferences.transcriptionEngine.rawValue), offer \(model.parakeetOffer.stage.rawValue)")
         try? await Task.sleep(for: hold)
         NSApp.terminate(nil)
     }
 
-    private static func accept(_ model: AppModel) async {
+    private static func accept(_ model: AppModel, _ choice: TranscriptionEngineChoice) async {
         await showOnboarding(model)
-        step("Download and install")
-        model.installWhisper()
+        if let snapshot = model.modelSnapshot(for: choice) { step(TranscriberStepContent.installTitle(snapshot)) }
+        model.install(choice)
         try? await Task.sleep(for: .seconds(10))
         step("Continue")
         model.onboarding.next()
         try? await Task.sleep(for: hold)
         step("Back")
         model.onboarding.back()
-        guard await wait(model, until: "ready", { $0.state == .ready }) else { return }
+        guard await wait(model, choice, until: "ready", { $0.state == .ready }) else { return }
         try? await Task.sleep(for: hold)
         step("Continue")
         model.onboarding.next()
@@ -58,35 +68,56 @@ enum EngineFlowSimulation: String {
         log("Models folder \(FileManager.default.fileExists(atPath: models.path) ? "exists" : "does not exist") at \(models.path)")
     }
 
-    private static func settings(_ model: AppModel) async {
-        model.openSettingsWindow?()
+    private static func settings(_ model: AppModel, _ choice: TranscriptionEngineChoice) async {
+        model.openVoiceSettings()
         try? await Task.sleep(for: hold)
         step("Download")
-        model.installWhisper()
-        guard await wait(model, until: "20% downloaded", { ($0.progress ?? 0) >= 0.2 }) else { return }
-        guard await pause(model) else { return }
+        model.install(choice)
+        guard await wait(model, choice, until: "20% downloaded", { ($0.progress ?? 0) >= 0.2 }) else { return }
+        guard await pause(model, choice) else { return }
         step("Resume")
-        model.installWhisper()
-        guard await wait(model, until: "45% downloaded", { ($0.progress ?? 0) >= 0.45 }) else { return }
-        guard await pause(model) else { return }
-        tamper(model.whisperModels)
+        model.install(choice)
+        guard await wait(model, choice, until: "45% downloaded", { ($0.progress ?? 0) >= 0.45 }) else { return }
+        guard await pause(model, choice) else { return }
+        if let store = model.modelStore(for: choice) { tamper(store) }
         try? await Task.sleep(for: .seconds(2))
         step("Resume")
-        model.installWhisper()
-        guard await wait(model, until: "the check rejects the tampered file", { $0.state.isFailed }, failureEnds: false) else { return }
+        model.install(choice)
+        guard await wait(model, choice, until: "the check rejects the tampered file", { $0.state.isFailed }, failureEnds: false) else { return }
         try? await Task.sleep(for: hold)
         step("Try again")
-        model.installWhisper()
-        guard await wait(model, until: "the retry to start", { !$0.state.isFailed }, failureEnds: false, within: .seconds(30)) else { return }
-        guard await wait(model, until: "installed", { $0.state == .ready || $0.state == .installed }) else { return }
+        model.install(choice)
+        guard await wait(model, choice, until: "the retry to start", { !$0.state.isFailed }, failureEnds: false, within: .seconds(30)) else { return }
+        guard await wait(model, choice, until: "installed", { $0.state == .ready || $0.state == .installed }) else { return }
         try? await Task.sleep(for: hold)
         step("Remove")
-        model.confirmingWhisperRemoval = true
+        model.confirmingModelRemoval = choice
         try? await Task.sleep(for: .seconds(2.5))
         step("Remove (confirm)")
-        model.removeWhisper()
-        _ = await wait(model, until: "not installed", { $0.state == .notInstalled && $0.partialBytes == 0 })
+        model.removeModel(choice)
+        _ = await wait(model, choice, until: "not installed", { $0.state == .notInstalled && $0.partialBytes == 0 })
         try? await Task.sleep(for: hold)
+    }
+
+    private static func offer(_ model: AppModel) async {
+        logOffer(model, "at launch")
+        step("A session finishes")
+        model.parakeetOffer.sessionFinished()
+        logOffer(model, "after the session")
+        try? await Task.sleep(for: hold)
+        step("Set up")
+        model.parakeetOffer.close()
+        model.openVoiceSettings()
+        logOffer(model, "after Set up")
+        try? await Task.sleep(for: hold)
+        step("Another session finishes")
+        model.parakeetOffer.sessionFinished()
+        logOffer(model, "after the next session")
+    }
+
+    private static func logOffer(_ model: AppModel, _ moment: String) {
+        let shown = model.parakeetOffer.isShown(engine: model.preferences.transcriptionEngine, parakeetInstalled: model.parakeetModels.isInstalled, isScouting: model.isScouting)
+        log("offer \(moment): stage \(model.parakeetOffer.stage.rawValue), engine \(model.preferences.transcriptionEngine.rawValue), card \(shown ? "shown" : "hidden")")
     }
 
     private static func showOnboarding(_ model: AppModel) async {
@@ -95,16 +126,16 @@ enum EngineFlowSimulation: String {
         try? await Task.sleep(for: hold)
     }
 
-    private static func pause(_ model: AppModel) async -> Bool {
+    private static func pause(_ model: AppModel, _ choice: TranscriptionEngineChoice) async -> Bool {
         step("Cancel")
-        model.whisperModels.cancel()
-        guard await wait(model, until: "paused", { $0.isPaused }, within: .seconds(30)) else { return false }
+        model.modelStore(for: choice)?.cancel()
+        guard await wait(model, choice, until: "paused", { $0.isPaused }, within: .seconds(30)) else { return false }
         try? await Task.sleep(for: hold)
         return true
     }
 
     private static func tamper(_ store: ModelStore) {
-        guard let largest = WhisperPins.files.max(by: { $0.bytes < $1.bytes }) else { return }
+        guard let largest = store.model.files.max(by: { $0.bytes < $1.bytes }) else { return }
         let file = store.partialFolder.appendingPathComponent(largest.path)
         guard let handle = try? FileHandle(forWritingTo: file) else {
             log("tamper skipped: no partial \(largest.path)")
@@ -128,10 +159,14 @@ enum EngineFlowSimulation: String {
         return false
     }
 
-    private static func wait(_ model: AppModel, until goal: String, _ reached: (WhisperModelSnapshot) -> Bool, failureEnds: Bool = true, within limit: Duration = longest) async -> Bool {
+    private static func summary(_ model: AppModel, _ choice: TranscriptionEngineChoice) -> String {
+        model.modelStore(for: choice)?.state.summary ?? "none"
+    }
+
+    private static func wait(_ model: AppModel, _ choice: TranscriptionEngineChoice, until goal: String, _ reached: (ModelSnapshot) -> Bool, failureEnds: Bool = true, within limit: Duration = longest) async -> Bool {
         let deadline = ContinuousClock.now + limit
         while ContinuousClock.now < deadline {
-            let snapshot = model.whisperModels.snapshot
+            guard let snapshot = model.modelSnapshot(for: choice) else { return false }
             if reached(snapshot) {
                 log("reached \(goal): \(snapshot.state.summary)")
                 return true
@@ -142,7 +177,7 @@ enum EngineFlowSimulation: String {
             }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        log("timed out waiting for \(goal): \(model.whisperModels.state.summary)")
+        log("timed out waiting for \(goal): \(summary(model, choice))")
         return false
     }
 
@@ -152,12 +187,5 @@ enum EngineFlowSimulation: String {
 
     private static func log(_ message: String) {
         NSLog("[scout-engine-flow] %@", message)
-    }
-}
-
-extension ModelStore.State {
-    var isFailed: Bool {
-        if case .failed = self { return true }
-        return false
     }
 }

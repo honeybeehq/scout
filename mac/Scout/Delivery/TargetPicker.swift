@@ -72,6 +72,7 @@ final class TargetPickerModel {
     }()
 
     private(set) var phase: Phase = .finishing
+    var finishing: FinishingProgress?
     private(set) var walkthrough: FinishedWalkthrough?
     private(set) var targets: [ApiaryTarget] = [] {
         didSet {
@@ -208,6 +209,7 @@ final class TargetPickerModel {
         askedIntent = .polish
         onClipboard = nil
         phase = walkthrough == nil ? .finishing : .ready
+        finishing = nil
         self.walkthrough = walkthrough
         targets = []
         source = .loading
@@ -719,12 +721,7 @@ struct TargetPickerView: View {
     private var badge: some View {
         switch model.phase {
         case .finishing:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text("Finishing")
-            }
-            .font(Typography.caption)
-            .foregroundStyle(Palette.textSecondary)
+            FinishingBadge(progress: model.finishing)
         case .ready:
             if model.walkthrough?.walkthrough.transcript.failure != nil {
                 StatusBadge(text: "No transcript", tone: .caution)
@@ -765,7 +762,10 @@ struct TargetPickerView: View {
     private var summary: Text {
         switch model.phase {
         case .finishing:
-            return Text("The asks appear here when the transcript is done.").foregroundStyle(Palette.textTertiary)
+            guard let finishing = model.finishing else {
+                return Text("The asks appear here when the transcript is done.").foregroundStyle(Palette.textTertiary)
+            }
+            return FinishingText.summary(finishing)
         case .failed(let message):
             return Text(message)
         case .ready:
