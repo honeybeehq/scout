@@ -41,7 +41,7 @@ struct BridgeRow: Codable {
             key: key,
             kind: rankKind,
             name: label,
-            bio: bio ?? sessionTitle,
+            bio: RankCandidate.bio(bio, sessionTitle: sessionTitle, name: label, kind: rankKind),
             project: rankKind == .project ? nil : subtitle,
             workspace: workspaceName ?? workspaceId,
             lastActiveAt: lastActive

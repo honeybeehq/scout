@@ -215,7 +215,14 @@ def row(target, include=True):
 
 
 targets = [row(target) for target in fixture.get("targets", [])]
-hive_views = fixture.get("hive") or [
+def hive_view(view):
+    bee = dict(view.get("bee", {}))
+    if isinstance(bee.get("lastOutputAt"), str):
+        bee["lastOutputAt"] = millis(stamp(bee["lastOutputAt"]))
+    return {**view, "bee": bee}
+
+
+hive_views = [hive_view(view) for view in fixture.get("hive", [])] or [
     {
         "bee": {"id": target["sessionId"], "lifecycle": "active", "name": target["title"], "title": target.get("sessionTitle"), "lastOutputAt": millis(stamp(target["lastActiveAt"])), "tags": []},
         "view": {},

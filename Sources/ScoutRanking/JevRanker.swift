@@ -5,12 +5,14 @@ import FoundationNetworking
 
 public enum JevRankerError: Error, Equatable, CustomStringConvertible {
     case missingKey
+    case tooManyCandidates(Int)
     case http(status: Int, detail: String)
     case malformed(String)
 
     public var description: String {
         switch self {
         case .missingKey: "No TypeSafe API key."
+        case .tooManyCandidates(let count): "\(count) targets is over TypeSafe's limit of \(Shortlist.apiLimit); shortlist them first."
         case .http(let status, let detail): "TypeSafe answered \(status): \(detail)"
         case .malformed(let detail): "TypeSafe answer was malformed: \(detail)"
         }
@@ -27,20 +29,24 @@ public struct JevRanker: TargetRanker {
     public var timeout: TimeInterval
     public var retries: Int
     public var session: URLSession
+    public var asksFits: Bool
 
-    public init(apiKey: String, model: String = JevRanker.defaultModel, endpoint: URL = JevRanker.defaultEndpoint, timeout: TimeInterval = 5, retries: Int = 2, session: URLSession = .shared) {
+    public init(apiKey: String, model: String = JevRanker.defaultModel, endpoint: URL = JevRanker.defaultEndpoint, timeout: TimeInterval = 5, retries: Int = 2, session: URLSession = .shared, asksFits: Bool = true) {
         self.apiKey = apiKey
         self.model = model
         self.endpoint = endpoint
         self.timeout = timeout
         self.retries = retries
         self.session = session
+        self.asksFits = asksFits
     }
 
     public struct Prepared: Sendable {
         public var body: Data
         public var labels: [String: String]
         public var fitQuestions: [String: String]
+        /// Labels in the order a tie goes: focused, then most recent, then list order.
+        public var tieOrder: [String]
     }
 
     public static let chooseInstructions = """
@@ -53,7 +59,8 @@ public struct JevRanker: TargetRanker {
 
     public static let anyFitsInstructions = "Does one of the targets in `targets` clearly own what the spoken feedback in `feedback` is about, so it is obvious where to send it?"
 
-    public static func prepare(_ feedback: RankFeedback, candidates: [RankCandidate], now: Date, model: String = JevRanker.defaultModel) throws -> Prepared {
+    public static func prepare(_ feedback: RankFeedback, candidates: [RankCandidate], now: Date, model: String = JevRanker.defaultModel, asksFits: Bool = true) throws -> Prepared {
+        guard candidates.count <= Shortlist.apiLimit else { throw JevRankerError.tooManyCandidates(candidates.count) }
         var labels: [String: String] = [:]
         var targets: [[String: Any]] = []
         var criteria: [String: Any] = [:]
@@ -74,10 +81,13 @@ public struct JevRanker: TargetRanker {
             if let workspace = candidate.workspace, !workspace.isEmpty { target["workspace"] = workspace }
             targets.append(target)
             criteria[label] = [candidate.kind.label, candidate.bio].compactMap { $0 }.joined(separator: ": ")
+            guard asksFits else { continue }
             let fit = "fit_\(index)"
             fitQuestions[fit] = candidate.key
             questions[fit] = ["type": "noul", "instructions": "Is the target `\(label)` in `targets` the right one to receive the spoken feedback in `feedback` and act on it?"]
         }
+        let labelByKey = Dictionary(labels.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        let tieOrder = RankCandidate.preferenceOrder(candidates).compactMap { labelByKey[$0.key] }
         var context: [String: Any] = ["spoken_feedback": feedback.transcriptPrefix]
         if let title = feedback.pageTitle, !title.isEmpty { context["page_title"] = title }
         if let host = feedback.urlHost { context["site"] = host }
@@ -86,12 +96,12 @@ public struct JevRanker: TargetRanker {
         questions["any_fits"] = ["type": "noul", "instructions": anyFitsInstructions]
         let request: [String: Any] = ["model": model, "state": ["feedback": context, "targets": targets], "questions": questions]
         let body = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])
-        return Prepared(body: body, labels: labels, fitQuestions: fitQuestions)
+        return Prepared(body: body, labels: labels, fitQuestions: fitQuestions, tieOrder: tieOrder)
     }
 
     public func rank(_ feedback: RankFeedback, candidates: [RankCandidate], now: Date) async throws -> TargetRanking {
         guard !apiKey.isEmpty else { throw JevRankerError.missingKey }
-        let prepared = try Self.prepare(feedback, candidates: candidates, now: now, model: model)
+        let prepared = try Self.prepare(feedback, candidates: candidates, now: now, model: model, asksFits: asksFits)
         var request = URLRequest(url: endpoint, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
@@ -122,7 +132,8 @@ public struct JevRanker: TargetRanker {
               let probabilities = target["probabilities"] as? [String: Any]
         else { throw JevRankerError.malformed("no target answer") }
         var scores: [(String, Double)] = []
-        for (label, key) in prepared.labels.sorted(by: { $0.key < $1.key }) {
+        for label in prepared.tieOrder {
+            guard let key = prepared.labels[label] else { continue }
             scores.append((key, (probabilities[label] as? NSNumber)?.doubleValue ?? 0))
         }
         var fits: [String: Double] = [:]

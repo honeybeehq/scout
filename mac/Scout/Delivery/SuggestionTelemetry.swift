@@ -54,7 +54,7 @@ final class SuggestionTelemetry {
     }
 
     func answered(_ outcome: SuggestionOutcome, requestedAt: ContinuousClock.Instant?) {
-        guard current != nil, current?.answeredAt == nil else { return }
+        guard current != nil, current?.outcome?.kind != .confident else { return }
         current?.on = true
         current?.outcome = outcome
         current?.answeredAt = .now

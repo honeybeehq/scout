@@ -20,14 +20,17 @@ struct SuggestionOutcome: Sendable {
     var anyFits: Double?
     var topIndex: Int?
     var topKind: String?
+    var topKey: String?
+    var status: Int?
     var candidates = 0
+    var listed = 0
 }
 
 @Observable
 final class TargetSuggestions {
     static let privacyURL = URL(string: "https://typesafe.ai/legal/privacy-policy")!
     static let limit: Duration = .milliseconds(2500)
-    static let disclosure = "When a recording finishes, Scout asks TypeSafe which chat it belongs in. It sends the names and bios of your Champions, Projects and sessions, their project and workspace names, a rough recency (like “active today”), the first 500 characters of the transcript, the page title, the site's host name only and the name of the app you were in."
+    static let disclosure = "When a recording finishes, Scout asks TypeSafe which chat it belongs in. It sends up to 60 of your chats: their names and bios (for a Champion without a bio, the titles of its recent sessions), project and workspace names and a rough recency (like “active today”). It also sends the first 500 characters of the transcript, the page title, the site's host name only and the name of the app you were in."
     static let exclusions = "Screenshots, audio, full URLs and file paths are never sent. Scout only highlights a suggestion and never sends on its own."
 
     private static let enabledKey = "suggest.typesafe"
@@ -50,6 +53,8 @@ final class TargetSuggestions {
     @ObservationIgnored private var keySource = "none"
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var feedback: RankFeedback?
+    @ObservationIgnored private var feedbackIsFinal = false
+    @ObservationIgnored private var launchedTranscript: String?
     @ObservationIgnored private var candidates: [ApiaryTarget]?
     @ObservationIgnored private var launched = false
     @ObservationIgnored private var generation = 0
@@ -142,6 +147,8 @@ final class TargetSuggestions {
         cancel()
         generation += 1
         feedback = nil
+        feedbackIsFinal = false
+        launchedTranscript = nil
         candidates = nil
         launched = false
         lastOutcome = nil
@@ -149,9 +156,18 @@ final class TargetSuggestions {
         requestedAt = nil
     }
 
-    func offer(feedback: RankFeedback?) {
-        guard self.feedback == nil, let feedback, !feedback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    /// `final` is the saved recording's transcript. It replaces the live text taken when the picker opened,
+    /// and asks again if the live text didn't already give a confident answer.
+    func offer(feedback: RankFeedback?, final: Bool) {
+        guard let feedback, !feedback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if self.feedback != nil {
+            guard final, !feedbackIsFinal else { return }
+        }
+        let changed = self.feedback.map { $0.transcriptPrefix != feedback.transcriptPrefix || $0.pageTitle != feedback.pageTitle || $0.urlHost != feedback.urlHost } ?? true
         self.feedback = feedback
+        feedbackIsFinal = final
+        guard changed else { return }
+        if launched, task == nil, lastOutcome?.kind != .confident { launched = false }
         launch()
     }
 
@@ -167,15 +183,22 @@ final class TargetSuggestions {
         task = nil
     }
 
+    /// Opens the TLS connection before the first request. `/health` answers without a key or a body.
     func warmUp() {
         guard isOn else { return }
         warmUps += 1
-        var request = URLRequest(url: Self.endpoint, timeoutInterval: 5)
+        let url = URL(string: "/health", relativeTo: Self.endpoint)?.absoluteURL ?? Self.endpoint
+        var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = "HEAD"
         let started = ContinuousClock.now
         Task {
             let status = ((try? await Self.session.data(for: request))?.1 as? HTTPURLResponse)?.statusCode ?? 0
-            NSLog("[scout-suggest] connection warmed in %.0f ms (HTTP %d, no key, no data)", (ContinuousClock.now - started).seconds * 1000, status)
+            let ms = (ContinuousClock.now - started).seconds * 1000
+            if status == 200 {
+                DeliveryLog.note("[scout-suggest] warm-up: connection to %@ open in %.0f ms (no key, no data)", url.host ?? "TypeSafe", ms)
+            } else {
+                DeliveryLog.note("[scout-suggest] warm-up: %@ answered %@ in %.0f ms; requests open their own connection", url.host ?? "TypeSafe", status == 0 ? "nothing" : "HTTP \(status)", ms)
+            }
         }
     }
 
@@ -183,13 +206,16 @@ final class TargetSuggestions {
         guard !launched, isOn, let feedback, let candidates, let key = apiKey() else { return }
         launched = true
         requests += 1
-        let rows = candidates.map(Self.candidate)
+        let listed = candidates.map(Self.candidate)
+        let rows = Shortlist.make(listed, feedback: feedback)
         let now = Date()
         if !ScoutDataRoot.current.isRelease { lastBody = try? JevRanker.prepare(feedback, candidates: rows, now: now).body }
         let ranker = JevRanker(apiKey: key, endpoint: Self.endpoint, timeout: Self.limit.seconds, retries: 0, session: Self.session)
         let delay = Self.delay
         let generation = generation
-        NSLog("[scout-suggest] request %d: %d candidates", requests, rows.count)
+        let request = requests
+        let transcript = feedbackIsFinal ? "final" : "live"
+        launchedTranscript = feedback.transcriptPrefix
         requestedAt = .now
         task = Task { [weak self] in
             let started = ContinuousClock.now
@@ -203,45 +229,85 @@ final class TargetSuggestions {
                 } else {
                     outcome = SuggestionOutcome(kind: .unsure, key: nil, detail: "not confident", roundTrip: .now - started, probability: ranking.top?.probability, anyFits: ranking.anyFits)
                 }
+                outcome.status = 200
+                outcome.topKey = ranking.top?.key
             } catch is CancellationError {
                 return
-            } catch is SuggestionTimeout {
-                outcome = SuggestionOutcome(kind: .timedOut, key: nil, detail: "timed out", roundTrip: .now - started)
-            } catch let error as JevRankerError {
-                let detail = switch error {
-                case .missingKey: "no key"
-                case .http(let status, _): "HTTP \(status)"
-                case .malformed: "malformed answer"
-                }
-                outcome = SuggestionOutcome(kind: .failed, key: nil, detail: detail, roundTrip: .now - started)
-            } catch let error as URLError {
-                outcome = SuggestionOutcome(kind: .failed, key: nil, detail: "offline (\(error.code.rawValue))", roundTrip: .now - started)
             } catch {
-                outcome = SuggestionOutcome(kind: .failed, key: nil, detail: String(describing: type(of: error)), roundTrip: .now - started)
+                outcome = Self.failure(error, after: .now - started)
             }
             outcome.topIndex = top?.index
             outcome.topKind = top?.kind
             outcome.candidates = rows.count
+            outcome.listed = listed.count
+            Self.log(outcome, request: request, transcript: transcript)
             if delay > .zero {
                 try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled, let self, self.generation == generation else { return }
-            NSLog("[scout-suggest] answer in %.0f ms: %@", outcome.roundTrip.seconds * 1000, outcome.detail)
             self.task = nil
             self.lastOutcome = outcome
             self.onResult?(outcome)
+            if outcome.kind != .confident, let feedback = self.feedback, feedback.transcriptPrefix != self.launchedTranscript {
+                self.launched = false
+                self.launch()
+            }
         }
     }
 
     func confidentKey(for feedback: RankFeedback, candidates: [ApiaryTarget]) async -> String? {
-        let rows = candidates.filter { $0.kind != TargetPickerModel.clipboardKind }.map(Self.candidate)
-        guard isOn, rows.count > 1, !feedback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let key = apiKey() else { return nil }
+        let listed = candidates.filter { $0.kind != TargetPickerModel.clipboardKind }.map(Self.candidate)
+        guard isOn, listed.count > 1, !feedback.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let key = apiKey() else { return nil }
+        let rows = Shortlist.make(listed, feedback: feedback)
         let ranker = JevRanker(apiKey: key, endpoint: Self.endpoint, timeout: Self.limit.seconds, retries: 0, session: Self.session)
         let started = ContinuousClock.now
-        let ranking = try? await Self.rank(ranker, feedback, rows, now: Date())
-        let pick = ranking?.suggestion()
-        DeliveryLog.note("[scout-basket] suggestion in %.0f ms: %@", (ContinuousClock.now - started).seconds * 1000, ranking == nil ? "failed" : pick == nil ? "not confident" : "confident")
+        var outcome: SuggestionOutcome
+        var pick: ScoredTarget?
+        do {
+            let ranking = try await Self.rank(ranker, feedback, rows, now: Date())
+            pick = ranking.suggestion()
+            outcome = SuggestionOutcome(kind: pick == nil ? .unsure : .confident, key: pick?.key, detail: pick == nil ? "not confident" : "confident", roundTrip: .now - started, probability: ranking.top?.probability, anyFits: ranking.anyFits)
+            outcome.status = 200
+            outcome.topKey = ranking.top?.key
+        } catch {
+            outcome = Self.failure(error, after: .now - started)
+        }
+        outcome.candidates = rows.count
+        outcome.listed = listed.count
+        Self.log(outcome, request: nil, transcript: "basket")
         return pick?.key
+    }
+
+    private static func failure(_ error: Error, after roundTrip: Duration) -> SuggestionOutcome {
+        switch error {
+        case is SuggestionTimeout:
+            return SuggestionOutcome(kind: .timedOut, key: nil, detail: "timed out", roundTrip: roundTrip)
+        case let error as JevRankerError:
+            var outcome = SuggestionOutcome(kind: .failed, key: nil, detail: "", roundTrip: roundTrip)
+            switch error {
+            case .missingKey: outcome.detail = "no key"
+            case .tooManyCandidates(let count): outcome.detail = "\(count) candidates is over the limit"
+            case .http(let status, _):
+                outcome.detail = "HTTP \(status)"
+                outcome.status = status
+            case .malformed: outcome.detail = "malformed answer"
+            }
+            return outcome
+        case let error as URLError:
+            return SuggestionOutcome(kind: .failed, key: nil, detail: "offline (\(error.code.rawValue))", roundTrip: roundTrip)
+        default:
+            return SuggestionOutcome(kind: .failed, key: nil, detail: String(describing: type(of: error)), roundTrip: roundTrip)
+        }
+    }
+
+    /// One line per request in delivery.log. Never the transcript, never the key.
+    private static func log(_ outcome: SuggestionOutcome, request: Int?, transcript: String) {
+        let label = request.map { "request \($0)" } ?? "basket request"
+        let status = outcome.status.map { "HTTP \($0)" } ?? outcome.detail
+        let pick = outcome.topKey.map { " top \($0)" } ?? ""
+        let numbers = outcome.status == 200 ? String(format: " p %.2f any_fits %@", outcome.probability ?? 0, outcome.anyFits.map { String(format: "%.2f", $0) } ?? "–") : ""
+        let verdict = outcome.status == 200 ? ", \(outcome.detail)" : ""
+        DeliveryLog.note("[scout-suggest] %@ (%@ transcript): %d of %d candidates, %@ in %.0f ms%@%@%@", label, transcript, outcome.candidates, outcome.listed, status, outcome.roundTrip.seconds * 1000, pick, numbers, verdict)
     }
 
     private struct SuggestionTimeout: Error {}
@@ -266,10 +332,11 @@ final class TargetSuggestions {
             key: target.key,
             kind: kind,
             name: target.title,
-            bio: target.bio ?? target.sessionTitle.flatMap { $0 == target.title ? nil : $0 },
+            bio: RankCandidate.bio(target.bio, sessionTitle: target.sessionTitle, name: target.title, kind: kind, workTitles: target.workTitles ?? []),
             project: kind == .project ? nil : target.subtitle.map(scrubbed),
             workspace: target.workspaceName,
-            lastActiveAt: target.lastActiveAt
+            lastActiveAt: target.lastActiveAt,
+            focused: target.focused
         )
     }
 

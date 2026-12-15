@@ -14,6 +14,8 @@ struct HiveSession: Identifiable, Hashable, Sendable {
     var isRunning: Bool
     var workspaceTag: String?
     var isChampion = false
+    /// The Champion that started this session (`apiary:champion=<id>`), for a worker session.
+    var championTag: String?
 
     var pickerTarget: ApiaryTarget {
         var target = ApiaryTarget(kind: "session", id: id, sessionID: id, title: isChampion ? name : displayTitle, handle: handle, subtitle: projectName)
@@ -215,7 +217,8 @@ nonisolated struct HiveClient: Sendable {
             isWaitingForYou: state?["waitingForYou"] as? Bool ?? false,
             isRunning: (runtime?["state"] as? String) == "running",
             workspaceTag: tags.first { $0.hasPrefix("apiary:workspace=") },
-            isChampion: tags.contains("apiary:role=champion")
+            isChampion: tags.contains("apiary:role=champion"),
+            championTag: tags.first { $0.hasPrefix("apiary:champion=") }.map { String($0.dropFirst("apiary:champion=".count)) }
         )
     }
 

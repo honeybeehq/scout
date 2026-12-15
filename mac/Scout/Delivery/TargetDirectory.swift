@@ -48,6 +48,15 @@ struct TargetDirectory {
                 rows.append(target)
             }
         }
+        var work: [String: [String]] = [:]
+        for session in sessions ?? [] where !session.isChampion {
+            if let champion = session.championTag, let title = session.title { work[champion, default: []].append(title) }
+        }
+        for index in rows.indices where rows[index].isChampion && !rows[index].isProject {
+            if let champion = rows[index].championID ?? (rows[index].kind == "champion" ? rows[index].id : nil), let titles = work[champion] {
+                rows[index].workTitles = titles
+            }
+        }
         return TargetDirectory(targets: rows, source: !listed.isEmpty || focused != nil ? .apiary : sessions == nil ? .none : .hive)
     }
 

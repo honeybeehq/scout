@@ -11,6 +11,9 @@ struct Options {
     var report: URL?
     var sampleRequest: URL?
     var check = false
+    var replaySet: URL?
+    var limits: [Int?] = [nil, Shortlist.defaultLimit]
+    var noFits = false
 
     static func parse(_ arguments: [String]) -> Options {
         var options = Options()
@@ -30,7 +33,10 @@ struct Options {
             case "--report": options.report = URL(fileURLWithPath: value())
             case "--sample-request": options.sampleRequest = URL(fileURLWithPath: value())
             case "--check": options.check = true
-            default: fail("unknown argument \(argument)\nusage: scout-rank-eval [--check] [--jev [--repeat N] [--model ID] [--record FILE]] [--replay FILE] [--report FILE] [--sample-request FILE] [--fixtures DIR]")
+            case "--replay-set": options.replaySet = URL(fileURLWithPath: value(), isDirectory: true)
+            case "--limits": options.limits = value().split(separator: ",").map { $0 == "all" ? nil : Int($0) }
+            case "--no-fits": options.noFits = true
+            default: fail("unknown argument \(argument)\nusage: scout-rank-eval [--check] [--jev [--repeat N] [--model ID] [--record FILE]] [--replay FILE] [--report FILE] [--sample-request FILE] [--fixtures DIR]\n       scout-rank-eval --replay-set DIR [--limits all,60] [--no-fits] [--record FILE] [--report FILE]")
             }
         }
         return options
@@ -92,6 +98,22 @@ struct Recording: Codable {
 }
 
 let options = Options.parse(Array(CommandLine.arguments.dropFirst()))
+
+if let folder = options.replaySet {
+    guard let key = ProcessInfo.processInfo.environment["TYPESAFE_API_KEY"], !key.isEmpty else { fail("set TYPESAFE_API_KEY in the environment") }
+    let endpoint = ProcessInfo.processInfo.environment["TYPESAFE_ENDPOINT"].flatMap { URL(string: $0) } ?? JevRanker.defaultEndpoint
+    var variants: [ReplayEval.Variant] = []
+    for limit in options.limits {
+        let name = limit.map { "Shortlist of \($0)" } ?? "Every listed chat (before this change)"
+        variants.append(ReplayEval.Variant(name: name + ", per-target fits", limit: limit, asksFits: true))
+        if options.noFits, limit != nil { variants.append(ReplayEval.Variant(name: name + ", no per-target fits", limit: limit, asksFits: false)) }
+    }
+    let runs = try await ReplayEval.run(folder: folder, key: key, endpoint: endpoint, model: options.model, variants: variants, record: options.record)
+    let report = ReplayEval.report(runs)
+    print(report)
+    if let path = options.report { try Data(report.utf8).write(to: path) }
+    exit(0)
+}
 let fixtures: FixtureSet
 do { fixtures = try FixtureSet.load(directory: options.fixtures) } catch { fail("cannot read fixtures: \(error)") }
 if !fixtures.problems.isEmpty { fail("fixture problems:\n" + fixtures.problems.joined(separator: "\n")) }
@@ -132,6 +154,30 @@ for item in fixtures.cases {
 }
 
 if options.check {
+    var problems: [String] = []
+    let now = FixtureSet.referenceNow
+    var many: [RankCandidate] = (0..<400).map { RankCandidate(key: "session:s\($0)", kind: .session, name: "worker \($0)", bio: "Tidy logging in module \($0)", lastActiveAt: now.addingTimeInterval(-Double($0) * 60)) }
+    many += (0..<30).map { RankCandidate(key: "champion:c\($0)", kind: .champion, name: "Product \($0)", lastActiveAt: now.addingTimeInterval(-Double($0) * 86_400 * 3)) }
+    many.append(RankCandidate(key: "champion:zebra", kind: .champion, name: "Zebra Ledger", lastActiveAt: now.addingTimeInterval(-90 * 86_400)))
+    many.append(RankCandidate(key: "session:old-focused", kind: .session, name: "old", lastActiveAt: nil, focused: true))
+    let spoken = RankFeedback(transcript: "The Zebra Ledger export button is misaligned")
+    let short = Shortlist.make(many, feedback: spoken)
+    if short.count != Shortlist.defaultLimit { problems.append("shortlist kept \(short.count), want \(Shortlist.defaultLimit)") }
+    if !short.contains(where: { $0.key == "session:old-focused" }) { problems.append("shortlist dropped the focused chat") }
+    if !short.contains(where: { $0.key == "champion:zebra" }) { problems.append("shortlist dropped the named, idle Champion") }
+    if short.filter({ $0.kind == .champion }).count != 31 { problems.append("shortlist did not keep every Champion") }
+    if !short.contains(where: { $0.key == "session:s0" }) { problems.append("shortlist dropped the most recent session") }
+    if (try? JevRanker.prepare(spoken, candidates: many, now: now)) != nil { problems.append("prepare accepted \(many.count) candidates") }
+    if RankCandidate.bio(nil, sessionTitle: "Champion Introduction Protocol", name: "Scout", kind: .champion) != nil { problems.append("a Champion took its session title as a bio") }
+    if RankCandidate.bio(nil, sessionTitle: "Fix the hotkey", name: "scout-hotkeys", kind: .session) != "Fix the hotkey" { problems.append("a session lost its title as a bio") }
+    if RankCandidate.bio(nil, sessionTitle: nil, name: "Scout", kind: .champion, workTitles: ["Menu bar panel", "Menu bar panel", "Picker"]) != "Recent work: Menu bar panel; Picker" { problems.append("work summary is wrong") }
+    let tied = [RankCandidate(key: "champion:a", kind: .champion, name: "A", lastActiveAt: now.addingTimeInterval(-3600)), RankCandidate(key: "session:b", kind: .session, name: "B", lastActiveAt: now), RankCandidate(key: "session:c", kind: .session, name: "C", focused: true)]
+    let prepared = try JevRanker.prepare(spoken, candidates: tied, now: now)
+    let answer = try JSONSerialization.data(withJSONObject: ["answers": ["target": ["probabilities": Dictionary(uniqueKeysWithValues: prepared.labels.keys.map { ($0, 1.0 / 3) })]]])
+    let order = try JevRanker.parse(answer, prepared: prepared, elapsed: .zero).ranked.map(\.key)
+    if order != ["session:c", "session:b", "champion:a"] { problems.append("ties went \(order), want focused, then recent, then list order") }
+    if !problems.isEmpty { fail("check failed:\n" + problems.joined(separator: "\n")) }
+    print("shortlist and tie checks: ok")
     let labelled = fixtures.cases.filter { !$0.isNoFit }
     let hits = labelled.filter { baseline[$0.id]?.keys.first == $0.gold }.count
     print("check: ok, baseline top-1 \(hits)/\(labelled.count)")

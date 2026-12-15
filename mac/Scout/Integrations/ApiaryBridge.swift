@@ -123,6 +123,8 @@ nonisolated struct ApiaryTarget: Codable, Hashable, Sendable {
     var state: String?
     var look: ApiaryLook?
     var bio: String?
+    /// Titles of a Champion's own recent sessions, newest first. Ranking only: a bio when it has none.
+    var workTitles: [String]?
     var lastActiveAt: Date?
     var viaApiary = true
 

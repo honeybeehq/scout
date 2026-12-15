@@ -696,7 +696,7 @@ final class AppModel {
             picker.model.offer = .asking
             suggestions.markOffered()
         }
-        suggestions.offer(feedback: feedback ?? finished.map { TargetSuggestions.feedback(from: $0.walkthrough) })
+        suggestions.offer(feedback: feedback ?? finished.map { TargetSuggestions.feedback(from: $0.walkthrough) }, final: feedback == nil && finished != nil)
         if !prefetched.targets.isEmpty {
             picker.model.setTargets(prefetched.targets, source: prefetched.source)
             suggestions.offer(candidates: prefetched.targets)
@@ -1374,7 +1374,7 @@ final class AppModel {
         }
         guard showing else { return }
         picker.model.ready(finished)
-        if chosen == nil { suggestions.offer(feedback: TargetSuggestions.feedback(from: finished.walkthrough)) }
+        if chosen == nil { suggestions.offer(feedback: TargetSuggestions.feedback(from: finished.walkthrough), final: true) }
     }
 
     private func deliver(_ finished: FinishedWalkthrough, to target: ApiaryTarget, mode picked: DeliveryMode, viaApiary: Bool, bound: Bool, intent requested: ScoutEnvelope.Intent, reason: ScoutEnvelope.RouteReason) {

@@ -18,10 +18,20 @@ public struct HeuristicRanker: TargetRanker {
 
     public func rank(_ feedback: RankFeedback, candidates: [RankCandidate], now: Date) async throws -> TargetRanking {
         let started = ContinuousClock.now
+        let relevance = relevance(feedback)
+        let scores = candidates.map { candidate -> (String, Double) in
+            let recency = RecencyBucket(lastActiveAt: candidate.lastActiveAt, now: now).weight
+            return (candidate.key, exp(temperature * (relevance(candidate) + recencyWeight * recency)))
+        }
+        return .normalized(scores, source: .heuristic, elapsed: .now - started)
+    }
+
+    /// How well a candidate's name and profile match the feedback, ignoring recency. 0 means no overlap.
+    public func relevance(_ feedback: RankFeedback) -> (RankCandidate) -> Double {
         let spoken = [feedback.transcript, feedback.pageTitle ?? ""].joined(separator: " ")
         let spokenPhrase = " " + Self.words(spoken).joined(separator: " ") + " "
         let context = Set(Self.keywords(spoken + " " + (feedback.urlHost ?? "") + " " + (feedback.appName ?? "")))
-        let scores = candidates.map { candidate -> (String, Double) in
+        return { candidate in
             let nameWords = Self.words(candidate.name)
             var name = 0.0
             if !nameWords.isEmpty, spokenPhrase.contains(" " + nameWords.joined(separator: " ") + " ") {
@@ -33,11 +43,8 @@ public struct HeuristicRanker: TargetRanker {
             let profile = Set(Self.keywords([candidate.name, candidate.bio ?? "", candidate.project ?? "", candidate.workspace ?? ""].joined(separator: " ")))
             let shared = Double(profile.intersection(context).count)
             let keyword = normalizesKeywords ? keywordWeight * shared / Double(max(profile.count, 1)).squareRoot() : min(2.5, keywordWeight * shared)
-            let recency = RecencyBucket(lastActiveAt: candidate.lastActiveAt, now: now).weight
-            let score = nameWeight * name + keyword + recencyWeight * recency
-            return (candidate.key, exp(temperature * score))
+            return nameWeight * name + keyword
         }
-        return .normalized(scores, source: .heuristic, elapsed: .now - started)
     }
 
     static func words(_ text: String) -> [String] {
